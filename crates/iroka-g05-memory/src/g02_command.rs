@@ -829,6 +829,83 @@ mod tests {
             &[&membership_id,&digest]).expect("atomic G11 outbox").get(0);
         assert_eq!(outbox, 1);
 
+        // G09 independently verifies the retained root-signed registry evidence.
+        let policy_payload = CanonicalPolicyPayload {
+            version: "test-policy-v1".into(),
+            allowed_capabilities: vec!["g05.memory.retrieve".into()],
+            approval_required: vec![],
+            maximum_risk: CanonicalRiskLevel::Low,
+        };
+        let canonical_policy = serde_jcs::to_vec(&policy_payload).expect("canonical policy");
+        let mut signed_policy = POLICY_DOMAIN.to_vec();
+        signed_policy.extend_from_slice(&canonical_policy);
+        let policy_signature = owner_a.sign(&signed_policy).to_bytes().to_vec();
+        let publish = signed_command(
+            OwnerCommandPayload {
+                command_id: format!("g02-policy-{}", unique_test_suffix()),
+                owner_subject: "owner:iroka-test".into(),
+                issuer: "iroka:owner-authority".into(),
+                key_id: "owner-a".into(),
+                issued_at: 1_110,
+                expires_at: 1_190,
+                action: OwnerCommandAction::PublishPolicy {
+                    policy_id: "g02-root-verification-test".into(),
+                    epoch: 1,
+                    policy_version: "test-policy-v1".into(),
+                    issued_at: 1_110,
+                    expires_at: 1_190,
+                    canonical_payload: canonical_policy.clone(),
+                    payload_sha256: hex(&Sha256::digest(&canonical_policy)),
+                    policy_signature: policy_signature.clone(),
+                },
+            },
+            &owner_a,
+        );
+        authority.execute(&publish).expect("publish signed policy");
+        let snapshot = G02PolicySnapshot {
+            policy_id: "g02-root-verification-test".into(),
+            epoch: 1,
+            policy_version: "test-policy-v1".into(),
+            owner_subject: "owner:iroka-test".into(),
+            signer_issuer: "iroka:owner-authority".into(),
+            signer_key_id: "owner-a".into(),
+            issued_at: 1_110,
+            expires_at: 1_190,
+            canonical_payload: canonical_policy,
+            payload_sha256: hex(&Sha256::digest(&serde_jcs::to_vec(&policy_payload).unwrap())),
+            signature: policy_signature,
+        };
+        let verifier = PostgresG02PolicySnapshotVerifier {
+            client: Mutex::new(Client::connect(&url, NoTls).expect("G09 verifier connection")),
+            roots: vec![root.clone()],
+        };
+        verifier.verify_snapshot(&snapshot, 1_121).expect("pinned-root registry verification");
+        let stored_registry_payload: Vec<u8> = authority.client.query_one(
+            "SELECT registry_payload FROM g02_owner_key_registry_versions WHERE version=$1",
+            &[&to_i64(version).unwrap()],
+        ).expect("stored signed registry evidence").get(0);
+        authority.client.batch_execute(
+            "ALTER TABLE g02_owner_key_registry_versions DISABLE TRIGGER g02_owner_registry_versions_no_mutation;
+             UPDATE g02_owner_key_registry_versions SET registry_payload=decode('00','hex') WHERE version=(SELECT max(version) FROM g02_owner_key_registry_versions);
+             ALTER TABLE g02_owner_key_registry_versions ENABLE TRIGGER g02_owner_registry_versions_no_mutation;"
+        ).expect("inject registry evidence tampering");
+        assert_eq!(
+            verifier.verify_snapshot(&snapshot, 1_121),
+            Err(G05Error::AuthorizationDenied),
+            "G09 must reject a registry payload that no longer matches its pinned-root signature"
+        );
+        authority.client.execute(
+            "ALTER TABLE g02_owner_key_registry_versions DISABLE TRIGGER g02_owner_registry_versions_no_mutation",
+            &[],
+        ).expect("temporarily disable append-only trigger for test restoration");
+        authority.client.execute(
+            "UPDATE g02_owner_key_registry_versions SET registry_payload=$1 WHERE version=$2",
+            &[&stored_registry_payload,&to_i64(version).unwrap()],
+        ).expect("restore signed registry evidence");
+        authority.client.batch_execute(
+            "ALTER TABLE g02_owner_key_registry_versions ENABLE TRIGGER g02_owner_registry_versions_no_mutation"
+        ).expect("restore append-only trigger");
+
         // Inject an outbox failure after the command and projection writes.
         // All three writes must roll back as one transaction.
         let rollback_command_id = format!("g02-rollback-{}", unique_test_suffix());
