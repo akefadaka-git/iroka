@@ -18,4 +18,10 @@ CREATE TABLE IF NOT EXISTS g05_episodic_consents (
 CREATE INDEX IF NOT EXISTS g05_consent_scope ON g05_episodic_consents(tenant_ref,subject_ref,purpose);
 REVOKE ALL ON g05_episodic_consents FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON g05_episodic_consents TO iroka_g05_runtime;
+GRANT SELECT, INSERT, UPDATE ON g05_memory_records, g05_memory_g11_outbox TO iroka_g05_runtime;
+GRANT SELECT, INSERT ON g11_memory_audit_events, g11_memory_receipts TO iroka_g05_runtime;
+GRANT SELECT, UPDATE ON g11_memory_audit_head TO iroka_g05_runtime;
+GRANT SELECT, INSERT, UPDATE ON g11_signed_checkpoints TO iroka_g05_runtime;
+-- The deployment DBA must grant this NOLOGIN role to the dedicated G05/G09 login.
+-- G02 command processors use the separate iroka_g02_authority_writer role.
 COMMIT;
