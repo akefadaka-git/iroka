@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    PostgresG05AuthorityRegistry, Classification, MemoryCandidate, MemoryClass, Provenance, ProvenanceKind, Purpose, TrustedClock,
+    Classification, MemoryCandidate, MemoryClass, PostgresG05AuthorityRegistry, Provenance,
+    ProvenanceKind, Purpose, TrustedClock,
 };
 use postgres::NoTls;
 use std::sync::{
