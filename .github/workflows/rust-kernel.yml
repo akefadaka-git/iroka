@@ -2,7 +2,7 @@ name: Rust kernel verification
 
 on:
   push:
-    branches: [feat/igacms-a3-implementation]
+    branches: [feat/igacms-a3-implementation, feat/inga-neurogenetic-a3-foundation]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -41,12 +41,11 @@ jobs:
           persist-credentials: false
 
       - name: Install stable Rust toolchain
-        run: |
+      run: |
           rustup toolchain install stable --profile minimal --component rustfmt --component clippy
           rustup default stable
           rustc --version
           cargo --version
-
 
       - name: Check formatting
         run: cargo fmt --all -- --check
