@@ -1069,7 +1069,7 @@ impl RevocationChecker for SqliteSecurityStore {
     }
 }
 
-#[rustfmt::skip]
+impl SqliteSecurityStore {
     pub(crate) fn consume_reviewer_proof(
         &self, issuer: &str, credential_id: &str, proof_id: &str, digest: &[u8], now: u64,
     ) -> Result<(), SecurityStoreError> {
@@ -1088,6 +1088,8 @@ impl RevocationChecker for SqliteSecurityStore {
             Err(_) => Err(SecurityStoreError::Unavailable),
         }
     }
+
+}
 
 #[cfg(test)]
 mod tests {
