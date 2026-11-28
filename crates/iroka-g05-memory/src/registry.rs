@@ -7,9 +7,13 @@
 
 use crate::{
     AuthorizationRequest, Classification, DesignatedReviewerAuthority, DurableApprovalReceipt,
-    EpisodicConsentAuthority, G02AuthorizationAuthority, G05Error, MemoryRecord, Operation, Purpose,
+    EpisodicConsentAuthority, G02AuthorizationAuthority, G05Error, MemoryRecord, Operation,
+    Purpose,
 };
-use iroka_kernel::{ReviewerKeyBindingResolver, ReviewerProofVerifier, SignedReviewerProof, TenantContext, VerifiedPrincipal, VerifiedReviewerProof};
+use iroka_kernel::{
+    ReviewerKeyBindingResolver, ReviewerProofVerifier, SignedReviewerProof, TenantContext,
+    VerifiedPrincipal, VerifiedReviewerProof,
+};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use sha2::Digest;
 use std::path::Path;
@@ -626,7 +630,12 @@ pub trait G01ReviewerProofAuthority: Send + Sync {
 /// Authoritative designation-time identity/key lookup. Production implementations
 /// must resolve the current issuer-side reviewer identity and key reference.
 pub trait ReviewerDesignationKeyResolver: Send + Sync {
-    fn validate_reviewer_key_binding(&self, reviewer: &str, key_ref: &str, now: u64) -> Result<(), G05Error>;
+    fn validate_reviewer_key_binding(
+        &self,
+        reviewer: &str,
+        key_ref: &str,
+        now: u64,
+    ) -> Result<(), G05Error>;
 }
 
 pub struct KernelG01ReviewerProofAdapter<R, D> {
@@ -635,7 +644,10 @@ pub struct KernelG01ReviewerProofAdapter<R, D> {
 }
 impl<R, D> KernelG01ReviewerProofAdapter<R, D> {
     pub fn new(verifier: ReviewerProofVerifier<R>, designation_keys: D) -> Self {
-        Self { verifier, designation_keys }
+        Self {
+            verifier,
+            designation_keys,
+        }
     }
 }
 impl<R, D> G01ReviewerProofAuthority for KernelG01ReviewerProofAdapter<R, D>
@@ -643,8 +655,14 @@ where
     R: ReviewerKeyBindingResolver,
     D: ReviewerDesignationKeyResolver,
 {
-    fn validate_reviewer_key_binding(&self, reviewer: &str, key_ref: &str, now: u64) -> Result<(), G05Error> {
-        self.designation_keys.validate_reviewer_key_binding(reviewer, key_ref, now)
+    fn validate_reviewer_key_binding(
+        &self,
+        reviewer: &str,
+        key_ref: &str,
+        now: u64,
+    ) -> Result<(), G05Error> {
+        self.designation_keys
+            .validate_reviewer_key_binding(reviewer, key_ref, now)
     }
 
     fn verify_approval_proof(
@@ -663,17 +681,32 @@ where
         {
             return Err(G05Error::ApprovalBindingMismatch);
         }
-        let resource = format!("g05:durable.activate:{}:{}", record.candidate.memory_id, record.candidate.record_version);
-        let verified = self.verifier.verify_and_consume(
-            proof, principal,
-            &designation.reviewer_ref, &receipt.approval_ref,
-            &record.candidate.tenant_ref, &designation.organization_ref,
-            &designation.designation_ref, designation.version,
-            &record.candidate.memory_id, record.candidate.record_version,
-            &record.candidate.content_sha256, purpose_key(record.candidate.purpose),
-            classification_key(record.candidate.classification),
-            "g05.memory.durable.activate", &resource, "g05-memory-v1", now,
-        ).map_err(|_| G05Error::ReviewerNotAuthorized)?;
+        let resource = format!(
+            "g05:durable.activate:{}:{}",
+            record.candidate.memory_id, record.candidate.record_version
+        );
+        let verified = self
+            .verifier
+            .verify_and_consume(
+                proof,
+                principal,
+                &designation.reviewer_ref,
+                &receipt.approval_ref,
+                &record.candidate.tenant_ref,
+                &designation.organization_ref,
+                &designation.designation_ref,
+                designation.version,
+                &record.candidate.memory_id,
+                record.candidate.record_version,
+                &record.candidate.content_sha256,
+                purpose_key(record.candidate.purpose),
+                classification_key(record.candidate.classification),
+                "g05.memory.durable.activate",
+                &resource,
+                "g05-memory-v1",
+                now,
+            )
+            .map_err(|_| G05Error::ReviewerNotAuthorized)?;
         if verified.reviewer_id() != designation.reviewer_ref
             || verified.subject() != principal.subject()
             || verified.approval_id() != receipt.approval_ref
@@ -767,7 +800,8 @@ impl<P: G01ReviewerProofAuthority> DesignatedReviewerAuthority
             || record.candidate.tenant_ref != receipt.tenant_ref
             || record.candidate.subject_ref != receipt.subject_ref
             || record.candidate.content_sha256 != receipt.content_sha256
-            || crate::sha256_hex(record.candidate.content.as_bytes()) != record.candidate.content_sha256
+            || crate::sha256_hex(record.candidate.content.as_bytes())
+                != record.candidate.content_sha256
         {
             return Err(G05Error::ApprovalBindingMismatch);
         }
@@ -785,7 +819,12 @@ impl<P: G01ReviewerProofAuthority> DesignatedReviewerAuthority
             return Err(G05Error::ReviewerNotAuthorized);
         }
         let verified = self.g01.verify_approval_proof(
-            &receipt.signed_proof, reviewer_principal, receipt, &d, record, now,
+            &receipt.signed_proof,
+            reviewer_principal,
+            receipt,
+            &d,
+            record,
+            now,
         )?;
         if verified.reviewer_id() != d.reviewer_ref
             || verified.subject() != reviewer_principal.subject()
@@ -1044,23 +1083,44 @@ mod tests {
             Err(G05Error::ReviewerNotAuthorized)
         }
         fn verify_approval_proof(
-            &self, _: &SignedReviewerProof, _: &VerifiedPrincipal, _: &DurableApprovalReceipt,
-            _: &ReviewerDesignation, _: &MemoryRecord, _: u64,
+            &self,
+            _: &SignedReviewerProof,
+            _: &VerifiedPrincipal,
+            _: &DurableApprovalReceipt,
+            _: &ReviewerDesignation,
+            _: &MemoryRecord,
+            _: u64,
         ) -> Result<VerifiedReviewerProof, G05Error> {
             Err(G05Error::ReviewerNotAuthorized)
         }
     }
     fn dummy_proof(id: &str) -> SignedReviewerProof {
-        SignedReviewerProof::from_signature(iroka_kernel::ReviewerProofPayload {
-            proof_id:id.into(), issuer:"issuer:test".into(), subject:"reviewer:1".into(),
-            credential_id:"credential:test".into(), reviewer_id:"reviewer:1".into(),
-            designation_id:"d1".into(), designation_version:1, key_id:"key:1".into(),
-            approval_id:"a1".into(), tenant_id:"t1".into(), organization_id:"org1".into(),
-            memory_id:"m1".into(), record_version:1, content_sha256:"a".repeat(64),
-            purpose:"ORGANIZATIONAL_CONTEXT".into(), classification:"CONFIDENTIAL".into(),
-            capability:"g05.memory.durable.activate".into(), resource:"g05:durable.activate:m1:1".into(),
-            policy_version:"g05-memory-v1".into(), issued_at:120, expires_at:200,
-        },vec![0;64])
+        SignedReviewerProof::from_signature(
+            iroka_kernel::ReviewerProofPayload {
+                proof_id: id.into(),
+                issuer: "issuer:test".into(),
+                subject: "reviewer:1".into(),
+                credential_id: "credential:test".into(),
+                reviewer_id: "reviewer:1".into(),
+                designation_id: "d1".into(),
+                designation_version: 1,
+                key_id: "key:1".into(),
+                approval_id: "a1".into(),
+                tenant_id: "t1".into(),
+                organization_id: "org1".into(),
+                memory_id: "m1".into(),
+                record_version: 1,
+                content_sha256: "a".repeat(64),
+                purpose: "ORGANIZATIONAL_CONTEXT".into(),
+                classification: "CONFIDENTIAL".into(),
+                capability: "g05.memory.durable.activate".into(),
+                resource: "g05:durable.activate:m1:1".into(),
+                policy_version: "g05-memory-v1".into(),
+                issued_at: 120,
+                expires_at: 200,
+            },
+            vec![0; 64],
+        )
     }
     #[test]
     fn consent_scope_purpose_expiry_and_revocation_fail_closed() {
@@ -1119,20 +1179,38 @@ mod tests {
                 "INSERT INTO g05_reviewer_designations VALUES
    ('d1','t1','org1','reviewer:1','key:1','admin',1,100,300,100,NULL)",
                 [],
-            ).unwrap();
+            )
+            .unwrap();
         }
-        let d = r.active_designation("t1","org1","reviewer:1",150).unwrap();
+        let d = r
+            .active_designation("t1", "org1", "reviewer:1", 150)
+            .unwrap();
         let receipt = DurableApprovalReceipt {
-            approval_ref:"a1".into(), memory_id:"m1".into(), tenant_ref:"t1".into(),
-            subject_ref:"org1".into(), content_sha256:"a".repeat(64),
-            reviewer_ref:"reviewer:1".into(), issued_at:120, expires_at:200,
-            proof_ref:"proof:valid".into(), signed_proof:dummy_proof("proof:valid"),
+            approval_ref: "a1".into(),
+            memory_id: "m1".into(),
+            tenant_ref: "t1".into(),
+            subject_ref: "org1".into(),
+            content_sha256: "a".repeat(64),
+            reviewer_ref: "reviewer:1".into(),
+            issued_at: 120,
+            expires_at: 200,
+            proof_ref: "proof:valid".into(),
+            signed_proof: dummy_proof("proof:valid"),
         };
-        assert_eq!(r.consume_approval(&receipt,&d,150),Ok(()));
-        assert_eq!(r.consume_approval(&receipt,&d,151),Err(G05Error::ApprovalReplay));
-        let c=r.connection.lock().unwrap();
-        let count:i64=c.query_row("SELECT COUNT(*) FROM g05_consumed_reviewer_approvals",[],|row|row.get(0)).unwrap();
-        assert_eq!(count,1);
+        assert_eq!(r.consume_approval(&receipt, &d, 150), Ok(()));
+        assert_eq!(
+            r.consume_approval(&receipt, &d, 151),
+            Err(G05Error::ApprovalReplay)
+        );
+        let c = r.connection.lock().unwrap();
+        let count: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM g05_consumed_reviewer_approvals",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
     }
     #[test]
     fn trusted_governance_adapter_composes_sqlite_consent_and_reviewer_registries() {
@@ -1172,13 +1250,20 @@ mod tests {
     }
     #[test]
     fn expired_or_revoked_designations_are_not_resolved_as_current() {
-        let r=SqliteG05AuthorityRegistry::open_in_memory().unwrap();
+        let r = SqliteG05AuthorityRegistry::open_in_memory().unwrap();
         {
-            let c=r.connection.lock().unwrap();
-            c.execute("INSERT INTO g05_reviewer_designations VALUES
-             ('d-expired','t','org','reviewer:1','key:1','admin',1,100,140,100,NULL)",[]).unwrap();
+            let c = r.connection.lock().unwrap();
+            c.execute(
+                "INSERT INTO g05_reviewer_designations VALUES
+             ('d-expired','t','org','reviewer:1','key:1','admin',1,100,140,100,NULL)",
+                [],
+            )
+            .unwrap();
         }
-        assert_eq!(r.active_designation("t","org","reviewer:1",150),Err(G05Error::ReviewerNotAuthorized));
+        assert_eq!(
+            r.active_designation("t", "org", "reviewer:1", 150),
+            Err(G05Error::ReviewerNotAuthorized)
+        );
     }
 
     #[test]

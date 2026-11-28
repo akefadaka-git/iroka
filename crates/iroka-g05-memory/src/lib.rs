@@ -13,10 +13,10 @@
 //! audit completion must be coordinated transactionally through a G11-backed
 //! outbox before a lifecycle mutation is reported complete.
 
+use iroka_kernel::{ReviewerProofPayload, SignedReviewerProof, VerifiedPrincipal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use iroka_kernel::{ReviewerProofPayload, SignedReviewerProof, VerifiedPrincipal};
 
 mod registry;
 pub use registry::{
@@ -605,7 +605,14 @@ pub fn prepare_durable_activation<G: GovernancePort>(
     governance: &G,
     now: u64,
 ) -> Result<MemoryRecord, G05Error> {
-    authorize_durable_activation(record, receipt, reviewer_principal, request, governance, now)?;
+    authorize_durable_activation(
+        record,
+        receipt,
+        reviewer_principal,
+        request,
+        governance,
+        now,
+    )?;
     let mut activated = record.clone();
     activated.candidate.record_version = record
         .candidate
@@ -793,17 +800,32 @@ mod tests {
     }
 
     fn test_signed_proof(proof_id: &str) -> SignedReviewerProof {
-        SignedReviewerProof::from_signature(ReviewerProofPayload {
-            proof_id: proof_id.into(), issuer: "issuer:test".into(), subject: "reviewer:1".into(),
-            credential_id: "credential:test".into(), reviewer_id: "reviewer:1".into(),
-            designation_id: "designation:1".into(), designation_version: 1, key_id: "key:1".into(),
-            approval_id: "approval:1".into(), tenant_id: "tenant:1".into(), organization_id: "principal:1".into(),
-            memory_id: "memory:1".into(), record_version: 1, content_sha256: "a".repeat(64),
-            purpose: "TASK_CONTINUITY".into(), classification: "INTERNAL".into(),
-            capability: "g05.memory.durable.activate".into(),
-            resource: "g05:durable.activate:memory:1:1".into(), policy_version: "g05-memory-v1".into(),
-            issued_at: 101, expires_at: 200,
-        }, vec![0;64])
+        SignedReviewerProof::from_signature(
+            ReviewerProofPayload {
+                proof_id: proof_id.into(),
+                issuer: "issuer:test".into(),
+                subject: "reviewer:1".into(),
+                credential_id: "credential:test".into(),
+                reviewer_id: "reviewer:1".into(),
+                designation_id: "designation:1".into(),
+                designation_version: 1,
+                key_id: "key:1".into(),
+                approval_id: "approval:1".into(),
+                tenant_id: "tenant:1".into(),
+                organization_id: "principal:1".into(),
+                memory_id: "memory:1".into(),
+                record_version: 1,
+                content_sha256: "a".repeat(64),
+                purpose: "TASK_CONTINUITY".into(),
+                classification: "INTERNAL".into(),
+                capability: "g05.memory.durable.activate".into(),
+                resource: "g05:durable.activate:memory:1:1".into(),
+                policy_version: "g05-memory-v1".into(),
+                issued_at: 101,
+                expires_at: 200,
+            },
+            vec![0; 64],
+        )
     }
 
     fn candidate(class: MemoryClass, classification: Classification) -> MemoryCandidate {
