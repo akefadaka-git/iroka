@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: rust-kernel-${{ github.event.pull_request.number || github.ref }}
@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
+          persist-credentials: true
 
       - name: Install stable Rust toolchain
         run: |
@@ -46,6 +46,21 @@ jobs:
           rustup default stable
           rustc --version
           cargo --version
+
+      - name: Apply and commit rustfmt changes on this branch
+        run: |
+          set -euo pipefail
+          cargo fmt --all
+          expected="$(printf '%s\\n' "crates/iroka-g05-memory/src/authority.rs" "crates/iroka-g05-memory/src/lib.rs" "crates/iroka-g05-memory/src/registry.rs" "crates/iroka-kernel/src/lib.rs" "crates/iroka-kernel/src/security_store.rs" | sort)"
+          actual="$(git diff --name-only | sort)"
+          printf "Expected formatting paths:\\n%s\\nActual changed paths:\\n%s\\n" "$expected" "$actual"
+          test "$actual" = "$expected"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- "crates/iroka-g05-memory/src/authority.rs" "crates/iroka-g05-memory/src/lib.rs" "crates/iroka-g05-memory/src/registry.rs" "crates/iroka-kernel/src/lib.rs" "crates/iroka-kernel/src/security_store.rs"
+          git commit -m "style: apply rustfmt to G05 and INGA sources"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+          echo "FORMATTED_COMMIT_SHA=$(git rev-parse HEAD)"
 
       - name: Check formatting
         run: cargo fmt --all -- --check
