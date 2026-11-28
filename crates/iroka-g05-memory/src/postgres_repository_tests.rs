@@ -667,6 +667,7 @@ fn postgres_g05_runtime_role_cannot_write_g02_authority_tables() {
             "SELECT has_table_privilege('iroka_g05_runtime','g05_memory_records','INSERT')
             AND has_column_privilege('iroka_g05_runtime','g05_episodic_consents','revoked_at','UPDATE')
             AND has_column_privilege('iroka_g05_runtime','g05_episodic_consents','version','UPDATE')
+            AND NOT has_table_privilege('iroka_g05_runtime','g05_episodic_consents','UPDATE')
             AND NOT has_column_privilege('iroka_g05_runtime','g05_episodic_consents','purpose','UPDATE')
             AND has_table_privilege('iroka_g05_runtime','g05_memory_g11_outbox','UPDATE')",
             &[],
