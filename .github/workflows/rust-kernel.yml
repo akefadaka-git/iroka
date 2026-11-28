@@ -51,9 +51,9 @@ jobs:
         run: |
           set -euo pipefail
           cargo fmt --all
-          expected="$(printf '%s\\n' "crates/iroka-brain/src/neurogenetic.rs" | sort)"
+          expected="$(printf '%s\n' "crates/iroka-brain/src/neurogenetic.rs" | sort)"
           actual="$(git diff --name-only | sort)"
-          printf "Expected formatting paths:\\n%s\\nActual changed paths:\\n%s\\n" "$expected" "$actual"
+          printf "Expected formatting paths:\n%s\nActual changed paths:\n%s\n" "$expected" "$actual"
           test "$actual" = "$expected"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
