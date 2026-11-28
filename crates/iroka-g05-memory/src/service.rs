@@ -130,14 +130,14 @@ where
         repository: SqliteMemoryRepository,
         g11: A,
         validation_policy: ValidationPolicy,
-        consent_registry: ConsentRegistryBackend,
+        consent_registry: SqliteG05AuthorityRegistry,
     ) -> Self {
         Self::new(
             ingress,
             RepositoryBackend::Sqlite(repository),
             g11,
             validation_policy,
-            consent_registry: ConsentRegistryBackend::Sqlite(consent_registry),
+            ConsentRegistryBackend::Sqlite(consent_registry),
         )
     }
 
@@ -163,7 +163,7 @@ where
         repository: RepositoryBackend,
         g11: A,
         validation_policy: ValidationPolicy,
-        consent_registry: SqliteG05AuthorityRegistry,
+        consent_registry: ConsentRegistryBackend,
     ) -> Self {
         Self {
             ingress,
