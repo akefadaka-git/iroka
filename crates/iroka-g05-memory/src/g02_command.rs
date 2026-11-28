@@ -946,7 +946,7 @@ mod tests {
             expires_at: 1_190,
             canonical_payload: canonical_policy,
             payload_sha256: hex(&Sha256::digest(
-                &serde_jcs::to_vec(&policy_payload).unwrap(),
+                serde_jcs::to_vec(&policy_payload).unwrap(),
             )),
             signature: policy_signature,
         };
