@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Classification, MemoryCandidate, MemoryClass, PostgresG05AuthorityRegistry, Provenance,
+    Classification, EpisodicConsentAuthority, MemoryCandidate, MemoryClass, PostgresG05AuthorityRegistry, Provenance,
     ProvenanceKind, Purpose, TrustedClock,
 };
 use postgres::NoTls;
