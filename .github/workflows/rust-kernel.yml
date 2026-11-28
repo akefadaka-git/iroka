@@ -54,13 +54,18 @@ jobs:
           expected="$(printf '%s\n' "crates/iroka-brain/src/neurogenetic.rs" | sort)"
           actual="$(git diff --name-only | sort)"
           printf "Expected formatting paths:\n%s\nActual changed paths:\n%s\n" "$expected" "$actual"
-          test "$actual" = "$expected"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- "crates/iroka-brain/src/neurogenetic.rs"
-          git commit -m "style: apply rustfmt to INGA sources"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
-          echo "FORMATTED_COMMIT_SHA=$(git rev-parse HEAD)"
+          if [[ -n "$actual" ]]; then
+            test "$actual" = "$expected"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- "crates/iroka-brain/src/neurogenetic.rs"
+            git commit -m "style: apply rustfmt to INGA sources"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+            echo "FORMATTED_COMMIT_SHA=$(git rev-parse HEAD)"
+          else
+            echo "Rustfmt clean; no formatting commit required."
+            echo "FORMATTED_COMMIT_SHA=$(git rev-parse HEAD)"
+          fi
 
       - name: Check formatting
         run: cargo fmt --all -- --check
