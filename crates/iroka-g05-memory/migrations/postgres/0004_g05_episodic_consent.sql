@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS g05_episodic_consents (
 );
 CREATE INDEX IF NOT EXISTS g05_consent_scope ON g05_episodic_consents(tenant_ref,subject_ref,purpose);
 REVOKE ALL ON g05_episodic_consents FROM PUBLIC;
+REVOKE UPDATE ON g05_episodic_consents FROM iroka_g05_runtime;
 GRANT SELECT, INSERT ON g05_episodic_consents TO iroka_g05_runtime;
 GRANT UPDATE (revoked_at,version) ON g05_episodic_consents TO iroka_g05_runtime;
 GRANT SELECT, INSERT, UPDATE ON g05_memory_records, g05_memory_g11_outbox TO iroka_g05_runtime;
