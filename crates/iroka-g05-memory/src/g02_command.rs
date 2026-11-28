@@ -170,7 +170,9 @@ impl PostgresG02Authority {
         let tls = TlsConnector::builder()
             .build()
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
-        let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+        let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+            .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
+        client.batch_execute("SET ROLE iroka_g02_authority_writer")
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         Ok(Self {
             client,
@@ -537,7 +539,9 @@ impl PostgresG02PolicySnapshotVerifier {
         let tls = TlsConnector::builder()
             .build()
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
-        let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+        let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+            .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
+        client.batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         if roots.iter().any(|root| {
             root.key_id.trim().is_empty()
