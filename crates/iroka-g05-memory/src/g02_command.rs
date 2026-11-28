@@ -642,7 +642,11 @@ impl G02PolicySnapshotVerifier for PostgresG02PolicySnapshotVerifier {
             .iter()
             .find(|root| root.key_id == root_key_id)
             .ok_or(G05Error::AuthorizationDenied)?;
+        let root_not_before = i64::try_from(root.not_before).map_err(|_| G05Error::AuthorizationDenied)?;
+        let root_not_after = i64::try_from(root.not_after).map_err(|_| G05Error::AuthorizationDenied)?;
         if registry_issued_at < 0
+            || registry_issued_at < root_not_before
+            || registry_expires_at > root_not_after
             || registry_expires_at <= now_i
             || registry_issued_at > now_i
             || now < root.not_before
