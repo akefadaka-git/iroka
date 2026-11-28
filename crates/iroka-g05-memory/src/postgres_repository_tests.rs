@@ -612,11 +612,18 @@ fn postgres_episodic_consent_withdrawal_serializes_after_active_capture() {
     let capture_ref = consent_ref.clone();
     let capture_registry_for_thread = capture_registry.clone();
     let capture = thread::spawn(move || {
-        capture_registry_for_thread.with_active_opt_in(&capture_ref, tenant, subject, purpose, 100, || {
-            entered_capture.wait();
-            release_capture.wait();
-            Ok(())
-        })
+        capture_registry_for_thread.with_active_opt_in(
+            &capture_ref,
+            tenant,
+            subject,
+            purpose,
+            100,
+            || {
+                entered_capture.wait();
+                release_capture.wait();
+                Ok(())
+            },
+        )
     });
     entered.wait();
     let revoke_ref = consent_ref.clone();
