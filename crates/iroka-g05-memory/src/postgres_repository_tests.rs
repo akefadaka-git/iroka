@@ -633,7 +633,7 @@ fn postgres_episodic_consent_withdrawal_serializes_after_active_capture() {
 
 #[test]
 fn postgres_g05_runtime_role_cannot_write_g02_authority_tables() {
-    let Ok(url) = database_url() else {
+    let Some(url) = database_url() else {
         return;
     };
     let _guard = POSTGRES_TEST_LOCK.lock().unwrap();
