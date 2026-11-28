@@ -76,4 +76,7 @@ REVOKE ALL ON g02_owner_commands, g02_policy_snapshots, g02_policy_heads, g02_po
 GRANT SELECT ON g02_owner_key_registry_versions, g02_owner_keys, g02_owner_key_revocations, g02_policy_snapshots, g02_policy_heads, g02_policy_revocations, g02_emergency_stop, g02_tenant_memberships TO iroka_g05_runtime;
 GRANT SELECT, INSERT ON g02_owner_commands, g02_owner_key_registry_versions, g02_owner_keys, g02_owner_key_revocations, g02_policy_snapshots, g02_policy_revocations, g02_authority_outbox TO iroka_g02_authority_writer;
 GRANT SELECT, INSERT, UPDATE ON g02_policy_heads, g02_emergency_stop, g02_tenant_memberships, g02_authority_outbox TO iroka_g02_authority_writer;
+-- The deployment DBA must grant iroka_g02_authority_writer to the dedicated
+-- G02 command-service login. Production constructors SET ROLE and fail closed
+-- when that membership is absent.
 COMMIT;
