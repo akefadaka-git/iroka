@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: rust-kernel-${{ github.event.pull_request.number || github.ref }}
@@ -60,7 +60,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Install stable Rust toolchain
         run: |
@@ -69,20 +69,6 @@ jobs:
           rustc --version
           cargo --version
 
-
-      - name: Temporary format and push PR head
-        if: github.event_name == 'pull_request'
-        env:
-          PR_HEAD_REF: ${{ github.head_ref }}
-        run: |
-          cargo fmt --all
-          if ! git diff --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -u
-            git commit -m "style(g05): format least-privilege PostgreSQL role changes"
-            git push origin "HEAD:${PR_HEAD_REF}"
-          fi
 
       - name: Check formatting
         run: cargo fmt --all -- --check
