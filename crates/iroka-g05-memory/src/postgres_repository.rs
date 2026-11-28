@@ -28,7 +28,9 @@ impl PostgresMemoryRepository {
         let tls = TlsConnector::builder()
             .build()
             .map_err(|_| G05Error::RepositoryUnavailable)?;
-        let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+        let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+            .map_err(|_| G05Error::RepositoryUnavailable)?;
+        client.batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G05Error::RepositoryUnavailable)?;
         Ok(Self {
             client: Arc::new(Mutex::new(client)),
@@ -445,7 +447,9 @@ impl PostgresG11OutboxWorker {
         let tls = TlsConnector::builder()
             .build()
             .map_err(|_| G05Error::RepositoryUnavailable)?;
-        let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+        let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+            .map_err(|_| G05Error::RepositoryUnavailable)?;
+        client.batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G05Error::RepositoryUnavailable)?;
         Ok(Self {
             client: Arc::new(Mutex::new(client)),
@@ -678,7 +682,9 @@ impl PostgresG11MemoryAdapter {
         let tls = TlsConnector::builder()
             .build()
             .map_err(|_| G05Error::RepositoryUnavailable)?;
-        let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+        let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+            .map_err(|_| G05Error::RepositoryUnavailable)?;
+        client.batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G05Error::RepositoryUnavailable)?;
         Ok(Self {
             client: Arc::new(Mutex::new(client)),
