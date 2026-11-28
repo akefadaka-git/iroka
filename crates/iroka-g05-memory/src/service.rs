@@ -10,8 +10,9 @@ use iroka_kernel::{RevocationChecker, TenantContext};
 use crate::{
     AuditEvent, AuthenticatedG05Request, AuthorizationRequest, G02AuthorizationAuthority, G05Error,
     G05IngressService, G09ExecutionRevalidator, G11MemoryAuditAuthority, MemoryMetadata,
-    MemoryRecord, MemoryRepository, Operation, PostgresMemoryRepository,
-    PostgresG05AuthorityRegistry, SqliteG05AuthorityRegistry, SqliteMemoryRepository, TrustedClock, ValidationPolicy,
+    MemoryRecord, MemoryRepository, Operation, PostgresG05AuthorityRegistry,
+    PostgresMemoryRepository, SqliteG05AuthorityRegistry, SqliteMemoryRepository, TrustedClock,
+    ValidationPolicy,
 };
 
 /// Adapter for a real sharing destination. It is invoked only inside the
@@ -88,22 +89,73 @@ enum ConsentRegistryBackend {
     Postgres(PostgresG05AuthorityRegistry),
 }
 impl ConsentRegistryBackend {
-    fn with_active_opt_in<T>(&self, reference: &str, tenant: &str, subject: &str, purpose: crate::Purpose, now: u64, effect: impl FnOnce() -> Result<T, G05Error>) -> Result<T, G05Error> {
+    fn with_active_opt_in<T>(
+        &self,
+        reference: &str,
+        tenant: &str,
+        subject: &str,
+        purpose: crate::Purpose,
+        now: u64,
+        effect: impl FnOnce() -> Result<T, G05Error>,
+    ) -> Result<T, G05Error> {
         match self {
-            Self::Sqlite(r) => r.with_active_opt_in(reference,tenant,subject,purpose,now,effect),
-            Self::Postgres(r) => r.with_active_opt_in(reference,tenant,subject,purpose,now,effect),
+            Self::Sqlite(r) => {
+                r.with_active_opt_in(reference, tenant, subject, purpose, now, effect)
+            }
+            Self::Postgres(r) => {
+                r.with_active_opt_in(reference, tenant, subject, purpose, now, effect)
+            }
         }
     }
-    fn grant_episodic_consent(&self, consent_ref: &str, tenant_ref: &str, subject_ref: &str, purpose: crate::Purpose, issuer: &str, credential_id: &str, granted_at: u64, expires_at: u64, action_ref: &str) -> Result<(), G05Error> {
+    fn grant_episodic_consent(
+        &self,
+        consent_ref: &str,
+        tenant_ref: &str,
+        subject_ref: &str,
+        purpose: crate::Purpose,
+        issuer: &str,
+        credential_id: &str,
+        granted_at: u64,
+        expires_at: u64,
+        action_ref: &str,
+    ) -> Result<(), G05Error> {
         match self {
-            Self::Sqlite(r) => r.grant_episodic_consent(consent_ref,tenant_ref,subject_ref,purpose,issuer,credential_id,granted_at,expires_at,action_ref),
-            Self::Postgres(r) => r.grant_episodic_consent(consent_ref,tenant_ref,subject_ref,purpose,issuer,credential_id,granted_at,expires_at,action_ref),
+            Self::Sqlite(r) => r.grant_episodic_consent(
+                consent_ref,
+                tenant_ref,
+                subject_ref,
+                purpose,
+                issuer,
+                credential_id,
+                granted_at,
+                expires_at,
+                action_ref,
+            ),
+            Self::Postgres(r) => r.grant_episodic_consent(
+                consent_ref,
+                tenant_ref,
+                subject_ref,
+                purpose,
+                issuer,
+                credential_id,
+                granted_at,
+                expires_at,
+                action_ref,
+            ),
         }
     }
-    fn revoke_episodic_consent(&self, consent_ref: &str, tenant_ref: &str, subject_ref: &str, now: u64) -> Result<(), G05Error> {
+    fn revoke_episodic_consent(
+        &self,
+        consent_ref: &str,
+        tenant_ref: &str,
+        subject_ref: &str,
+        now: u64,
+    ) -> Result<(), G05Error> {
         match self {
-            Self::Sqlite(r) => r.revoke_episodic_consent(consent_ref,tenant_ref,subject_ref,now),
-            Self::Postgres(r) => r.revoke_episodic_consent(consent_ref,tenant_ref,subject_ref,now),
+            Self::Sqlite(r) => r.revoke_episodic_consent(consent_ref, tenant_ref, subject_ref, now),
+            Self::Postgres(r) => {
+                r.revoke_episodic_consent(consent_ref, tenant_ref, subject_ref, now)
+            }
         }
     }
 }

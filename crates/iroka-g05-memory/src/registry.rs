@@ -4,10 +4,10 @@
 //! authority are deliberately absent from this registry. Those decisions are
 //! resolved by G02; cryptographic reviewer proof is verified by G01.
 use crate::{EpisodicConsentAuthority, G05Error, Purpose};
-use rusqlite::{params, Connection, OptionalExtension};
+use native_tls::TlsConnector;
 use postgres::Client;
 use postgres_native_tls::MakeTlsConnector;
-use native_tls::TlsConnector;
+use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -334,7 +334,6 @@ mod migration_tests {
     }
 }
 
-
 /// Shared PostgreSQL persistence for episodic opt-in. The row lock is held
 /// through the protected capture callback so withdrawal serializes after it.
 #[derive(Clone)]
@@ -343,55 +342,119 @@ pub struct PostgresG05AuthorityRegistry {
 }
 impl PostgresG05AuthorityRegistry {
     pub fn connect(connection_string: &str) -> Result<Self, G05Error> {
-        if !connection_string.contains("sslmode=verify-full") { return Err(G05Error::AuthorityUnavailable); }
-        let tls = TlsConnector::builder().build().map_err(|_| G05Error::AuthorityUnavailable)?;
+        if !connection_string.contains("sslmode=verify-full") {
+            return Err(G05Error::AuthorityUnavailable);
+        }
+        let tls = TlsConnector::builder()
+            .build()
+            .map_err(|_| G05Error::AuthorityUnavailable)?;
         let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
             .map_err(|_| G05Error::AuthorityUnavailable)?;
-        Ok(Self { client: Arc::new(Mutex::new(client)) })
+        Ok(Self {
+            client: Arc::new(Mutex::new(client)),
+        })
     }
     #[cfg(test)]
     pub(crate) fn from_client(client: Client) -> Self {
-        Self { client: Arc::new(Mutex::new(client)) }
+        Self {
+            client: Arc::new(Mutex::new(client)),
+        }
     }
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn grant_episodic_consent(
-        &self, consent_ref: &str, tenant_ref: &str, subject_ref: &str, purpose: Purpose,
-        issuer: &str, credential_id: &str, granted_at: u64, expires_at: u64, action_ref: &str,
+        &self,
+        consent_ref: &str,
+        tenant_ref: &str,
+        subject_ref: &str,
+        purpose: Purpose,
+        issuer: &str,
+        credential_id: &str,
+        granted_at: u64,
+        expires_at: u64,
+        action_ref: &str,
     ) -> Result<(), G05Error> {
-        if [consent_ref,tenant_ref,subject_ref,issuer,credential_id,action_ref]
-            .iter().any(|v| v.trim().is_empty() || v.len() > 512) || granted_at >= expires_at {
+        if [
+            consent_ref,
+            tenant_ref,
+            subject_ref,
+            issuer,
+            credential_id,
+            action_ref,
+        ]
+        .iter()
+        .any(|v| v.trim().is_empty() || v.len() > 512)
+            || granted_at >= expires_at
+        {
             return Err(G05Error::MalformedRecord);
         }
-        let mut client = self.client.lock().map_err(|_| G05Error::AuthorityUnavailable)?;
-        client.execute(
-            "INSERT INTO g05_episodic_consents
+        let mut client = self
+            .client
+            .lock()
+            .map_err(|_| G05Error::AuthorityUnavailable)?;
+        client
+            .execute(
+                "INSERT INTO g05_episodic_consents
              (consent_ref,tenant_ref,subject_ref,purpose,grant_issuer,grant_credential_id,
               granted_at,expires_at,revoked_at,version,action_ref)
              VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,1,$9)",
-            &[&consent_ref,&tenant_ref,&subject_ref,&purpose_key(purpose),&issuer,&credential_id,
-              &to_i64(granted_at)?,&to_i64(expires_at)?,&action_ref],
-        ).map_err(|error| {
-            if error.as_db_error().is_some_and(|db| db.code().code()=="23505") {
-                G05Error::DuplicateRecord
-            } else { G05Error::AuthorityUnavailable }
-        })?;
+                &[
+                    &consent_ref,
+                    &tenant_ref,
+                    &subject_ref,
+                    &purpose_key(purpose),
+                    &issuer,
+                    &credential_id,
+                    &to_i64(granted_at)?,
+                    &to_i64(expires_at)?,
+                    &action_ref,
+                ],
+            )
+            .map_err(|error| {
+                if error
+                    .as_db_error()
+                    .is_some_and(|db| db.code().code() == "23505")
+                {
+                    G05Error::DuplicateRecord
+                } else {
+                    G05Error::AuthorityUnavailable
+                }
+            })?;
         Ok(())
     }
     pub(crate) fn with_active_opt_in<T>(
-        &self, reference: &str, tenant: &str, subject: &str, purpose: Purpose, now: u64,
+        &self,
+        reference: &str,
+        tenant: &str,
+        subject: &str,
+        purpose: Purpose,
+        now: u64,
         effect: impl FnOnce() -> Result<T, G05Error>,
     ) -> Result<T, G05Error> {
-        let mut client = self.client.lock().map_err(|_| G05Error::AuthorityUnavailable)?;
-        let mut tx = client.transaction().map_err(|_| G05Error::AuthorityUnavailable)?;
-        let row = tx.query_opt(
-            "SELECT tenant_ref,subject_ref,purpose,granted_at,expires_at,revoked_at
+        let mut client = self
+            .client
+            .lock()
+            .map_err(|_| G05Error::AuthorityUnavailable)?;
+        let mut tx = client
+            .transaction()
+            .map_err(|_| G05Error::AuthorityUnavailable)?;
+        let row = tx
+            .query_opt(
+                "SELECT tenant_ref,subject_ref,purpose,granted_at,expires_at,revoked_at
              FROM g05_episodic_consents WHERE consent_ref=$1 FOR UPDATE",
-            &[&reference],
-        ).map_err(|_| G05Error::AuthorityUnavailable)?.ok_or(G05Error::EpisodicOptInRequired)?;
-        let stored_tenant: String = row.get(0); let stored_subject: String = row.get(1);
-        let stored_purpose: String = row.get(2); let granted: i64 = row.get(3);
-        let expires: i64 = row.get(4); let revoked: Option<i64> = row.get(5);
-        if stored_tenant != tenant || stored_subject != subject || stored_purpose != purpose_key(purpose) {
+                &[&reference],
+            )
+            .map_err(|_| G05Error::AuthorityUnavailable)?
+            .ok_or(G05Error::EpisodicOptInRequired)?;
+        let stored_tenant: String = row.get(0);
+        let stored_subject: String = row.get(1);
+        let stored_purpose: String = row.get(2);
+        let granted: i64 = row.get(3);
+        let expires: i64 = row.get(4);
+        let revoked: Option<i64> = row.get(5);
+        if stored_tenant != tenant
+            || stored_subject != subject
+            || stored_purpose != purpose_key(purpose)
+        {
             return Err(G05Error::ConsentScopeMismatch);
         }
         if revoked.is_some() || now < from_i64(granted)? || now >= from_i64(expires)? {
@@ -402,30 +465,56 @@ impl PostgresG05AuthorityRegistry {
         Ok(result)
     }
     pub(crate) fn revoke_episodic_consent(
-        &self, consent_ref: &str, tenant_ref: &str, subject_ref: &str, now: u64,
+        &self,
+        consent_ref: &str,
+        tenant_ref: &str,
+        subject_ref: &str,
+        now: u64,
     ) -> Result<(), G05Error> {
-        let mut client = self.client.lock().map_err(|_| G05Error::AuthorityUnavailable)?;
-        let changed = client.execute(
-            "UPDATE g05_episodic_consents SET revoked_at=$1,version=version+1
+        let mut client = self
+            .client
+            .lock()
+            .map_err(|_| G05Error::AuthorityUnavailable)?;
+        let changed = client
+            .execute(
+                "UPDATE g05_episodic_consents SET revoked_at=$1,version=version+1
              WHERE consent_ref=$2 AND tenant_ref=$3 AND subject_ref=$4 AND revoked_at IS NULL",
-            &[&to_i64(now)?,&consent_ref,&tenant_ref,&subject_ref],
-        ).map_err(|_| G05Error::AuthorityUnavailable)?;
-        if changed != 1 { return Err(G05Error::EpisodicOptInRequired); }
+                &[&to_i64(now)?, &consent_ref, &tenant_ref, &subject_ref],
+            )
+            .map_err(|_| G05Error::AuthorityUnavailable)?;
+        if changed != 1 {
+            return Err(G05Error::EpisodicOptInRequired);
+        }
         Ok(())
     }
 }
 impl EpisodicConsentAuthority for PostgresG05AuthorityRegistry {
     fn verify_active_opt_in(
-        &self, reference: &str, tenant: &str, subject: &str, purpose: Purpose, now: u64,
+        &self,
+        reference: &str,
+        tenant: &str,
+        subject: &str,
+        purpose: Purpose,
+        now: u64,
     ) -> Result<(), G05Error> {
-        let mut client = self.client.lock().map_err(|_| G05Error::AuthorityUnavailable)?;
-        let row = client.query_opt(
-            "SELECT tenant_ref,subject_ref,purpose,granted_at,expires_at,revoked_at
+        let mut client = self
+            .client
+            .lock()
+            .map_err(|_| G05Error::AuthorityUnavailable)?;
+        let row = client
+            .query_opt(
+                "SELECT tenant_ref,subject_ref,purpose,granted_at,expires_at,revoked_at
              FROM g05_episodic_consents WHERE consent_ref=$1",
-            &[&reference],
-        ).map_err(|_| G05Error::AuthorityUnavailable)?.ok_or(G05Error::EpisodicOptInRequired)?;
-        let t: String = row.get(0); let s: String = row.get(1); let p: String = row.get(2);
-        let granted: i64 = row.get(3); let expires: i64 = row.get(4); let revoked: Option<i64> = row.get(5);
+                &[&reference],
+            )
+            .map_err(|_| G05Error::AuthorityUnavailable)?
+            .ok_or(G05Error::EpisodicOptInRequired)?;
+        let t: String = row.get(0);
+        let s: String = row.get(1);
+        let p: String = row.get(2);
+        let granted: i64 = row.get(3);
+        let expires: i64 = row.get(4);
+        let revoked: Option<i64> = row.get(5);
         if t != tenant || s != subject || p != purpose_key(purpose) {
             return Err(G05Error::ConsentScopeMismatch);
         }

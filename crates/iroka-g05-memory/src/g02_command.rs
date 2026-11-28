@@ -1,6 +1,8 @@
 //! Root-verified G02 Owner-key registry and transactional signed-command processor.
 //! Root public keys are pinned out-of-band. No private key material is accepted.
-use crate::{G02PolicySnapshot, G02PolicySnapshotVerifier, G05Error, PostgresG09PolicyResolver, TrustedClock};
+use crate::{
+    G02PolicySnapshot, G02PolicySnapshotVerifier, G05Error, PostgresG09PolicyResolver, TrustedClock,
+};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use iroka_kernel::{Policy, RiskLevel, TrustRoot};
 use native_tls::TlsConnector;
@@ -170,7 +172,11 @@ impl PostgresG02Authority {
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
-        Ok(Self { client, roots, clock })
+        Ok(Self {
+            client,
+            roots,
+            clock,
+        })
     }
 
     /// Installs only a root-signed, bounded, sorted registry. The DB high-water
@@ -179,7 +185,10 @@ impl PostgresG02Authority {
         &mut self,
         registry: &SignedOwnerKeyRegistry,
     ) -> Result<(), G02AuthorityError> {
-        let now = self.clock.now_unix_seconds().map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
+        let now = self
+            .clock
+            .now_unix_seconds()
+            .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         let root = self
             .roots
             .iter()
@@ -221,7 +230,8 @@ impl PostgresG02Authority {
             .verify(&bytes, &sig)
             .map_err(|_| G02AuthorityError::InvalidRootSignature)?;
         let digest = hex(&Sha256::digest(&bytes));
-        let canonical_payload = serde_jcs::to_vec(&registry.payload).map_err(|_| G02AuthorityError::Malformed)?;
+        let canonical_payload =
+            serde_jcs::to_vec(&registry.payload).map_err(|_| G02AuthorityError::Malformed)?;
         let mut tx = self
             .client
             .transaction()
@@ -254,11 +264,11 @@ impl PostgresG02Authority {
 
     /// Re-checks the current registry and revocation while holding the signer
     /// row lock, then writes signed evidence, projection and G11 outbox atomically.
-    pub fn execute(
-        &mut self,
-        command: &SignedOwnerCommand,
-    ) -> Result<String, G02AuthorityError> {
-        let now = self.clock.now_unix_seconds().map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
+    pub fn execute(&mut self, command: &SignedOwnerCommand) -> Result<String, G02AuthorityError> {
+        let now = self
+            .clock
+            .now_unix_seconds()
+            .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         let p = &command.payload;
         if p.command_id.trim().is_empty()
             || p.command_id.len() > 128
@@ -517,7 +527,10 @@ pub struct PostgresG02PolicySnapshotVerifier {
 }
 
 impl PostgresG02PolicySnapshotVerifier {
-    pub fn connect(connection_string: &str, roots: Vec<TrustRoot>) -> Result<Self, G02AuthorityError> {
+    pub fn connect(
+        connection_string: &str,
+        roots: Vec<TrustRoot>,
+    ) -> Result<Self, G02AuthorityError> {
         if !connection_string.contains("sslmode=verify-full") || roots.is_empty() {
             return Err(G02AuthorityError::InvalidRoot);
         }
@@ -526,7 +539,12 @@ impl PostgresG02PolicySnapshotVerifier {
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
-        if roots.iter().any(|root| root.key_id.trim().is_empty() || root.provenance_ref.trim().is_empty() || root.not_before >= root.not_after || VerifyingKey::from_bytes(&root.public_key).is_err()) {
+        if roots.iter().any(|root| {
+            root.key_id.trim().is_empty()
+                || root.provenance_ref.trim().is_empty()
+                || root.not_before >= root.not_after
+                || VerifyingKey::from_bytes(&root.public_key).is_err()
+        }) {
             return Err(G02AuthorityError::InvalidRoot);
         }
         Ok(Self {
@@ -597,7 +615,10 @@ impl G02PolicySnapshotVerifier for PostgresG02PolicySnapshotVerifier {
         }
 
         let now_i = i64::try_from(now).map_err(|_| G05Error::AuthorityUnavailable)?;
-        let mut client = self.client.lock().map_err(|_| G05Error::AuthorityUnavailable)?;
+        let mut client = self
+            .client
+            .lock()
+            .map_err(|_| G05Error::AuthorityUnavailable)?;
         let registry_row = client.query_opt(
             "SELECT version,root_key_id,issued_at,expires_at,payload_sha256,registry_payload,registry_signature
              FROM g02_owner_key_registry_versions ORDER BY version DESC LIMIT 1",
@@ -612,44 +633,94 @@ impl G02PolicySnapshotVerifier for PostgresG02PolicySnapshotVerifier {
         let registry_signature: Option<Vec<u8>> = registry_row.get(6);
         let registry_payload_bytes = registry_payload_bytes.ok_or(G05Error::AuthorizationDenied)?;
         let registry_signature = registry_signature.ok_or(G05Error::AuthorizationDenied)?;
-        let root = self.roots.iter().find(|root| root.key_id == root_key_id).ok_or(G05Error::AuthorizationDenied)?;
-        if registry_issued_at < 0 || registry_expires_at <= now_i || registry_issued_at > now_i
-            || now < root.not_before || now >= root.not_after {
+        let root = self
+            .roots
+            .iter()
+            .find(|root| root.key_id == root_key_id)
+            .ok_or(G05Error::AuthorizationDenied)?;
+        if registry_issued_at < 0
+            || registry_expires_at <= now_i
+            || registry_issued_at > now_i
+            || now < root.not_before
+            || now >= root.not_after
+        {
             return Err(G05Error::AuthorizationDenied);
         }
-        let registry_payload: OwnerKeyRegistryPayload = serde_json::from_slice(&registry_payload_bytes)
-            .map_err(|_| G05Error::AuthorizationDenied)?;
-        if serde_jcs::to_vec(&registry_payload).map_err(|_| G05Error::AuthorizationDenied)? != registry_payload_bytes
-            || registry_payload.version != u64::try_from(registry_version).map_err(|_| G05Error::AuthorizationDenied)?
-            || registry_payload.issued_at != u64::try_from(registry_issued_at).map_err(|_| G05Error::AuthorizationDenied)?
-            || registry_payload.expires_at != u64::try_from(registry_expires_at).map_err(|_| G05Error::AuthorizationDenied)? {
+        let registry_payload: OwnerKeyRegistryPayload =
+            serde_json::from_slice(&registry_payload_bytes)
+                .map_err(|_| G05Error::AuthorizationDenied)?;
+        if serde_jcs::to_vec(&registry_payload).map_err(|_| G05Error::AuthorizationDenied)?
+            != registry_payload_bytes
+            || registry_payload.version
+                != u64::try_from(registry_version).map_err(|_| G05Error::AuthorizationDenied)?
+            || registry_payload.issued_at
+                != u64::try_from(registry_issued_at).map_err(|_| G05Error::AuthorizationDenied)?
+            || registry_payload.expires_at
+                != u64::try_from(registry_expires_at).map_err(|_| G05Error::AuthorizationDenied)?
+        {
             return Err(G05Error::AuthorizationDenied);
         }
-        if registry_payload.version == 0 || registry_payload.keys.is_empty() || registry_payload.keys.len() > 256
-            || registry_payload.expires_at <= now || registry_payload.expires_at <= registry_payload.issued_at
+        if registry_payload.version == 0
+            || registry_payload.keys.is_empty()
+            || registry_payload.keys.len() > 256
+            || registry_payload.expires_at <= now
+            || registry_payload.expires_at <= registry_payload.issued_at
             || registry_payload.expires_at - registry_payload.issued_at > MAX_REGISTRY_TTL
-            || registry_payload.keys.windows(2).any(|w| (&w[0].issuer,&w[0].key_id) >= (&w[1].issuer,&w[1].key_id))
-            || registry_payload.keys.iter().any(|k| k.owner_subject.trim().is_empty() || k.issuer.trim().is_empty() || k.key_id.trim().is_empty()
-                || k.not_before >= k.not_after || k.not_after > registry_payload.expires_at || VerifyingKey::from_bytes(&k.public_key).is_err()) {
+            || registry_payload
+                .keys
+                .windows(2)
+                .any(|w| (&w[0].issuer, &w[0].key_id) >= (&w[1].issuer, &w[1].key_id))
+            || registry_payload.keys.iter().any(|k| {
+                k.owner_subject.trim().is_empty()
+                    || k.issuer.trim().is_empty()
+                    || k.key_id.trim().is_empty()
+                    || k.not_before >= k.not_after
+                    || k.not_after > registry_payload.expires_at
+                    || VerifyingKey::from_bytes(&k.public_key).is_err()
+            })
+        {
             return Err(G05Error::AuthorizationDenied);
         }
-        let signed_registry = SignedOwnerKeyRegistry { root_key_id, payload: registry_payload, signature: registry_signature.clone() };
-        let registry_signing_bytes = signed_registry.signing_bytes().map_err(|_| G05Error::AuthorizationDenied)?;
+        let signed_registry = SignedOwnerKeyRegistry {
+            root_key_id,
+            payload: registry_payload,
+            signature: registry_signature.clone(),
+        };
+        let registry_signing_bytes = signed_registry
+            .signing_bytes()
+            .map_err(|_| G05Error::AuthorizationDenied)?;
         if hex(&Sha256::digest(&registry_signing_bytes)) != registry_digest {
             return Err(G05Error::AuthorizationDenied);
         }
-        let root_signature = Signature::from_slice(&registry_signature).map_err(|_| G05Error::AuthorizationDenied)?;
-        VerifyingKey::from_bytes(&root.public_key).map_err(|_| G05Error::AuthorizationDenied)?
-            .verify(&registry_signing_bytes, &root_signature).map_err(|_| G05Error::AuthorizationDenied)?;
-        let binding = signed_registry.payload.keys.iter().find(|binding|
-            binding.owner_subject == snapshot.owner_subject && binding.issuer == snapshot.signer_issuer
-                && binding.key_id == snapshot.signer_key_id
-        ).ok_or(G05Error::AuthorizationDenied)?;
-        let key = client.query_opt(
-            "SELECT public_key,not_before,not_after FROM g02_owner_keys
+        let root_signature = Signature::from_slice(&registry_signature)
+            .map_err(|_| G05Error::AuthorizationDenied)?;
+        VerifyingKey::from_bytes(&root.public_key)
+            .map_err(|_| G05Error::AuthorizationDenied)?
+            .verify(&registry_signing_bytes, &root_signature)
+            .map_err(|_| G05Error::AuthorizationDenied)?;
+        let binding = signed_registry
+            .payload
+            .keys
+            .iter()
+            .find(|binding| {
+                binding.owner_subject == snapshot.owner_subject
+                    && binding.issuer == snapshot.signer_issuer
+                    && binding.key_id == snapshot.signer_key_id
+            })
+            .ok_or(G05Error::AuthorizationDenied)?;
+        let key = client
+            .query_opt(
+                "SELECT public_key,not_before,not_after FROM g02_owner_keys
              WHERE registry_version=$1 AND owner_subject=$2 AND issuer=$3 AND key_id=$4",
-            &[&registry_version,&snapshot.owner_subject,&snapshot.signer_issuer,&snapshot.signer_key_id],
-        ).map_err(|_| G05Error::AuthorityUnavailable)?.ok_or(G05Error::AuthorizationDenied)?;
+                &[
+                    &registry_version,
+                    &snapshot.owner_subject,
+                    &snapshot.signer_issuer,
+                    &snapshot.signer_key_id,
+                ],
+            )
+            .map_err(|_| G05Error::AuthorityUnavailable)?
+            .ok_or(G05Error::AuthorizationDenied)?;
         let public_key: Vec<u8> = key.get(0);
         let not_before: i64 = key.get(1);
         let not_after: i64 = key.get(2);
@@ -699,7 +770,9 @@ mod tests {
 
     struct FixedG02Clock;
     impl TrustedClock for FixedG02Clock {
-        fn now_unix_seconds(&self) -> Result<u64, G05Error> { Ok(1_121) }
+        fn now_unix_seconds(&self) -> Result<u64, G05Error> {
+            Ok(1_121)
+        }
     }
 
     fn test_authority(url: &str, roots: Vec<TrustRoot>) -> PostgresG02Authority {
@@ -872,18 +945,26 @@ mod tests {
             issued_at: 1_110,
             expires_at: 1_190,
             canonical_payload: canonical_policy,
-            payload_sha256: hex(&Sha256::digest(&serde_jcs::to_vec(&policy_payload).unwrap())),
+            payload_sha256: hex(&Sha256::digest(
+                &serde_jcs::to_vec(&policy_payload).unwrap(),
+            )),
             signature: policy_signature,
         };
         let verifier = PostgresG02PolicySnapshotVerifier {
             client: Mutex::new(Client::connect(&url, NoTls).expect("G09 verifier connection")),
             roots: vec![root.clone()],
         };
-        verifier.verify_snapshot(&snapshot, 1_121).expect("pinned-root registry verification");
-        let stored_registry_payload: Vec<u8> = authority.client.query_one(
-            "SELECT registry_payload FROM g02_owner_key_registry_versions WHERE version=$1",
-            &[&to_i64(version).unwrap()],
-        ).expect("stored signed registry evidence").get(0);
+        verifier
+            .verify_snapshot(&snapshot, 1_121)
+            .expect("pinned-root registry verification");
+        let stored_registry_payload: Vec<u8> = authority
+            .client
+            .query_one(
+                "SELECT registry_payload FROM g02_owner_key_registry_versions WHERE version=$1",
+                &[&to_i64(version).unwrap()],
+            )
+            .expect("stored signed registry evidence")
+            .get(0);
         authority.client.batch_execute(
             "ALTER TABLE g02_owner_key_registry_versions DISABLE TRIGGER g02_owner_registry_versions_no_mutation;
              UPDATE g02_owner_key_registry_versions SET registry_payload=decode('00','hex') WHERE version=(SELECT max(version) FROM g02_owner_key_registry_versions);
@@ -898,10 +979,13 @@ mod tests {
             "ALTER TABLE g02_owner_key_registry_versions DISABLE TRIGGER g02_owner_registry_versions_no_mutation",
             &[],
         ).expect("temporarily disable append-only trigger for test restoration");
-        authority.client.execute(
-            "UPDATE g02_owner_key_registry_versions SET registry_payload=$1 WHERE version=$2",
-            &[&stored_registry_payload,&to_i64(version).unwrap()],
-        ).expect("restore signed registry evidence");
+        authority
+            .client
+            .execute(
+                "UPDATE g02_owner_key_registry_versions SET registry_payload=$1 WHERE version=$2",
+                &[&stored_registry_payload, &to_i64(version).unwrap()],
+            )
+            .expect("restore signed registry evidence");
         authority.client.batch_execute(
             "ALTER TABLE g02_owner_key_registry_versions ENABLE TRIGGER g02_owner_registry_versions_no_mutation"
         ).expect("restore append-only trigger");
