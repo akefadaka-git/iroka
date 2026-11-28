@@ -1,0 +1,50 @@
+name: Temporary PR 82 A3 formatter
+
+on:
+  pull_request:
+    types: [synchronize]
+    branches: [feat/g02-postgres-g09-resolver-a3]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tmp-pr82-a3-format
+  cancel-in-progress: false
+
+jobs:
+  format-and-remove:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: true
+      - name: Install Rust formatter
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+      - name: Format and commit corrections
+        env:
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          cargo fmt --all
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -u
+            git commit -m "style(g05): format PostgreSQL authority and consent changes"
+            git push origin "HEAD:${PR_HEAD_REF}"
+          fi
+      - name: Remove temporary formatter workflow
+        env:
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          git rm .github/workflows/tmp-pr82-a3-format.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "ci: remove temporary PR 82 formatter"
+          git push origin "HEAD:${PR_HEAD_REF}"
