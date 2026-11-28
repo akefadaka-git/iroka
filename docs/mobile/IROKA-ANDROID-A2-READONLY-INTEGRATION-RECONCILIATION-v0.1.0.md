@@ -439,3 +439,181 @@ A3 implementation scope, only after separate Owner authorization:
 5. Keep the on-device runtime gated by Section 12 evidence.
 
 No A3 code, merge, rebase, branch deletion, production key provisioning, Android repository creation, deployment or main-branch modification was performed by this A2 reconciliation.
+
+
+---
+
+## 14. A2 refresh — 2026-11-28
+
+**Refresh authority:** Owner direction to complete the read-only Android integration reconciliation and establish the implementation baseline.  
+**Assessment mode:** READ-ONLY for all implementation branches and main; this document update is the only write.  
+**Current canonical main SHA:** `6b7004c897907f5ca40de58fee7222732fd7cde0`  
+**A1 owner-directed addendum:** `7c3268bd31cfec08dbca100a63bcbc6de553d3c4`  
+**A1 document blob:** `6f97504367eb21b535de37fc11788eb405e27a0b`  
+**A2 working branch before this refresh:** `architecture/a2-android-integration-reconciliation` at `d560b50c5dd6dbe1296f569f8fe8cbe9155820fe`.
+
+### 14.1 Current main inventory
+
+The current main tree was fetched recursively at `6b7004c897907f5ca40de58fee7222732fd7cde0`. It contains the root Rust workspace and only `crates/iroka-kernel` as a workspace member. The kernel tree includes G01 identity/trust, G02 governance/policy, G11 assurance/audit, Owner approval, trust lifecycle and one authorization contract test. The repository has no Android application module, Gradle build, Kotlin source, mobile API host, G05/G08/G10 runtime crate or first-party task API on main at this SHA.
+
+This is a statement about the exact main tree inspected, not about isolated candidate branches. The main branch protection endpoint reports `protected: false`; this remains a governance risk and was not changed.
+
+### 14.2 A1 scope reconciliation
+
+The current A1 Android branch is `architecture/a1-android-client-hybrid-spec`, HEAD `7c3268bd31cfec08dbca100a63bcbc6de553d3c4`. Its owner-directed addendum defines the engineering-console product, all eight modules, hybrid local/remote placement, Owner-only admission, no-paid-services constraint, training/evaluation evidence lifecycle and A2 obligations.
+
+PR #131 remains OPEN / DRAFT / UNMERGED. Its base is still the historical main SHA `1aea1447eadf1d827d702fd6c4034fa058aac21e`; compare against current main is DIVERGED, 3 commits ahead / 1 behind. No rebase, retarget, merge or force-push was performed. The documentation commit has no associated workflow run; its file was fetched again and its content/blob SHA verified.
+
+### 14.3 Current Android A2 branch and PR
+
+PR #132 remains OPEN / DRAFT / UNMERGED, head `d560b50c5dd6dbe1296f569f8fe8cbe9155820fe` before this report refresh, base `1aea1447eadf1d827d702fd6c4034fa058aac21e`. Its branch compares to current main as DIVERGED, 3 commits ahead / 1 behind, with merge base `1aea1447eadf1d827d702fd6c4034fa058aac21e`.
+
+The historical A2 sections below are retained as evidence of prior inspections. Their old main/head values are historical snapshots, not current refs. The updated exact refs and dispositions in this section supersede stale candidate HEAD and run references where explicitly stated.
+
+### 14.4 Refreshed candidate PRs and exact-head CI
+
+| Candidate | Current PR/branch HEAD | Exact-head workflow | Current disposition |
+|---|---|---|---|
+| BRAIN PR #27, `feat/brain-a3-b01-cognitive-core` | `5c551a7ab023b05adf98022903cdc0ea8640ae02` | Run #2412 / ID `46128473927`, SUCCESS | Isolated G03 candidate; synthetic deterministic adapter only |
+| CIW PR #23, `feat/ciw-amharic-answer-only-chat` | `69f3c181791a8dd3c5baf3d18d4556f8f316b1a1` | Run #614 / ID `42562324737`, SUCCESS | Browser-oriented authenticated answer-only candidate; not native Android auth |
+| TALORA task API PR #129, `integration/talora-a3-private-api` | `00b323750fb120f80d56191069d10a825e66dc41` | Run #2168 / ID `44458023955`, SUCCESS | Explicitly NOT adopted; TALORA-specific API and fake-only adapter |
+| Android integration PR #133, `feat/a3-android-integration-unification` | `683da7e3f39fcb27a50f46d440fdddcf4d0dde79` | Run #2333 / ID `44678590336`, SUCCESS | Most substantial G02/G05/G11/task-lifecycle integration candidate; not an approved production baseline |
+
+Run #2412 is attached to the exact current BRAIN head, not the older SHA in the initial report. The BRAIN source at this head still rejects caller-populated `principal_ref`, `tenant_context_ref` and `policy_context_ref`, and rejects non-empty domain input references. Its `DeterministicFakeAdapter` explicitly does not contact a model provider. The passing run verifies the isolated crate only; it does not prove a trusted composition or real inference.
+
+Run #2333 is attached to the exact PR #133 head. Its job used a disposable PostgreSQL 16 Actions service and passed formatting, compilation, the production-feature exclusion check, the complete workspace tests and Clippy. The inspected log explicitly shows live PostgreSQL tests for G02 command replay/concurrency, membership/emergency-stop denial, G05/G11 lease exclusivity and restart recovery, G05 insert/CAS concurrency, task idempotency/atomic transitions/event ordering/append-only enforcement, plus the G01/G02/G05/G11 durable activation integration test. This is meaningful candidate evidence, not production database, deployment, or cross-device Android evidence.
+
+### 14.5 PR #133 integration candidate — exact boundary
+
+PR #133 adds a three-member Rust workspace on its branch: `iroka-kernel`, `iroka-g05-memory` and `iroka-task-api`. It contains PostgreSQL G05 persistence/migrations, G01/G02/G09 ingress authority, G11 audit receipt/outbox integration, a bounded G05 HTTP host and a transport-neutral first-party task lifecycle service.
+
+However, current GitHub compare reports this PR branch as DIVERGED from current main: **453 commits ahead / 4 behind**, merge base `1a6f30cc3e64b8551f8e725c4cad8fcc3fa2c472`. The PR itself remains OPEN / DRAFT / UNMERGED and still targets the historical main baseline. This commit graph is too broad and stale to adopt as a clean A3 base without a separately authorized, controlled reconciliation. No branch was rebased, merged, retargeted or copied during A2.
+
+The PR #133 task API contract and source inspection establish these precise limits:
+
+- `iroka-task-api` has authenticated transport-neutral route adapters (`route_authenticated` / `route_with_g01`) and PostgreSQL task/event repositories. It stores metadata and opaque references, not prompts, generated content or credentials.
+- PostgreSQL tests cover idempotent submission, atomic transitions, ordered events and append-only event enforcement. Worker repository primitives cover lease operations and bounded retry/expiry helpers.
+- The socket-level G05 host currently exposes `GET /api/v1/session`, `GET /api/v1/capabilities` and `POST /v1/g05/execute`. It does **not** wire the task API's task submit/status/events/cancel routes.
+- No authenticated worker-service host/process, complete lease-reclaim/expiry-sweeper operations, result-storage/encryption and result-reference authorization, model invocation, or protected-effect dispatcher is verified. The task API's G11 pre-effect permit is a fail-closed boundary; no executor consumes it.
+- The G05 host's session route verifies a presented G01 credential. It is not a native authorization-code/PKCE issuer, refresh-token service, Android client registration, device revocation or lost-device lifecycle.
+- The PR #133 branch has a successful candidate build, but its broad divergence, stale base and incomplete service wiring prevent designation as a directly buildable, production-ready Android backend.
+
+**Decision:** PR #133 is retained as the primary read-only source candidate for G05/G02/G11/task lifecycle reconciliation. It is not merged, adopted as a baseline branch, or treated as the Android runtime.
+
+### 14.6 Native authentication, memory and hybrid placement
+
+**Native authentication:** the Android A2 proposal for Authorization Code + PKCE (S256), exact audience, short-lived G01 access credential, refresh rotation/reuse detection, device-family revocation and Keystore-protected refresh material remains a design proposal. Current main provides credential verification and trust/revocation primitives; no verified native issuer, Android client registration, PKCE exchange, refresh-token family store or device-loss service was found. Until implemented and verified, Owner-only Android admission is not operationally available. A client-side Owner flag or locally stored role is prohibited.
+
+**G05 memory:** the PR #133 candidate provides substantive G05 persistence and authority integration evidence. It is not present on main, not exposed as a complete Android-facing memory API, and not production activated. Memory remains unavailable to the console until an authorized host exposes consent, scope, retention, inspect/correct/delete and audit semantics through a verified interface.
+
+**Hybrid placement:** no Android-compatible model runtime or approved model artifact was found in the inspected repository. First A3 baseline is therefore cloud-authoritative for remote IROKA capabilities, with Android-local UI, device diagnostics, synthetic test preparation, local drafts and explicitly cacheable non-sensitive metadata. Local inference/training of model weights is DISABLED until runtime/artifact/license/provenance/ABI/device-floor/resource/Amharic-evaluation gates pass. Offline queued work is a draft only and must be re-authenticated/re-authorized online.
+
+### 14.7 Full module availability matrix
+
+All eight modules are included in the product scope, but UI scope does not imply backend capability availability.
+
+| Console module | Verified current implementation basis | First A3 treatment |
+|---|---|---|
+| System health | Kernel and candidate host diagnostics only | Show verified service/build/capability status; mark unavailable dependencies |
+| Intelligence training | No production training service/model artifact | Dataset/experiment preparation and run inspection; no model-weight training or provider call |
+| Testing laboratory | Rust candidate CI and contract tests | Test catalogue, run evidence and local synthetic tests |
+| Agent laboratory | No verified Android-facing G07/G08 production service | Registry/trace screens capability-gated; no fabricated agent execution |
+| Knowledge laboratory | No integrated Android-facing G04 retrieval service | Provenance/retrieval UI contracts only; capability unavailable until service verified |
+| Performance laboratory | CI measurements and device telemetry potential | Device diagnostics and benchmark harness; no unsupported server SLO claims |
+| Security/governance | Main G01/G02/G11 primitives plus G05 integration candidate | Read-only trust/policy/audit/approval status; protected actions remain unavailable |
+| Developer/improvement | GitHub candidate workflow evidence and proposals | Logs/CI/evidence and sandbox improvement proposals; no self-promotion or production mutation |
+
+Each capability must be represented as `VERIFIED_AVAILABLE`, `PARTIAL`, `UNAVAILABLE`, `DENIED`, `OFFLINE_ONLY` or `STALE`, with server-reported version and evidence reference. A screen must never imply that an unavailable backend action is executable.
+
+### 14.8 A2 reconciled architecture and first-party contract baseline
+
+The A2 API proposal in Sections 7, 10 and 11 remains the first-party contract direction, independent of TALORA. The initial resource contract is:
+
+- `GET /api/v1/session`
+- `GET /api/v1/capabilities`
+- `POST /api/v1/tasks`
+- `GET /api/v1/tasks/{task_id}`
+- `GET /api/v1/tasks/{task_id}/events`
+- `POST /api/v1/tasks/{task_id}/cancel`
+- `POST /api/v1/session/logout`
+
+All protected endpoints require HTTPS and server-side G01 authentication plus current G02/G09 authorization; task lifecycle state is owned by G08/task orchestration; memory remains G05-owned; protected effects remain G09-owned; audit acceptance remains G11-owned. Request bodies contain bounded, versioned data and opaque references, never caller-authored authority. Durable task transitions/events are atomic, idempotent and replayable. Cancellation of running work requires worker acknowledgment. G11 must accept the matching pre-effect audit event before a protected effect can be attempted.
+
+**Contract status:** architecture baseline for A3 implementation planning, not a deployed or fully wired API. The PR #133 task schema is a useful candidate implementation, but it does not yet satisfy the full route/worker/issuer contract above.
+
+## 15. A3 implementation baseline — frozen for planning, not execution
+
+**Baseline ID:** `IROKA-ANDROID-IMPL-BASELINE-001`  
+**Version:** `0.1.0`  
+**Disposition:** **FROZEN FOR A3 PLANNING — CONTRACT-FIRST / NON-PRODUCTION**  
+**Implementation authorization:** NOT GRANTED by this baseline.
+
+### 15.1 Immutable source and specification pins
+
+| Role | Exact pin | Treatment |
+|---|---|---|
+| Canonical source baseline | `main@6b7004c897907f5ca40de58fee7222732fd7cde0` | Authoritative starting point; unchanged |
+| Owner-directed Android A1 | `architecture/a1-android-client-hybrid-spec@7c3268bd31cfec08dbca100a63bcbc6de553d3c4` | Frozen product scope and constraints |
+| Android A2 reconciliation | Existing A2 branch; this refresh commit becomes the report head | Read-only findings and baseline record |
+| G02/G05/G11/task API source candidate | `feat/a3-android-integration-unification@683da7e3f39fcb27a50f46d440fdddcf4d0dde79` | Reference only; do not merge or build directly on stale/diverged branch |
+| G03 BRAIN source candidate | `feat/brain-a3-b01-cognitive-core@5c551a7ab023b05adf98022903cdc0ea8640ae02` | Fake-only isolated candidate |
+| CIW source candidate | `feat/ciw-amharic-answer-only-chat@69f3c181791a8dd3c5baf3d18d4556f8f316b1a1` | Browser/synthetic candidate only |
+| TALORA task API PR #129 | `integration/talora-a3-private-api@00b323750fb120f80d56191069d10a825e66dc41` | Explicitly excluded from IROKA API adoption |
+
+These are evidence pins, not an instruction to combine source trees. The first A3 integration branch must be created/selected only under separate Owner authorization and must start from a reviewed current-main ancestry. Existing branches and PRs remain untouched.
+
+### 15.2 Android client baseline
+
+- Native Android: Kotlin and Jetpack Compose, subject to A3 dependency/license review.
+- Architecture: feature modules over a small shared core; strict separation of UI, domain/use-case, data/network and platform security.
+- Owner-only public-client sign-in; no embedded client secret, signing key, provider key or privileged static token.
+- Android Keystore for device-bound protected client material; Room/cache only for explicitly approved non-sensitive/offline data.
+- HTTPS API transport, bounded timeouts, certificate validation, structured redacted diagnostics and version negotiation.
+- Hybrid first release: remote IROKA execution where actually available; local UI, diagnostics, synthetic test preparation and safe offline drafts/cache.
+- All eight modules ship as capability-driven screens; unavailable server functions remain visibly unavailable.
+- Amharic/Ethiopic and English UI, Unicode-safe input/output, accessibility and low-resource device behavior are first-release acceptance dimensions.
+- No Android model-weight training, external provider activation, production credential provisioning, paid API, paid hosting or paid CI dependency.
+
+### 15.3 A3 implementation order
+
+1. **A3.1 — source-lineage reconciliation:** establish a clean current-main-based integration branch only after separate authorization; reconcile the PR #133 G02 command-processor/G05 host/task API source without losing authority semantics; no blind cherry-pick or broad 453-commit adoption.
+2. **A3.2 — service contract and host:** wire the first-party task routes into a trusted host; add worker-service identity/host, durable claim/renew/reclaim/expiry, progress replay, cancellation acknowledgment, result storage authorization and health/readiness.
+3. **A3.3 — native Owner authentication:** implement the actual G01-compatible issuer/client registration and PKCE/refresh/revocation lifecycle; verify Owner admission server-side. Do not treat the current G05 credential-verification route as an issuer.
+4. **A3.4 — Android foundation:** app shell, navigation, secure session state, API client, capability discovery, localization and observable error/offline states.
+5. **A3.5 — eight module surfaces:** connect each module only to verified versioned capabilities; keep missing G04/G07/G08/G10 and other capabilities visibly gated.
+6. **A3.6 — test and improvement workflows:** deterministic synthetic fixtures, reproducible run manifests, exact SHA/CI/artifact references, before/after comparison and proposal-only promotion.
+7. **A3.7 — local runtime gate:** evaluate a specific model/runtime and artifact only after provenance, licensing, ABI, device floor, memory/thermal/battery, data and Amharic-quality evidence is available.
+
+### 15.4 A3 acceptance and exact-SHA evidence requirements
+
+A3 must demonstrate, on the exact final commit SHA:
+- Kotlin compilation, unit tests, Android lint/static analysis, dependency/license/SBOM checks and APK build.
+- Owner-only positive and negative authentication tests, PKCE state/nonce/redirect/replay tests, refresh rotation/reuse, expiry, issuer/key revocation and device logout/revocation.
+- Server-side tenant/capability authorization, stale policy/emergency-stop denial and G11 fail-closed behavior.
+- Live PostgreSQL migration, idempotency, task state/CAS, event ordering/replay, worker lease concurrency/restart/reclaim, cancellation races and expiry tests.
+- Socket-level HTTP integration for every published API route, malformed/oversized request handling, TLS/proxy trust and rate limits.
+- No prompt/result/credential leakage into task metadata, event logs, crash reports or analytics.
+- Capability-state correctness across all eight modules and clear separation of synthetic, local and remote results.
+- Offline cache/draft behavior with mandatory online re-authentication/re-authorization before execution.
+- Representative Android device tests, including low-resource behavior and Amharic/Ethiopic rendering.
+- Exact source SHA, workflow run IDs, job logs, test reports and artifact digests recorded together.
+
+A green isolated Rust workflow is not an Android build, a combined service integration test, or deployment evidence. A4 must verify every required job/artifact against the exact final SHA. A5 remains separately authorized.
+
+## 16. A2 disposition and handoff
+
+**Read-only repository and candidate reconciliation:** COMPLETE for the exact refs and evidence enumerated in this refreshed report.  
+**A3 planning baseline:** ESTABLISHED as `IROKA-ANDROID-IMPL-BASELINE-001 v0.1.0`, contract-first and non-production.  
+**Runnable integrated Android backend:** NOT VERIFIED.  
+**Native Owner authentication issuer:** NOT IMPLEMENTED / NOT VERIFIED.  
+**On-device inference/training runtime:** NOT SELECTED / NOT VERIFIED.  
+**Android application repository/code:** NOT CREATED.  
+**Production readiness:** NOT READY.
+
+The remaining gaps are now explicit A3 implementation dependencies, not reasons to repeat the read-only inventory. They must be resolved through authorized A3 work and verified at A4; they are not silently waived by this baseline.
+
+**Preservation:** main, all existing implementation branches and PRs remain unchanged. No source code, workflow, lockfile, dependency, branch protection, credential, provider, production data or deployment was modified. No CI was triggered by this A2 report update. No merge, rebase, retarget, branch creation or A5 action was performed.
+
+**A2 gate result:** **READ-ONLY RECONCILIATION COMPLETE; IMPLEMENTATION BASELINE FROZEN FOR PLANNING.** This does not certify the backend as production-ready and does not authorize A3 implementation, merge or deployment. Separate Owner authorization remains required for A3.
+
+**Next permitted action:** Owner authorization of A3.1 source-lineage reconciliation against the pinned baseline, on an explicitly selected existing branch, followed by exact-SHA verification.
