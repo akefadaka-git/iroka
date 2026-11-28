@@ -13,7 +13,7 @@
 //! audit completion must be coordinated transactionally through a G11-backed
 //! outbox before a lifecycle mutation is reported complete.
 
-use iroka_kernel::{ReviewerProofPayload, SignedReviewerProof, VerifiedPrincipal};
+use iroka_kernel::{SignedReviewerProof, VerifiedPrincipal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -742,6 +742,7 @@ pub trait MemoryRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iroka_kernel::ReviewerProofPayload;
 
     struct AllowGovernance;
     impl GovernancePort for AllowGovernance {
