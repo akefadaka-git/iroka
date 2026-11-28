@@ -280,3 +280,135 @@ This A1 work does not:
 **Main branch:** unchanged at `1aea1447eadf1d827d702fd6c4034fa058aac21e`.
 
 Guiding rule: **IROKA Android is a governed client of IROKA, never a second source of IROKA authority.**
+
+
+---
+
+# Owner-directed A1 scope addendum — IROKA Android Engineering Console
+
+**Addendum ID:** IROKA-ANDROID-A1-ADD-001  
+**Version:** 0.1.1  
+**Date:** 28 November 2026  
+**Status:** OWNER-DIRECTED SCOPE — architecture amendment for A2 reconciliation  
+**Parent specification:** IROKA-ANDROID-A1-001 v0.1.0  
+**Current canonical main observed:** `6b7004c897907f5ca40de58fee7222732fd7cde0`  
+**Working branch:** `architecture/a1-android-client-hybrid-spec`
+
+## A.1 Purpose and product boundary
+
+The first release is an **internal, Owner-only IROKA Android Engineering Console** for training operations, testing, evaluation, system diagnostics and governed intelligence improvement. It is not a public end-user chat application, a second IROKA runtime, or a replacement for the IROKA Kernel.
+
+The console is a native Android control and observability client. It may prepare, submit, monitor and inspect operations exposed by verified IROKA services. It does not become an authority for identity, policy, memory, approval, audit or protected execution.
+
+## A.2 Confirmed Owner decisions
+
+| Decision | Binding value |
+|---|---|
+| Execution architecture | Hybrid: Android local capabilities plus remote IROKA services |
+| Initial module scope | All eight modules in A.3 |
+| Initial access | Owner-only |
+| Product identity | IROKA Android Engineering Console |
+| Canonical authority | Existing IROKA Kernel and governed services |
+| Cost constraint | No paid services, paid workarounds or top-ups |
+| Branch policy | Preserve existing branches; use the existing Android A1 branch for this specification |
+| Delivery gates | A1 → read-only A2 → separately authorized A3 → exact-SHA A4 → separately authorized A5 |
+
+“Owner-only” is the console admission policy, not a blanket authorization for every operation. The authenticated Owner principal still receives only capabilities that G01/G02/G09 and the deployed service explicitly verify and expose. Consequential actions retain their own approval and authorization requirements.
+
+## A.3 Full first-release module scope
+
+1. **System Health and Monitoring** — service and component health, capability availability, resource telemetry, dependency status, alerts and exact environment identity.
+2. **Intelligence Training** — dataset registration and provenance, synthetic/approved corpus preparation, training-job planning, experiment configuration, model/runtime version tracking and training-result inspection. Model-weight training is available only where a real, approved and technically verified training backend exists.
+3. **Testing Laboratory** — unit/contract/integration test orchestration, conformance suites, regression, adversarial/security tests, reproducible test cases, run logs and artifact inspection.
+4. **Agent Laboratory** — agent registry discovery, manifests, versions, permission/capability inspection, isolated agent experiments, execution traces and bounded multi-agent tests.
+5. **Knowledge Laboratory** — source registration, ingestion status, provenance, retrieval evaluation, conflict/freshness inspection and governed correction workflows through G04/G05 interfaces.
+6. **Performance Laboratory** — benchmark orchestration, latency/throughput/resource measurements, model and runtime comparisons, device telemetry and reproducible performance reports.
+7. **Security and Governance** — read-only identity/policy/approval/audit status, authorization-denial diagnostics, trust and revocation status, security test orchestration and emergency-stop status. No private signing keys or independent authority are placed in the app.
+8. **Developer Console and Intelligence Improvement** — service/API diagnostics, structured logs, CI workflow/run visibility, issue and regression tracking, improvement proposals, sandbox experiments, before/after evaluation and promotion-readiness evidence.
+
+Every screen and action must be capability-driven. A module may be visible while an individual capability is marked unavailable, not implemented, denied, offline-only or awaiting A2/A3 integration. UI presence is never evidence that the underlying operation exists.
+
+## A.4 Hybrid execution and placement
+
+**Android-local responsibilities**
+- Console UI, local diagnostics, device health and bounded test-client functions.
+- Offline viewing of explicitly cacheable, non-sensitive reports and previously synchronized metadata.
+- Preparation and validation of synthetic test inputs and experiment manifests.
+- Local-only test execution or inference only where a signed, provenance-verified, compatible artifact and explicit resource/security policy have been approved.
+- Secure local cache and pending non-consequential requests with expiry and visible synchronization state.
+
+**Remote IROKA responsibilities**
+- Authoritative identity, Owner verification, policy decisions and capability discovery.
+- Shared training/evaluation jobs, orchestration, agent execution and model/runtime management.
+- Governed knowledge and memory access, audit, evidence retention and cross-service coordination.
+- Any operation requiring trusted server state, shared compute, protected data or consequential effects.
+
+Placement must be explicit per operation and data class. The console must label results as device-local, remote-verified, synthetic, cached/stale or unavailable. Offline queued requests are proposals only; the server re-authenticates and re-authorizes them at execution time.
+
+No local foundation-model training, production inference artifact, model provider, cloud training service or production execution capability is assumed to exist. Android hardware constraints, artifact provenance, licensing, resource budgets and data handling must be established in A2 before any local model is enabled.
+
+## A.5 Owner-only identity and security boundary
+
+- G01 remains the only identity and credential verification authority.
+- G02 remains the only Owner/governance and approval authority.
+- Console admission must be verified server-side against the exact Owner principal; a client-side flag, local PIN, device property or cached role is insufficient.
+- Initial enrollment, session refresh, logout, revocation and lost-device response must be defined by the G01-compatible native authentication contract in A2.
+- Android Keystore may protect device-bound client material; it must never contain the Owner's private signing key, root trust key, database credential, provider secret or general-purpose privileged bearer token.
+- Owner approvals must use the existing signed approval and protected authorization path. The console may prepare and display approval requests but cannot self-approve or mint authority.
+- No additional user, team, operator or delegated role is included in the first release. Any future expansion requires a versioned Owner decision.
+- Read-only diagnostics must be separated from operations that mutate configuration, data, model state, trust, policy or production resources.
+- Training/evaluation data must be classified, provenance-tracked, access-controlled and retention-governed. Private or restricted data must not be sent to an external model/provider without a separate explicit approval and verified data-handling contract.
+- All model outputs, agent plans, retrieved content, logs and test fixtures are untrusted inputs.
+
+## A.6 Training, testing and improvement lifecycle
+
+The console shall support the following governed lifecycle:
+
+`REGISTER → CLASSIFY → PREPARE → ISOLATE → EXECUTE → EVALUATE → COMPARE → PROPOSE → AUTHORIZE → PROMOTE → VERIFY → RECORD`
+
+- Synthetic fixtures are the default for early integration and adversarial testing.
+- Training and experiment runs require immutable input/version references, configuration digest, environment identity, exact code/model/runtime SHA or version, resource limits, start/end state and retained result evidence.
+- Evaluation must use explicit datasets, metrics, thresholds, baselines and acceptance criteria. No self-reported score is accepted without reproducible run evidence.
+- Improvements are proposals until separately authorized. The console cannot silently modify production prompts, weights, policies, agents, trust roots or service configuration.
+- Production promotion and protected effects remain outside the first-release default path and require separate authorization and A5 controls.
+- Failed, cancelled, partial, stale and non-reproducible runs must remain distinguishable from successful verified results.
+
+## A.7 Cost and service constraints
+
+The first release must use existing repository infrastructure and available no-cost execution capacity. It must not enable paid model providers, paid training services, paid hosting, metered external APIs or paid workarounds. If free runner quota, compute, storage or provider access is unavailable, the operation must be queued, simulated with an explicitly labelled deterministic fixture, or reported unavailable. No top-up or billing change is permitted by this specification.
+
+## A.8 A2 reconciliation obligations
+
+Before A3 implementation, read-only A2 must:
+1. Refresh all relevant branch, PR, commit and workflow evidence against the current main SHA; the prior Android A2 baseline `1aea1447eadf1d827d702fd6c4034fa058aac21e` is historical, not current.
+2. Reconcile the Android A1/A2 PRs and the existing Android integration candidate without merging, rebasing, retargeting or rewriting them.
+3. Verify exact interfaces and dependency lineage for G01, G02, G03, G04, G05, G07, G08, G09, G10, G11 and G12 as required by the eight modules.
+4. Establish the native Owner authentication/session/revocation contract and server-side Owner-only admission.
+5. Identify which training, agent, knowledge, benchmark, diagnostics and CI capabilities are actually implemented, tested and reachable; distinguish candidates from production services.
+6. Reconcile the first-party task API, durable task/event/cancellation lifecycle, worker host, G11 audit gate and result storage by exact SHA and workflow evidence.
+7. Define local-vs-remote placement, offline/cache rules, local artifact admission, device support and data classification.
+8. Produce a capability-to-screen-to-API-to-domain-to-test traceability matrix and an explicit MISSING/PARTIAL/VERIFIED/NOT RUN register.
+9. Record free-tier/runner constraints and ensure no paid dependency is introduced.
+10. Close material incompatibilities and unresolved decisions before proposing an implementation baseline.
+
+A2 remains read-only. Existing implementation branches and PRs are evidence candidates, not implicitly approved dependencies.
+
+## A.9 Acceptance criteria for the first release
+
+- Only the verified Owner principal can establish a console session; non-Owner, expired, revoked, replayed and malformed credentials are denied.
+- Every visible action is backed by a versioned capability declaration and server-side authorization.
+- No secrets, Owner private keys, provider credentials or privileged long-lived tokens are present in the APK, source, logs or local database.
+- Local and remote execution are clearly identified; offline mode cannot perform protected effects or bypass current authorization.
+- Training and experiment runs are reproducible from recorded input/configuration/version/evidence references.
+- Test results expose exact source SHA, workflow/run ID, job status, logs and artifacts where available.
+- Security, governance, memory, audit and emergency-stop status are read-only unless a separately approved operation is exposed.
+- Amharic/Ethiopic and English interfaces, accessibility, device resource limits, privacy and offline/recovery behavior pass the A4 acceptance matrix.
+- No paid service, top-up, provider activation, merge or deployment occurs without separate authorization.
+
+## A.10 Gate and change-control effect
+
+This addendum extends the product scope of IROKA-ANDROID-A1-001; it does not supersede the original constitutional, identity, policy, privacy or authority boundaries. The original A1 architecture remains the parent baseline. The Owner-selected hybrid architecture and full authorized-capability objective are preserved; the new binding product decisions are the engineering-console purpose, eight-module first-release scope, Owner-only admission and no-paid-services constraint.
+
+A2 is the next permitted stage and must remain read-only. A3 implementation, creation of a separate Android repository, merge, production credential provisioning, provider activation, production mutation and A5 deployment are not authorized by this addendum.
+
+**Disposition:** A1 scope amendment documented on the existing Android A1 branch. A2 refresh and reconciliation are required before implementation.
