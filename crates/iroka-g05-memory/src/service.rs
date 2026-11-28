@@ -11,7 +11,7 @@ use crate::{
     AuditEvent, AuthenticatedG05Request, AuthorizationRequest, G02AuthorizationAuthority, G05Error,
     G05IngressService, G09ExecutionRevalidator, G11MemoryAuditAuthority, MemoryMetadata,
     MemoryRecord, MemoryRepository, Operation, PostgresMemoryRepository,
-    SqliteG05AuthorityRegistry, SqliteMemoryRepository, TrustedClock, ValidationPolicy,
+    PostgresG05AuthorityRegistry, SqliteG05AuthorityRegistry, SqliteMemoryRepository, TrustedClock, ValidationPolicy,
 };
 
 /// Adapter for a real sharing destination. It is invoked only inside the
@@ -83,11 +83,36 @@ impl MemoryRepository for RepositoryBackend {
     }
 }
 
+enum ConsentRegistryBackend {
+    Sqlite(SqliteG05AuthorityRegistry),
+    Postgres(PostgresG05AuthorityRegistry),
+}
+impl ConsentRegistryBackend {
+    fn with_active_opt_in<T>(&self, reference: &str, tenant: &str, subject: &str, purpose: crate::Purpose, now: u64, effect: impl FnOnce() -> Result<T, G05Error>) -> Result<T, G05Error> {
+        match self {
+            Self::Sqlite(r) => r.with_active_opt_in(reference,tenant,subject,purpose,now,effect),
+            Self::Postgres(r) => r.with_active_opt_in(reference,tenant,subject,purpose,now,effect),
+        }
+    }
+    fn grant_episodic_consent(&self, consent_ref: &str, tenant_ref: &str, subject_ref: &str, purpose: crate::Purpose, issuer: &str, credential_id: &str, granted_at: u64, expires_at: u64, action_ref: &str) -> Result<(), G05Error> {
+        match self {
+            Self::Sqlite(r) => r.grant_episodic_consent(consent_ref,tenant_ref,subject_ref,purpose,issuer,credential_id,granted_at,expires_at,action_ref),
+            Self::Postgres(r) => r.grant_episodic_consent(consent_ref,tenant_ref,subject_ref,purpose,issuer,credential_id,granted_at,expires_at,action_ref),
+        }
+    }
+    fn revoke_episodic_consent(&self, consent_ref: &str, tenant_ref: &str, subject_ref: &str, now: u64) -> Result<(), G05Error> {
+        match self {
+            Self::Sqlite(r) => r.revoke_episodic_consent(consent_ref,tenant_ref,subject_ref,now),
+            Self::Postgres(r) => r.revoke_episodic_consent(consent_ref,tenant_ref,subject_ref,now),
+        }
+    }
+}
+
 pub struct G05ExecutionService<V, G, C, E, A> {
     ingress: G05IngressService<V, G, C, E>,
     repository: Mutex<RepositoryBackend>,
     g11: A,
-    consent_registry: SqliteG05AuthorityRegistry,
+    consent_registry: ConsentRegistryBackend,
     validation_policy: ValidationPolicy,
 }
 
@@ -105,34 +130,31 @@ where
         repository: SqliteMemoryRepository,
         g11: A,
         validation_policy: ValidationPolicy,
-        consent_registry: SqliteG05AuthorityRegistry,
+        consent_registry: ConsentRegistryBackend,
     ) -> Self {
         Self::new(
             ingress,
             RepositoryBackend::Sqlite(repository),
             g11,
             validation_policy,
-            consent_registry,
+            consent_registry: ConsentRegistryBackend::Sqlite(consent_registry),
         )
     }
 
-    /// Construct the service over the shared PostgreSQL memory repository.
-    /// Note: episodic-consent persistence is still the SQLite registry supplied
-    /// below; production multi-node deployments need a shared PostgreSQL consent
-    /// adapter before enabling consent mutations on this constructor.
+    /// Construct the service over shared PostgreSQL memory and consent stores.
     pub fn new_postgres(
         ingress: G05IngressService<V, G, C, E>,
         repository: PostgresMemoryRepository,
         g11: A,
         validation_policy: ValidationPolicy,
-        consent_registry: SqliteG05AuthorityRegistry,
+        consent_registry: PostgresG05AuthorityRegistry,
     ) -> Self {
         Self::new(
             ingress,
             RepositoryBackend::Postgres(repository),
             g11,
             validation_policy,
-            consent_registry,
+            ConsentRegistryBackend::Postgres(consent_registry),
         )
     }
 
