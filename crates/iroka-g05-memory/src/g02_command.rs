@@ -597,11 +597,6 @@ impl G02PolicySnapshotVerifier for PostgresG02PolicySnapshotVerifier {
         }
 
         let now_i = i64::try_from(now).map_err(|_| G05Error::AuthorityUnavailable)?;
-        let mut client = self
-            .client
-            .lock()
-            .map_err(|_| G05Error::AuthorityUnavailable)?;
-        let now_i = i64::try_from(now).map_err(|_| G05Error::AuthorityUnavailable)?;
         let mut client = self.client.lock().map_err(|_| G05Error::AuthorityUnavailable)?;
         let registry_row = client.query_opt(
             "SELECT version,root_key_id,issued_at,expires_at,payload_sha256,registry_payload,registry_signature
@@ -628,6 +623,14 @@ impl G02PolicySnapshotVerifier for PostgresG02PolicySnapshotVerifier {
             || registry_payload.version != u64::try_from(registry_version).map_err(|_| G05Error::AuthorizationDenied)?
             || registry_payload.issued_at != u64::try_from(registry_issued_at).map_err(|_| G05Error::AuthorizationDenied)?
             || registry_payload.expires_at != u64::try_from(registry_expires_at).map_err(|_| G05Error::AuthorizationDenied)? {
+            return Err(G05Error::AuthorizationDenied);
+        }
+        if registry_payload.version == 0 || registry_payload.keys.is_empty() || registry_payload.keys.len() > 256
+            || registry_payload.expires_at <= now || registry_payload.expires_at <= registry_payload.issued_at
+            || registry_payload.expires_at - registry_payload.issued_at > MAX_REGISTRY_TTL
+            || registry_payload.keys.windows(2).any(|w| (&w[0].issuer,&w[0].key_id) >= (&w[1].issuer,&w[1].key_id))
+            || registry_payload.keys.iter().any(|k| k.owner_subject.trim().is_empty() || k.issuer.trim().is_empty() || k.key_id.trim().is_empty()
+                || k.not_before >= k.not_after || k.not_after > registry_payload.expires_at || VerifyingKey::from_bytes(&k.public_key).is_err()) {
             return Err(G05Error::AuthorizationDenied);
         }
         let signed_registry = SignedOwnerKeyRegistry { root_key_id, payload: registry_payload, signature: registry_signature.clone() };
