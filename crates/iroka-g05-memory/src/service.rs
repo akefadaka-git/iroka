@@ -107,6 +107,7 @@ impl ConsentRegistryBackend {
             }
         }
     }
+    #[allow(clippy::too_many_arguments)]
     fn grant_episodic_consent(
         &self,
         consent_ref: &str,
