@@ -63,7 +63,9 @@ impl<V: G02PolicySnapshotVerifier> PostgresG09PolicyResolver<V> {
         let tls = TlsConnector::builder()
             .build()
             .map_err(|_| G05Error::RepositoryUnavailable)?;
-        let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+        let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+            .map_err(|_| G05Error::AuthorityUnavailable)?;
+        client.batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G05Error::AuthorityUnavailable)?;
         Ok(Self {
             client: Arc::new(Mutex::new(client)),
