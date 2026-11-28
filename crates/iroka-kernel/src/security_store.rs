@@ -1071,13 +1071,25 @@ impl RevocationChecker for SqliteSecurityStore {
 
 impl SqliteSecurityStore {
     pub(crate) fn consume_reviewer_proof(
-        &self, issuer: &str, credential_id: &str, proof_id: &str, digest: &[u8], now: u64,
+        &self,
+        issuer: &str,
+        credential_id: &str,
+        proof_id: &str,
+        digest: &[u8],
+        now: u64,
     ) -> Result<(), SecurityStoreError> {
-        if issuer.trim().is_empty() || credential_id.trim().is_empty() || proof_id.trim().is_empty() || digest.len() != 32 {
+        if issuer.trim().is_empty()
+            || credential_id.trim().is_empty()
+            || proof_id.trim().is_empty()
+            || digest.len() != 32
+        {
             return Err(SecurityStoreError::InvalidVersion);
         }
         let now_i = i64::try_from(now).map_err(|_| SecurityStoreError::InvalidVersion)?;
-        let connection = self.connection.lock().map_err(|_| SecurityStoreError::Unavailable)?;
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         match connection.execute(
             "INSERT INTO reviewer_proof_consumptions(issuer,credential_id,proof_id,digest,consumed_at) VALUES(?1,?2,?3,?4,?5)",
             params![issuer,credential_id,proof_id,digest,now_i],
@@ -1088,7 +1100,6 @@ impl SqliteSecurityStore {
             Err(_) => Err(SecurityStoreError::Unavailable),
         }
     }
-
 }
 
 #[cfg(test)]
