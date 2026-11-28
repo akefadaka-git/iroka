@@ -1,6 +1,6 @@
 //! Root-verified G02 Owner-key registry and transactional signed-command processor.
 //! Root public keys are pinned out-of-band. No private key material is accepted.
-use crate::{G02PolicySnapshot, G02PolicySnapshotVerifier, G05Error, PostgresG09PolicyResolver};
+use crate::{G02PolicySnapshot, G02PolicySnapshotVerifier, G05Error, PostgresG09PolicyResolver, TrustedClock};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use iroka_kernel::{Policy, RiskLevel, TrustRoot};
 use native_tls::TlsConnector;
@@ -143,6 +143,7 @@ pub enum G02AuthorityError {
 pub struct PostgresG02Authority {
     client: Client,
     roots: Vec<TrustRoot>,
+    clock: Arc<dyn TrustedClock>,
 }
 
 impl PostgresG02Authority {
@@ -150,6 +151,7 @@ impl PostgresG02Authority {
     pub fn connect(
         connection_string: &str,
         roots: Vec<TrustRoot>,
+        clock: Arc<dyn TrustedClock>,
     ) -> Result<Self, G02AuthorityError> {
         if !connection_string.contains("sslmode=verify-full") || roots.is_empty() {
             return Err(G02AuthorityError::InvalidRoot);
@@ -168,7 +170,7 @@ impl PostgresG02Authority {
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
-        Ok(Self { client, roots })
+        Ok(Self { client, roots, clock })
     }
 
     /// Installs only a root-signed, bounded, sorted registry. The DB high-water
@@ -176,8 +178,8 @@ impl PostgresG02Authority {
     pub fn install_registry(
         &mut self,
         registry: &SignedOwnerKeyRegistry,
-        now: u64,
     ) -> Result<(), G02AuthorityError> {
+        let now = self.clock.now_unix_seconds().map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         let root = self
             .roots
             .iter()
@@ -219,6 +221,7 @@ impl PostgresG02Authority {
             .verify(&bytes, &sig)
             .map_err(|_| G02AuthorityError::InvalidRootSignature)?;
         let digest = hex(&Sha256::digest(&bytes));
+        let canonical_payload = serde_jcs::to_vec(&registry.payload).map_err(|_| G02AuthorityError::Malformed)?;
         let mut tx = self
             .client
             .transaction()
@@ -236,8 +239,8 @@ impl PostgresG02Authority {
             return Err(G02AuthorityError::RegistryRollback);
         }
         tx.execute(
-            "INSERT INTO g02_owner_key_registry_versions(version,root_key_id,issued_at,expires_at,payload_sha256) VALUES($1,$2,$3,$4,$5)",
-            &[&to_i64(p.version)?, &registry.root_key_id, &to_i64(p.issued_at)?, &to_i64(p.expires_at)?, &digest])
+            "INSERT INTO g02_owner_key_registry_versions(version,root_key_id,issued_at,expires_at,payload_sha256,registry_payload,registry_signature) VALUES($1,$2,$3,$4,$5,$6,$7)",
+            &[&to_i64(p.version)?, &registry.root_key_id, &to_i64(p.issued_at)?, &to_i64(p.expires_at)?, &digest, &canonical_payload, &registry.signature])
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         for k in &p.keys {
             tx.execute(
@@ -254,8 +257,8 @@ impl PostgresG02Authority {
     pub fn execute(
         &mut self,
         command: &SignedOwnerCommand,
-        now: u64,
     ) -> Result<String, G02AuthorityError> {
+        let now = self.clock.now_unix_seconds().map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         let p = &command.payload;
         if p.command_id.trim().is_empty()
             || p.command_id.len() > 128
@@ -510,11 +513,12 @@ struct CanonicalPolicyPayload {
 /// this verifier so the key and policy remain stable through the protected effect.
 pub struct PostgresG02PolicySnapshotVerifier {
     client: Mutex<Client>,
+    roots: Vec<TrustRoot>,
 }
 
 impl PostgresG02PolicySnapshotVerifier {
-    pub fn connect(connection_string: &str) -> Result<Self, G02AuthorityError> {
-        if !connection_string.contains("sslmode=verify-full") {
+    pub fn connect(connection_string: &str, roots: Vec<TrustRoot>) -> Result<Self, G02AuthorityError> {
+        if !connection_string.contains("sslmode=verify-full") || roots.is_empty() {
             return Err(G02AuthorityError::InvalidRoot);
         }
         let tls = TlsConnector::builder()
@@ -522,8 +526,12 @@ impl PostgresG02PolicySnapshotVerifier {
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
+        if roots.iter().any(|root| root.key_id.trim().is_empty() || root.provenance_ref.trim().is_empty() || root.not_before >= root.not_after || VerifyingKey::from_bytes(&root.public_key).is_err()) {
+            return Err(G02AuthorityError::InvalidRoot);
+        }
         Ok(Self {
             client: Mutex::new(client),
+            roots,
         })
     }
 }
@@ -534,8 +542,9 @@ impl PostgresG09PolicyResolver<PostgresG02PolicySnapshotVerifier> {
     pub fn connect_authoritative(
         connection_string: &str,
         policy_id: impl Into<String>,
+        roots: Vec<TrustRoot>,
     ) -> Result<Self, G05Error> {
-        let verifier = PostgresG02PolicySnapshotVerifier::connect(connection_string)
+        let verifier = PostgresG02PolicySnapshotVerifier::connect(connection_string, roots)
             .map_err(|_| G05Error::AuthorityUnavailable)?;
         Self::connect(connection_string, policy_id, Arc::new(verifier))
     }
@@ -592,35 +601,63 @@ impl G02PolicySnapshotVerifier for PostgresG02PolicySnapshotVerifier {
             .client
             .lock()
             .map_err(|_| G05Error::AuthorityUnavailable)?;
-        let key = client
-            .query_opt(
-                "SELECT k.public_key,k.not_before,k.not_after,v.expires_at
-                 FROM g02_owner_keys k
-                 JOIN g02_owner_key_registry_versions v ON v.version=k.registry_version
-                 WHERE k.registry_version=(SELECT max(version) FROM g02_owner_key_registry_versions)
-                   AND k.owner_subject=$1 AND k.issuer=$2 AND k.key_id=$3
-                   AND NOT EXISTS (
-                     SELECT 1 FROM g02_owner_key_revocations r
-                     WHERE r.issuer=k.issuer AND r.key_id=k.key_id
-                   )",
-                &[
-                    &snapshot.owner_subject,
-                    &snapshot.signer_issuer,
-                    &snapshot.signer_key_id,
-                ],
-            )
-            .map_err(|_| G05Error::AuthorityUnavailable)?
-            .ok_or(G05Error::AuthorizationDenied)?;
+        let now_i = i64::try_from(now).map_err(|_| G05Error::AuthorityUnavailable)?;
+        let mut client = self.client.lock().map_err(|_| G05Error::AuthorityUnavailable)?;
+        let registry_row = client.query_opt(
+            "SELECT version,root_key_id,issued_at,expires_at,payload_sha256,registry_payload,registry_signature
+             FROM g02_owner_key_registry_versions ORDER BY version DESC LIMIT 1",
+            &[],
+        ).map_err(|_| G05Error::AuthorityUnavailable)?.ok_or(G05Error::AuthorizationDenied)?;
+        let registry_version: i64 = registry_row.get(0);
+        let root_key_id: String = registry_row.get(1);
+        let registry_issued_at: i64 = registry_row.get(2);
+        let registry_expires_at: i64 = registry_row.get(3);
+        let registry_digest: String = registry_row.get(4);
+        let registry_payload_bytes: Option<Vec<u8>> = registry_row.get(5);
+        let registry_signature: Option<Vec<u8>> = registry_row.get(6);
+        let registry_payload_bytes = registry_payload_bytes.ok_or(G05Error::AuthorizationDenied)?;
+        let registry_signature = registry_signature.ok_or(G05Error::AuthorizationDenied)?;
+        let root = self.roots.iter().find(|root| root.key_id == root_key_id).ok_or(G05Error::AuthorizationDenied)?;
+        if registry_issued_at < 0 || registry_expires_at <= now_i || registry_issued_at > now_i
+            || now < root.not_before || now >= root.not_after {
+            return Err(G05Error::AuthorizationDenied);
+        }
+        let registry_payload: OwnerKeyRegistryPayload = serde_json::from_slice(&registry_payload_bytes)
+            .map_err(|_| G05Error::AuthorizationDenied)?;
+        if serde_jcs::to_vec(&registry_payload).map_err(|_| G05Error::AuthorizationDenied)? != registry_payload_bytes
+            || registry_payload.version != u64::try_from(registry_version).map_err(|_| G05Error::AuthorizationDenied)?
+            || registry_payload.issued_at != u64::try_from(registry_issued_at).map_err(|_| G05Error::AuthorizationDenied)?
+            || registry_payload.expires_at != u64::try_from(registry_expires_at).map_err(|_| G05Error::AuthorizationDenied)? {
+            return Err(G05Error::AuthorizationDenied);
+        }
+        let signed_registry = SignedOwnerKeyRegistry { root_key_id, payload: registry_payload, signature: registry_signature.clone() };
+        let registry_signing_bytes = signed_registry.signing_bytes().map_err(|_| G05Error::AuthorizationDenied)?;
+        if hex(&Sha256::digest(&registry_signing_bytes)) != registry_digest {
+            return Err(G05Error::AuthorizationDenied);
+        }
+        let root_signature = Signature::from_slice(&registry_signature).map_err(|_| G05Error::AuthorizationDenied)?;
+        VerifyingKey::from_bytes(&root.public_key).map_err(|_| G05Error::AuthorizationDenied)?
+            .verify(&registry_signing_bytes, &root_signature).map_err(|_| G05Error::AuthorizationDenied)?;
+        let binding = signed_registry.payload.keys.iter().find(|binding|
+            binding.owner_subject == snapshot.owner_subject && binding.issuer == snapshot.signer_issuer
+                && binding.key_id == snapshot.signer_key_id
+        ).ok_or(G05Error::AuthorizationDenied)?;
+        let key = client.query_opt(
+            "SELECT public_key,not_before,not_after FROM g02_owner_keys
+             WHERE registry_version=$1 AND owner_subject=$2 AND issuer=$3 AND key_id=$4",
+            &[&registry_version,&snapshot.owner_subject,&snapshot.signer_issuer,&snapshot.signer_key_id],
+        ).map_err(|_| G05Error::AuthorityUnavailable)?.ok_or(G05Error::AuthorizationDenied)?;
         let public_key: Vec<u8> = key.get(0);
         let not_before: i64 = key.get(1);
         let not_after: i64 = key.get(2);
-        let registry_expires: i64 = key.get(3);
-        if public_key.len() != 32
-            || not_before < 0
-            || not_before > now_i
-            || not_after <= now_i
-            || registry_expires <= now_i
-        {
+        if public_key.as_slice() != binding.public_key.as_slice() || not_before < 0 || not_after < 0
+            || u64::try_from(not_before).ok() != Some(binding.not_before)
+            || u64::try_from(not_after).ok() != Some(binding.not_after)
+            || binding.not_before > now || binding.not_after <= now
+            || client.query_one(
+                "SELECT EXISTS(SELECT 1 FROM g02_owner_key_revocations WHERE issuer=$1 AND key_id=$2)",
+                &[&snapshot.signer_issuer,&snapshot.signer_key_id],
+            ).map_err(|_| G05Error::AuthorityUnavailable)?.get::<_,bool>(0) {
             return Err(G05Error::AuthorizationDenied);
         }
         let mut public_key_bytes = [0u8; 32];
@@ -657,6 +694,11 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
     use postgres::NoTls;
 
+    struct FixedG02Clock;
+    impl TrustedClock for FixedG02Clock {
+        fn now_unix_seconds(&self) -> Result<u64, G05Error> { Ok(1_121) }
+    }
+
     fn test_authority(url: &str, roots: Vec<TrustRoot>) -> PostgresG02Authority {
         let mut client = Client::connect(url, NoTls).expect("test PostgreSQL connection");
         client
@@ -673,6 +715,7 @@ mod tests {
         PostgresG02Authority {
             client: Client::connect(url, NoTls).expect("authority PostgreSQL connection"),
             roots,
+            clock: Arc::new(FixedG02Clock),
         }
     }
 
@@ -749,7 +792,7 @@ mod tests {
             .to_bytes()
             .to_vec();
         authority
-            .install_registry(&registry, 1_100)
+            .install_registry(&registry)
             .expect("root-verified registry");
 
         let membership = signed_command(
@@ -771,7 +814,7 @@ mod tests {
         );
         let membership_id = membership.payload.command_id.clone();
         let digest = authority
-            .execute(&membership, 1_101)
+            .execute(&membership)
             .expect("signed membership command");
         let row = authority.client.query_one(
             "SELECT active,version FROM g02_tenant_memberships WHERE subject_ref=$1 AND tenant_ref=$2",
@@ -823,7 +866,7 @@ mod tests {
             &owner_a,
         );
         assert_eq!(
-            authority.execute(&rollback_command, 1_106),
+            authority.execute(&rollback_command),
             Err(G02AuthorityError::DatabaseUnavailable)
         );
         let rolled_back: i64 = authority
@@ -849,7 +892,7 @@ mod tests {
             .expect("remove rollback fault");
 
         assert_eq!(
-            authority.execute(&membership, 1_101),
+            authority.execute(&membership),
             Err(G02AuthorityError::Replay)
         );
 
@@ -870,7 +913,7 @@ mod tests {
             &owner_b,
         );
         authority
-            .execute(&revoke, 1_111)
+            .execute(&revoke)
             .expect("second Owner key revokes first");
         let after_revocation = signed_command(
             OwnerCommandPayload {
@@ -890,7 +933,7 @@ mod tests {
             &owner_a,
         );
         assert_eq!(
-            authority.execute(&after_revocation, 1_121),
+            authority.execute(&after_revocation),
             Err(G02AuthorityError::OwnerKeyRevoked)
         );
     }
