@@ -662,20 +662,32 @@ fn postgres_g05_runtime_role_cannot_write_g02_authority_tables() {
         membership_write.is_err(),
         "G05 runtime cannot mutate G02 membership projections"
     );
-    let g05_runtime_rights: bool = client.query_one(
-        "SELECT has_table_privilege('iroka_g05_runtime','g05_memory_records','INSERT')
+    let g05_runtime_rights: bool = client
+        .query_one(
+            "SELECT has_table_privilege('iroka_g05_runtime','g05_memory_records','INSERT')
             AND has_table_privilege('iroka_g05_runtime','g05_episodic_consents','UPDATE')
             AND has_table_privilege('iroka_g05_runtime','g05_memory_g11_outbox','UPDATE')",
-        &[],
-    ).expect("inspect G05 runtime grants").get(0);
-    assert!(g05_runtime_rights, "G05 runtime must have only its required persistence grants");
-    let g02_writer_rights: bool = client.query_one(
-        "SELECT has_table_privilege('iroka_g02_authority_writer','g02_owner_keys','INSERT')
+            &[],
+        )
+        .expect("inspect G05 runtime grants")
+        .get(0);
+    assert!(
+        g05_runtime_rights,
+        "G05 runtime must have only its required persistence grants"
+    );
+    let g02_writer_rights: bool = client
+        .query_one(
+            "SELECT has_table_privilege('iroka_g02_authority_writer','g02_owner_keys','INSERT')
             AND has_table_privilege('iroka_g02_authority_writer','g02_policy_heads','UPDATE')
             AND NOT has_table_privilege('iroka_g02_authority_writer','g02_owner_keys','UPDATE')",
-        &[],
-    ).expect("inspect G02 writer grants").get(0);
-    assert!(g02_writer_rights, "G02 writer must have append-only registry and projection grants");
+            &[],
+        )
+        .expect("inspect G02 writer grants")
+        .get(0);
+    assert!(
+        g02_writer_rights,
+        "G02 writer must have append-only registry and projection grants"
+    );
     client
         .batch_execute("RESET ROLE")
         .expect("reset database role");

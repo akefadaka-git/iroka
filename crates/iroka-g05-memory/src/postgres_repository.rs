@@ -30,7 +30,8 @@ impl PostgresMemoryRepository {
             .map_err(|_| G05Error::RepositoryUnavailable)?;
         let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
             .map_err(|_| G05Error::RepositoryUnavailable)?;
-        client.batch_execute("SET ROLE iroka_g05_runtime")
+        client
+            .batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G05Error::RepositoryUnavailable)?;
         Ok(Self {
             client: Arc::new(Mutex::new(client)),
@@ -449,7 +450,8 @@ impl PostgresG11OutboxWorker {
             .map_err(|_| G05Error::RepositoryUnavailable)?;
         let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
             .map_err(|_| G05Error::RepositoryUnavailable)?;
-        client.batch_execute("SET ROLE iroka_g05_runtime")
+        client
+            .batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G05Error::RepositoryUnavailable)?;
         Ok(Self {
             client: Arc::new(Mutex::new(client)),
@@ -684,7 +686,8 @@ impl PostgresG11MemoryAdapter {
             .map_err(|_| G05Error::RepositoryUnavailable)?;
         let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
             .map_err(|_| G05Error::RepositoryUnavailable)?;
-        client.batch_execute("SET ROLE iroka_g05_runtime")
+        client
+            .batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G05Error::RepositoryUnavailable)?;
         Ok(Self {
             client: Arc::new(Mutex::new(client)),

@@ -350,7 +350,8 @@ impl PostgresG05AuthorityRegistry {
             .map_err(|_| G05Error::AuthorityUnavailable)?;
         let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
             .map_err(|_| G05Error::AuthorityUnavailable)?;
-        client.batch_execute("SET ROLE iroka_g05_runtime")
+        client
+            .batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G05Error::AuthorityUnavailable)?;
         Ok(Self {
             client: Arc::new(Mutex::new(client)),

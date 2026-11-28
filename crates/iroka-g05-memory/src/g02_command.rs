@@ -172,7 +172,8 @@ impl PostgresG02Authority {
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
-        client.batch_execute("SET ROLE iroka_g02_authority_writer")
+        client
+            .batch_execute("SET ROLE iroka_g02_authority_writer")
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         Ok(Self {
             client,
@@ -541,7 +542,8 @@ impl PostgresG02PolicySnapshotVerifier {
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
-        client.batch_execute("SET ROLE iroka_g05_runtime")
+        client
+            .batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G02AuthorityError::DatabaseUnavailable)?;
         if roots.iter().any(|root| {
             root.key_id.trim().is_empty()
@@ -642,8 +644,10 @@ impl G02PolicySnapshotVerifier for PostgresG02PolicySnapshotVerifier {
             .iter()
             .find(|root| root.key_id == root_key_id)
             .ok_or(G05Error::AuthorizationDenied)?;
-        let root_not_before = i64::try_from(root.not_before).map_err(|_| G05Error::AuthorizationDenied)?;
-        let root_not_after = i64::try_from(root.not_after).map_err(|_| G05Error::AuthorizationDenied)?;
+        let root_not_before =
+            i64::try_from(root.not_before).map_err(|_| G05Error::AuthorizationDenied)?;
+        let root_not_after =
+            i64::try_from(root.not_after).map_err(|_| G05Error::AuthorizationDenied)?;
         if registry_issued_at < 0
             || registry_issued_at < root_not_before
             || registry_expires_at > root_not_after
