@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Classification, MemoryCandidate, MemoryClass, Provenance, ProvenanceKind, Purpose, TrustedClock,
+    PostgresG05AuthorityRegistry, Classification, MemoryCandidate, MemoryClass, Provenance, ProvenanceKind, Purpose, TrustedClock,
 };
 use postgres::NoTls;
 use std::sync::{
@@ -576,7 +576,7 @@ fn postgres_g11_receipt_creation_is_idempotent_and_chain_verifiable_after_restar
 
 #[test]
 fn postgres_episodic_consent_withdrawal_serializes_after_active_capture() {
-    let Ok(url) = database_url() else {
+    let Some(url) = database_url() else {
         return;
     };
     let _guard = POSTGRES_TEST_LOCK.lock().unwrap();
