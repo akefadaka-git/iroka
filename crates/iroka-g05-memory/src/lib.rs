@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 mod registry;
-pub use registry::SqliteG05AuthorityRegistry;
+pub use registry::{PostgresG05AuthorityRegistry, SqliteG05AuthorityRegistry};
 
 mod sqlite_repository;
 pub use sqlite_repository::SqliteMemoryRepository;
