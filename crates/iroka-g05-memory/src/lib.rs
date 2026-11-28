@@ -790,6 +790,8 @@ mod tests {
         fn verify_durable_approval(
             &self,
             _receipt: &DurableApprovalReceipt,
+            _record: &MemoryRecord,
+            _reviewer_principal: &VerifiedPrincipal,
             _now: u64,
         ) -> Result<(), G05Error> {
             Ok(())
@@ -1027,17 +1029,6 @@ mod tests {
             signed_proof: test_signed_proof("proof:1"),
         };
         assert_eq!(validate_approval_binding(&record, &receipt, 110), Ok(()));
-        let request = AuthorizationRequest {
-            operation: Operation::ActivateDurable,
-            principal_ref: "reviewer:1".to_owned(),
-            tenant_ref: "tenant:1".to_owned(),
-            subject_ref: "principal:1".to_owned(),
-            purpose: Purpose::TaskContinuity,
-            classification: Classification::Internal,
-            memory_id: Some("memory:1".to_owned()),
-            recipient_refs: vec![],
-            correlation_ref: "trace:1".to_owned(),
-        };
         // Cryptographic activation is exercised through the trusted G01/G05 adapter.
         // This unit test covers the pre-cryptographic record-binding boundary only.
         let mut tampered = receipt.clone();
