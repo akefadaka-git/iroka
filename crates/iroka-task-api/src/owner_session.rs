@@ -295,6 +295,8 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    const _: () = assert!(OWNER_ACCESS_TTL_SECONDS < OWNER_REFRESH_TTL_SECONDS);
+
     #[test]
     fn pkce_s256_matches_rfc_7636_example() {
         let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -320,6 +322,5 @@ mod tests {
     fn access_and_refresh_lifetimes_are_bounded() {
         assert_eq!(OWNER_ACCESS_TTL_SECONDS, 600);
         assert_eq!(OWNER_REFRESH_TTL_SECONDS, 2_592_000);
-        assert!(OWNER_ACCESS_TTL_SECONDS < OWNER_REFRESH_TTL_SECONDS);
     }
 }
