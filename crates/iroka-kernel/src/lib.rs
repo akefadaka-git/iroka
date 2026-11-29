@@ -8,6 +8,7 @@ mod audit_store;
 mod decision;
 #[cfg(test)]
 mod governance;
+mod g01_identity_root;
 mod identity;
 mod identity_crypto;
 mod igacms;
@@ -24,6 +25,11 @@ pub use decision::{Decision, DecisionCode, DecisionReason};
 #[cfg(test)]
 pub(crate) use governance::{
     validate_approval_scope, ApprovalError, ApprovalEvidence, ApprovalVerifier,
+};
+pub use g01_identity_root::{
+    evaluate_identity_root, AlgorithmPolicyEvidence, IdentityRootError, IdentityRootEvidence,
+    IdentityRootInput, IdentityRootOutput, IdentityRootRegistry, IdentityRootRegistryRecord,
+    IssuerLinkEvidence, RootStatus, RootTrustDecision,
 };
 pub use identity::VerifiedPrincipal;
 #[cfg(test)]
