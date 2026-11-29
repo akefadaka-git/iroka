@@ -156,7 +156,8 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Migration $name is already recorded under a different version';
   END IF;
-END;\n\$guard\$;
+END;
+\$guard\$;
 SELECT CASE WHEN EXISTS (SELECT 1 FROM public.iroka_migration_ledger WHERE version='$version' AND checksum_git_blob_sha1='$blob') THEN 'true' ELSE 'false' END AS already_applied \\gset
 \\if :already_applied
 \\echo 'Skipping already-applied migration $version ($name)'
