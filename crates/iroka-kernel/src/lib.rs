@@ -8,6 +8,7 @@ mod audit_store;
 mod decision;
 mod g01_identity_root;
 mod g01_lineage;
+mod g01_compatibility;
 #[cfg(test)]
 mod governance;
 mod identity;
@@ -27,6 +28,10 @@ pub use g01_identity_root::{
     evaluate_identity_root, AlgorithmPolicyEvidence, IdentityRootError, IdentityRootEvidence,
     IdentityRootInput, IdentityRootOutput, IdentityRootRegistry, IdentityRootRegistryRecord,
     IssuerLinkEvidence, RootStatus, RootTrustDecision,
+};
+pub use g01_compatibility::{
+    evaluate_compatibility, CompatibilityDecision, CompatibilityError, CompatibilityEvidence,
+    CompatibilityInput, CompatibilityOutput, CompatibilityProof, CompatibilityResolver,
 };
 pub use g01_lineage::{
     evaluate_lineage, EpochValidationEvidence, GraphIntegrityEvidence, LineageError,
