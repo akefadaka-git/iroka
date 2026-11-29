@@ -115,8 +115,11 @@ fn derive_recovery_key(
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Argon2id parameters"))?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut key = Zeroizing::new([0u8; 32]);
-    argon.hash_password_into(passphrase, salt, &mut *key)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Argon2id key derivation failed"))?;
+    argon
+        .hash_password_into(passphrase, salt, &mut *key)
+        .map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "Argon2id key derivation failed")
+        })?;
     Ok(key)
 }
 
@@ -168,7 +171,11 @@ fn decrypt_recovery(
     let key = derive_recovery_key(passphrase, &salt)?;
     let cipher = ChaCha20Poly1305::new_from_slice(&*key)?;
     let plaintext = Zeroizing::new(
-        cipher.decrypt(Nonce::from_slice(&nonce), ciphertext.as_ref()).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "recovery authentication failed"))?,
+        cipher
+            .decrypt(Nonce::from_slice(&nonce), ciphertext.as_ref())
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "recovery authentication failed")
+            })?,
     );
     if plaintext.len() != 32 {
         return Err("recovered private seed has an invalid length".into());
@@ -279,9 +286,8 @@ fn generation_mode(args: &[String]) -> Result<(), Box<dyn Error>> {
     if passphrase.len() < 16 {
         return Err("recovery passphrase must contain at least 16 bytes".into());
     }
-    let confirmation_passphrase = Zeroizing::new(prompt_password(
-        "Confirm portable recovery passphrase: ",
-    )?);
+    let confirmation_passphrase =
+        Zeroizing::new(prompt_password("Confirm portable recovery passphrase: ")?);
     if passphrase.as_str() != confirmation_passphrase.as_str() {
         return Err("recovery passphrases did not match".into());
     }
