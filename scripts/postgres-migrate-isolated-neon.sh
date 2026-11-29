@@ -93,7 +93,7 @@ BEGIN
       RAISE EXCEPTION 'Refusing clean bootstrap: public schema already contains % relation objects and no IROKA migration ledger', public_object_count;
     END IF;
   END IF;
-END
+END;
 $clean_start$;
 DO $bootstrap$
 BEGIN
@@ -103,7 +103,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Migration login must be non-superuser with CREATEROLE on the isolated test branch';
   END IF;
-END
+END;
 $bootstrap$;
 CREATE TABLE IF NOT EXISTS public.iroka_migration_ledger (
   version text PRIMARY KEY,
@@ -131,7 +131,7 @@ BEGIN
   IF column_count <> 5 THEN
     RAISE EXCEPTION 'Existing migration ledger has an unexpected column layout';
   END IF;
-END
+END;
 $ledger_check$;
 PSQL
 
@@ -212,7 +212,7 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='iroka_g02_authority_writer' AND rolcanlogin=false) THEN
     RAISE EXCEPTION 'Expected G05 runtime and G02 authority writer NOLOGIN roles are missing or misconfigured';
   END IF;
-END
+END;
 $verify$;
 SELECT version, migration_name, checksum_git_blob_sha1, source_commit, applied_at
 FROM public.iroka_migration_ledger
