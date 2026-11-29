@@ -25,7 +25,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  actions: write
 
 concurrency:
   group: rust-kernel-${{ github.event.pull_request.number || github.ref }}
@@ -41,7 +42,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
+          persist-credentials: true
 
       - name: Install stable Rust toolchain
         run: |
@@ -51,22 +52,40 @@ jobs:
           cargo --version
 
       - name: Generate dependency lockfile (bootstrap only)
+        if: github.event_name != 'workflow_dispatch'
         run: cargo generate-lockfile
 
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Compile all targets
-        run: cargo check --workspace --all-targets
+        run: cargo check --workspace --all-targets --locked
 
       - name: Verify production feature set excludes development bypasses
-        run: cargo check --workspace --all-targets --no-default-features
+        run: cargo check --workspace --all-targets --no-default-features --locked
 
       - name: Run complete unit and contract test suite
-        run: cargo test --workspace --all-targets
+        run: cargo test --workspace --all-targets --locked
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -A clippy::pedantic
+
+
+      - name: Commit generated lockfile and dispatch exact-head verification
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/a3-8-g01-tenant-reconciliation'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          if git diff --cached --quiet; then
+            echo "Cargo.lock already matches generated dependency resolution."
+            exit 0
+          fi
+          git commit -m "build(g01): pin portable recovery dependency lockfile"
+          git push origin HEAD:feat/a3-8-g01-tenant-reconciliation
+          gh api --method POST repos/${GITHUB_REPOSITORY}/actions/workflows/rust-kernel.yml/dispatches -f ref=feat/a3-8-g01-tenant-reconciliation
 
       - name: Upload generated lockfile for reconciliation
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -94,11 +113,15 @@ jobs:
           rustc --version
           cargo --version
 
+      - name: Generate dependency lockfile (bootstrap only)
+        if: github.event_name != 'workflow_dispatch'
+        run: cargo generate-lockfile
+
       - name: Run provisioner unit tests including Windows DPAPI round-trip
-        run: cargo test --bin g01-root-provision
+        run: cargo test --locked --bin g01-root-provision
 
       - name: Build release provisioner
-        run: cargo build --release --bin g01-root-provision
+        run: cargo build --locked --release --bin g01-root-provision
 
       - name: Assemble public build artifact
         shell: pwsh
