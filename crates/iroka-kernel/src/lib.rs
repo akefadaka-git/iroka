@@ -7,6 +7,7 @@ mod assurance;
 mod audit_store;
 mod decision;
 mod g01_identity_root;
+mod g01_lineage;
 #[cfg(test)]
 mod governance;
 mod identity;
@@ -26,6 +27,11 @@ pub use g01_identity_root::{
     evaluate_identity_root, AlgorithmPolicyEvidence, IdentityRootError, IdentityRootEvidence,
     IdentityRootInput, IdentityRootOutput, IdentityRootRegistry, IdentityRootRegistryRecord,
     IssuerLinkEvidence, RootStatus, RootTrustDecision,
+};
+pub use g01_lineage::{
+    evaluate_lineage, EpochValidationEvidence, GraphIntegrityEvidence, LineageError,
+    LineageEvidence, LineageInput, LineageOutput, LineageRelationship, LineageResolver,
+    LineageVerificationRecord, ParentResolutionEvidence, ProofVerificationEvidence,
 };
 #[cfg(test)]
 pub(crate) use governance::{
@@ -302,7 +308,7 @@ mod tests {
             "approval:1",
             assertion("owner:1"),
             "records.export",
-            "records:other",
+            "records.export",
             "principal:1",
             "policy-v1",
             90,
