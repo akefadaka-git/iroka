@@ -168,7 +168,7 @@ fn decrypt_recovery(
     let key = derive_recovery_key(passphrase, &salt)?;
     let cipher = ChaCha20Poly1305::new_from_slice(&*key)?;
     let plaintext = Zeroizing::new(
-        cipher.decrypt(Nonce::from_slice(&nonce), ciphertext.as_ref())?,
+        cipher.decrypt(Nonce::from_slice(&nonce), ciphertext.as_ref()).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "recovery authentication failed"))?,
     );
     if plaintext.len() != 32 {
         return Err("recovered private seed has an invalid length".into());
