@@ -43,6 +43,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes postgresql-client
           psql --version
+          readonly_ok="$(psql "${DATABASE_URL}" -X -At -v ON_ERROR_STOP=1 -c "
+            SELECT current_setting('transaction_read_only') = 'on'
+               AND NOT r.rolsuper
+               AND NOT r.rolcreaterole
+               AND NOT r.rolcreatedb
+               AND NOT r.rolbypassrls
+               AND NOT pg_has_role(current_user, 'pg_write_all_data', 'MEMBER')
+               AND NOT pg_has_role(current_user, 'neon_superuser', 'MEMBER')
+               AND current_user <> 'neondb_owner'
+            FROM pg_catalog.pg_roles r
+            WHERE r.rolname = current_user
+          ")"
+          if [[ "${readonly_ok}" != "t" ]]; then
+            echo "::error::Connection role is missing or has elevated privileges; refusing preflight."
+            exit 1
+          fi
 
       - name: Inspect database identity, role boundaries, memberships and schema
         shell: bash
