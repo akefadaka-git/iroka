@@ -28,7 +28,10 @@ impl PostgresMemoryRepository {
         let tls = TlsConnector::builder()
             .build()
             .map_err(|_| G05Error::RepositoryUnavailable)?;
-        let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+        let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+            .map_err(|_| G05Error::RepositoryUnavailable)?;
+        client
+            .batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G05Error::RepositoryUnavailable)?;
         Ok(Self {
             client: Arc::new(Mutex::new(client)),
@@ -216,6 +219,40 @@ impl MemoryRepository for PostgresMemoryRepository {
             serde_json::from_value(value).map_err(|_| G05Error::RepositoryUnavailable)
         })
         .transpose()
+    }
+
+    fn get_metadata_and_content(
+        &self,
+        memory_id: &str,
+    ) -> Result<Option<(MemoryMetadata, MemoryRecord)>, G05Error> {
+        let mut client = self
+            .client
+            .lock()
+            .map_err(|_| G05Error::RepositoryUnavailable)?;
+        let mut tx = client
+            .transaction()
+            .map_err(|_| G05Error::RepositoryUnavailable)?;
+        tx.batch_execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .map_err(|_| G05Error::RepositoryUnavailable)?;
+        let row = tx
+            .query_opt(
+                "SELECT metadata_json,record_json FROM g05_memory_records WHERE memory_id=$1",
+                &[&memory_id],
+            )
+            .map_err(|_| G05Error::RepositoryUnavailable)?;
+        let result = row
+            .map(|row| {
+                let metadata_value: Value = row.get(0);
+                let record_value: Value = row.get(1);
+                let metadata = serde_json::from_value(metadata_value)
+                    .map_err(|_| G05Error::RepositoryUnavailable)?;
+                let record = serde_json::from_value(record_value)
+                    .map_err(|_| G05Error::RepositoryUnavailable)?;
+                Ok((metadata, record))
+            })
+            .transpose()?;
+        tx.commit().map_err(|_| G05Error::RepositoryUnavailable)?;
+        Ok(result)
     }
 
     fn replace_with_audit(
@@ -411,7 +448,10 @@ impl PostgresG11OutboxWorker {
         let tls = TlsConnector::builder()
             .build()
             .map_err(|_| G05Error::RepositoryUnavailable)?;
-        let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+        let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+            .map_err(|_| G05Error::RepositoryUnavailable)?;
+        client
+            .batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G05Error::RepositoryUnavailable)?;
         Ok(Self {
             client: Arc::new(Mutex::new(client)),
@@ -644,7 +684,10 @@ impl PostgresG11MemoryAdapter {
         let tls = TlsConnector::builder()
             .build()
             .map_err(|_| G05Error::RepositoryUnavailable)?;
-        let client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+        let mut client = Client::connect(connection_string, MakeTlsConnector::new(tls))
+            .map_err(|_| G05Error::RepositoryUnavailable)?;
+        client
+            .batch_execute("SET ROLE iroka_g05_runtime")
             .map_err(|_| G05Error::RepositoryUnavailable)?;
         Ok(Self {
             client: Arc::new(Mutex::new(client)),

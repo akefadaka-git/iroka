@@ -1,0 +1,92 @@
+name: IROKA isolated Neon PostgreSQL clean install
+
+on:
+  push:
+    branches:
+      - feat/g02-owner-signed-commands-checkpoint-http-a3
+    paths:
+      - "scripts/postgres-migrate-isolated-neon.sh"
+      - "crates/iroka-g05-memory/migrations/postgres/**"
+      - ".github/workflows/postgres-migration-isolated-neon.yml"
+      - "docs/operations/IROKA-POSTGRES-CLEAN-INSTALL.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iroka-isolated-neon-migration
+  cancel-in-progress: false
+
+jobs:
+  static-check:
+    name: Validate runner syntax and frozen source manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact event SHA
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate shell syntax
+        run: bash -n scripts/postgres-migrate-isolated-neon.sh
+
+      - name: Verify all frozen migration Git blob IDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=0
+          while read -r expected path; do
+            actual="$(git hash-object "$path")"
+            test "$actual" = "$expected"
+            echo "$path: $actual"
+            count=$((count + 1))
+          done < crates/iroka-g05-memory/migrations/postgres/MANIFEST.git-blob-sha1
+          test "$count" -eq 4
+
+  clean-install:
+    needs: static-check
+    if: vars.IROKA_TEST_BRANCH_READY == 'true'
+    name: Apply frozen migrations on isolated Neon branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IROKA_MIGRATION_TARGET: isolated-neon-test
+      IROKA_TEST_DATABASE_URL: ${{ secrets.IROKA_TEST_DATABASE_URL }}
+      IROKA_TEST_DATABASE_HOST: ${{ vars.IROKA_TEST_DATABASE_HOST }}
+      IROKA_TEST_DATABASE_NAME: ${{ vars.IROKA_TEST_DATABASE_NAME }}
+      IROKA_SOURCE_COMMIT: ${{ github.sha }}
+    steps:
+      - name: Checkout exact dispatch SHA
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Verify source and target configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$IROKA_TEST_DATABASE_URL"
+          test -n "$IROKA_TEST_DATABASE_HOST"
+          test -n "$IROKA_TEST_DATABASE_NAME"
+          test "$IROKA_MIGRATION_TARGET" = "isolated-neon-test"
+          echo "Dispatch SHA: $IROKA_SOURCE_COMMIT"
+          echo "Expected isolated test host: $IROKA_TEST_DATABASE_HOST"
+          echo "Expected test database: $IROKA_TEST_DATABASE_NAME"
+          echo "Connection secret is configured; value is intentionally not printed."
+
+      - name: Check runner shell syntax
+        shell: bash
+        run: bash -n scripts/postgres-migrate-isolated-neon.sh
+
+      - name: Apply migrations and verify clean-install schema
+        shell: bash
+        run: bash scripts/postgres-migrate-isolated-neon.sh

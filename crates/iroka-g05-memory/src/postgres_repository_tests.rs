@@ -1,11 +1,12 @@
 use super::*;
 use crate::{
-    Classification, MemoryCandidate, MemoryClass, Provenance, ProvenanceKind, Purpose, TrustedClock,
+    Classification, EpisodicConsentAuthority, MemoryCandidate, MemoryClass,
+    PostgresG05AuthorityRegistry, Provenance, ProvenanceKind, Purpose, TrustedClock,
 };
 use postgres::NoTls;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Barrier,
+    Arc, Barrier, Mutex,
 };
 use std::thread;
 
@@ -32,6 +33,21 @@ fn admin(url: &str) -> Client {
             "../migrations/postgres/0001_shared_g05_g11.sql"
         ))
         .expect("PostgreSQL migration");
+    client
+        .batch_execute(include_str!(
+            "../migrations/postgres/0002_g02_authority.sql"
+        ))
+        .expect("G02 PostgreSQL authority migration");
+    client
+        .batch_execute(include_str!(
+            "../migrations/postgres/0003_g02_owner_key_registry.sql"
+        ))
+        .expect("G02 Owner registry migration");
+    client
+        .batch_execute(include_str!(
+            "../migrations/postgres/0004_g05_episodic_consent.sql"
+        ))
+        .expect("G05 PostgreSQL episodic consent migration");
     client
 }
 
@@ -557,4 +573,125 @@ fn postgres_g11_receipt_creation_is_idempotent_and_chain_verifiable_after_restar
     )
     .unwrap();
     cleanup(&mut admin, &[memory_id]);
+}
+
+#[test]
+fn postgres_episodic_consent_withdrawal_serializes_after_active_capture() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let _guard = POSTGRES_TEST_LOCK.lock().unwrap();
+    let _admin = admin(&url);
+    let consent_ref = unique_id();
+    let tenant = "tenant:consent-concurrency";
+    let subject = "subject:consent-concurrency";
+    let purpose = Purpose::TaskContinuity;
+    let capture_registry = PostgresG05AuthorityRegistry::from_client(
+        Client::connect(&url, NoTls).expect("capture connection"),
+    );
+    let revoke_registry = PostgresG05AuthorityRegistry::from_client(
+        Client::connect(&url, NoTls).expect("revoke connection"),
+    );
+    capture_registry
+        .grant_episodic_consent(
+            &consent_ref,
+            tenant,
+            subject,
+            purpose,
+            "issuer:test",
+            "credential:test",
+            10,
+            10_000,
+            "action:grant",
+        )
+        .expect("grant consent");
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let entered_capture = entered.clone();
+    let release_capture = release.clone();
+    let capture_ref = consent_ref.clone();
+    let capture_registry_for_thread = capture_registry.clone();
+    let capture = thread::spawn(move || {
+        capture_registry_for_thread.with_active_opt_in(
+            &capture_ref,
+            tenant,
+            subject,
+            purpose,
+            100,
+            || {
+                entered_capture.wait();
+                release_capture.wait();
+                Ok(())
+            },
+        )
+    });
+    entered.wait();
+    let revoke_ref = consent_ref.clone();
+    let revoke = thread::spawn(move || {
+        revoke_registry.revoke_episodic_consent(&revoke_ref, tenant, subject, 101)
+    });
+    release.wait();
+    assert_eq!(capture.join().unwrap(), Ok(()));
+    assert_eq!(revoke.join().unwrap(), Ok(()));
+    assert_eq!(
+        capture_registry.verify_active_opt_in(&consent_ref, tenant, subject, purpose, 102),
+        Err(G05Error::EpisodicOptInRequired)
+    );
+}
+
+#[test]
+fn postgres_g05_runtime_role_cannot_write_g02_authority_tables() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let _guard = POSTGRES_TEST_LOCK.lock().unwrap();
+    let mut client = admin(&url);
+    client
+        .batch_execute("SET ROLE iroka_g05_runtime")
+        .expect("assume G05 runtime role");
+    let owner_key_write = client.execute(
+        "INSERT INTO g02_owner_keys(registry_version,owner_subject,issuer,key_id,public_key,not_before,not_after)
+         VALUES(1,'owner:test','issuer:test','key:test',decode(repeat('00',32),'hex'),1,2)", &[]
+    );
+    assert!(
+        owner_key_write.is_err(),
+        "G05 runtime cannot insert Owner-key authority"
+    );
+    let membership_write = client.execute("UPDATE g02_tenant_memberships SET active=FALSE", &[]);
+    assert!(
+        membership_write.is_err(),
+        "G05 runtime cannot mutate G02 membership projections"
+    );
+    let g05_runtime_rights: bool = client
+        .query_one(
+            "SELECT has_table_privilege('iroka_g05_runtime','g05_memory_records','INSERT')
+            AND has_column_privilege('iroka_g05_runtime','g05_episodic_consents','revoked_at','UPDATE')
+            AND has_column_privilege('iroka_g05_runtime','g05_episodic_consents','version','UPDATE')
+            AND NOT has_table_privilege('iroka_g05_runtime','g05_episodic_consents','UPDATE')
+            AND NOT has_column_privilege('iroka_g05_runtime','g05_episodic_consents','purpose','UPDATE')
+            AND has_table_privilege('iroka_g05_runtime','g05_memory_g11_outbox','UPDATE')",
+            &[],
+        )
+        .expect("inspect G05 runtime grants")
+        .get(0);
+    assert!(
+        g05_runtime_rights,
+        "G05 runtime must have only its required persistence grants"
+    );
+    let g02_writer_rights: bool = client
+        .query_one(
+            "SELECT has_table_privilege('iroka_g02_authority_writer','g02_owner_keys','INSERT')
+            AND has_table_privilege('iroka_g02_authority_writer','g02_policy_heads','UPDATE')
+            AND NOT has_table_privilege('iroka_g02_authority_writer','g02_owner_keys','UPDATE')",
+            &[],
+        )
+        .expect("inspect G02 writer grants")
+        .get(0);
+    assert!(
+        g02_writer_rights,
+        "G02 writer must have append-only registry and projection grants"
+    );
+    client
+        .batch_execute("RESET ROLE")
+        .expect("reset database role");
 }

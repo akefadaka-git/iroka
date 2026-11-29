@@ -10,8 +10,14 @@ CREATE TABLE IF NOT EXISTS g02_owner_key_registry_versions (
     issued_at BIGINT NOT NULL CHECK (issued_at >= 0),
     expires_at BIGINT NOT NULL CHECK (expires_at > issued_at),
     payload_sha256 CHAR(64) NOT NULL CHECK (length(payload_sha256) = 64),
+    registry_payload BYTEA,
+    registry_signature BYTEA,
+    CHECK ((registry_payload IS NULL) = (registry_signature IS NULL)),
+    CHECK (registry_signature IS NULL OR octet_length(registry_signature) = 64),
     installed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
+ALTER TABLE g02_owner_key_registry_versions ADD COLUMN IF NOT EXISTS registry_payload BYTEA;
+ALTER TABLE g02_owner_key_registry_versions ADD COLUMN IF NOT EXISTS registry_signature BYTEA;
 
 CREATE TABLE IF NOT EXISTS g02_owner_keys (
     registry_version BIGINT NOT NULL REFERENCES g02_owner_key_registry_versions(version),
@@ -59,4 +65,18 @@ CREATE TRIGGER g02_owner_key_revocations_no_mutation
 BEFORE UPDATE OR DELETE ON g02_owner_key_revocations
 FOR EACH ROW EXECUTE FUNCTION g02_reject_owner_registry_mutation();
 
+DO $roles$
+BEGIN CREATE ROLE iroka_g05_runtime NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END;
+$roles$;
+DO $roles$
+BEGIN CREATE ROLE iroka_g02_authority_writer NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END;
+$roles$;
+REVOKE ALL ON g02_owner_key_registry_versions, g02_owner_keys, g02_owner_key_revocations FROM PUBLIC;
+REVOKE ALL ON g02_owner_commands, g02_policy_snapshots, g02_policy_heads, g02_policy_revocations, g02_emergency_stop, g02_tenant_memberships, g02_authority_outbox FROM PUBLIC;
+GRANT SELECT ON g02_owner_key_registry_versions, g02_owner_keys, g02_owner_key_revocations, g02_policy_snapshots, g02_policy_heads, g02_policy_revocations, g02_emergency_stop, g02_tenant_memberships TO iroka_g05_runtime;
+GRANT SELECT, INSERT ON g02_owner_commands, g02_owner_key_registry_versions, g02_owner_keys, g02_owner_key_revocations, g02_policy_snapshots, g02_policy_revocations, g02_authority_outbox TO iroka_g02_authority_writer;
+GRANT SELECT, INSERT, UPDATE ON g02_policy_heads, g02_emergency_stop, g02_tenant_memberships, g02_authority_outbox TO iroka_g02_authority_writer;
+-- The deployment DBA must grant iroka_g02_authority_writer to the dedicated
+-- G02 command-service login. Production constructors SET ROLE and fail closed
+-- when that membership is absent.
 COMMIT;
