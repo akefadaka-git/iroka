@@ -18,7 +18,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  static-check:
+    name: Validate runner syntax and frozen source manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact event SHA
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate shell syntax
+        run: bash -n scripts/postgres-migrate-isolated-neon.sh
+
+      - name: Verify all frozen migration Git blob IDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=0
+          while read -r expected path; do
+            actual="$(git hash-object "$path")"
+            test "$actual" = "$expected"
+            echo "$path: $actual"
+            count=$((count + 1))
+          done < crates/iroka-g05-memory/migrations/postgres/MANIFEST.git-blob-sha1
+          test "$count" -eq 4
+
   clean-install:
+    needs: static-check
     if: vars.IROKA_TEST_BRANCH_READY == 'true'
     name: Apply frozen migrations on isolated Neon branch
     runs-on: ubuntu-latest
