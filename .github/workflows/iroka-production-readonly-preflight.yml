@@ -1,0 +1,138 @@
+name: IROKA production PostgreSQL read-only preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iroka-production-readonly-preflight
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Read-only production catalog checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PGOPTIONS: "-c default_transaction_read_only=on"
+      PGSSLMODE: require
+      DATABASE_URL: ${{ secrets.IROKA_PROD_READONLY_DATABASE_URL }}
+      G05_SERVICE_LOGIN: ${{ vars.IROKA_G05_SERVICE_LOGIN }}
+      G02_SERVICE_LOGIN: ${{ vars.IROKA_G02_SERVICE_LOGIN }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Require dedicated read-only connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${DATABASE_URL}" ]]; then
+            echo "::error::Missing repository secret IROKA_PROD_READONLY_DATABASE_URL."
+            exit 1
+          fi
+          if [[ "${DATABASE_URL}" == *"-pooler."* ]]; then
+            echo "::error::Use a direct Neon connection for session-level read-only enforcement."
+            exit 1
+          fi
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+          psql --version
+
+      - name: Inspect database identity, role boundaries, memberships and schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql "${DATABASE_URL}" -X -v ON_ERROR_STOP=1 \
+            -v g05_login="${G05_SERVICE_LOGIN:-}" \
+            -v g02_login="${G02_SERVICE_LOGIN:-}" <<'SQL'
+          BEGIN READ ONLY;
+
+          SELECT
+            current_database() AS database_name,
+            current_user AS connected_role,
+            session_user AS session_role,
+            current_setting('transaction_read_only') AS transaction_read_only;
+
+          SELECT
+            rolname,
+            rolcanlogin,
+            rolsuper,
+            rolcreaterole,
+            rolcreatedb,
+            rolbypassrls
+          FROM pg_catalog.pg_roles
+          WHERE rolname IN (
+            current_user,
+            'iroka_g05_runtime',
+            'iroka_g02_authority_writer'
+          )
+          ORDER BY rolname;
+
+          SELECT
+            expected.service_login,
+            expected.required_role,
+            CASE
+              WHEN expected.service_login IS NULL THEN 'UNKNOWN: repository variable not configured'
+              WHEN NOT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_roles r
+                WHERE r.rolname = expected.service_login
+              ) THEN 'FAIL: service login role missing'
+              WHEN NOT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_roles r
+                WHERE r.rolname = expected.required_role
+              ) THEN 'FAIL: required NOLOGIN role missing'
+              WHEN pg_catalog.pg_has_role(
+                expected.service_login,
+                expected.required_role,
+                'MEMBER'
+              ) THEN 'PASS: membership present'
+              ELSE 'FAIL: membership absent'
+            END AS membership_status
+          FROM (
+            VALUES
+              (NULLIF(:'g05_login', '')::name, 'iroka_g05_runtime'::name),
+              (NULLIF(:'g02_login', '')::name, 'iroka_g02_authority_writer'::name)
+          ) AS expected(service_login, required_role);
+
+          SELECT expected.table_name,
+                 to_regclass('public.' || expected.table_name) IS NOT NULL AS present
+          FROM unnest(ARRAY[
+            'g05_memory_records',
+            'g05_memory_g11_outbox',
+            'g11_memory_audit_events',
+            'g11_memory_audit_head',
+            'g11_memory_receipts',
+            'g11_signed_checkpoints',
+            'g02_owner_commands',
+            'g02_policy_snapshots',
+            'g02_policy_heads',
+            'g02_policy_revocations',
+            'g02_emergency_stop',
+            'g02_tenant_memberships',
+            'g02_authority_outbox',
+            'g02_owner_key_registry_versions',
+            'g02_owner_keys',
+            'g02_owner_key_revocations',
+            'g05_episodic_consents'
+          ]) AS expected(table_name)
+          ORDER BY expected.table_name;
+
+          SELECT
+            'NOT ATTESTED BY CATALOG QUERY' AS migration_order_status,
+            'The four source migrations are ordered in the repository; this schema has no migration ledger proving production application order.' AS evidence_note;
+
+          ROLLBACK;
+          SQL
+
+          {
+            echo "### IROKA production PostgreSQL read-only preflight"
+            echo "- Database queries ran inside an explicit READ ONLY transaction."
+            echo "- Migration order, trusted-clock provider health, and pinned-root custody require separate evidence."
+            echo "- This workflow does not apply migrations, create roles, grant privileges, or write application data."
+          } >> "$GITHUB_STEP_SUMMARY"
