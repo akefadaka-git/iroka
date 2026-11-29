@@ -33,6 +33,9 @@ sslmode="$(IROKA_TEST_DATABASE_URL="$IROKA_TEST_DATABASE_URL" python3 -c 'import
 [[ "$actual_db" == "$IROKA_TEST_DATABASE_NAME" ]] || die "Connection database does not match IROKA_TEST_DATABASE_NAME."
 [[ "$sslmode" == "verify-full" ]] || die "Require sslmode=verify-full for the isolated Neon endpoint."
 
+connected_db="$(psql "$IROKA_TEST_DATABASE_URL" -X --no-psqlrc -v ON_ERROR_STOP=1 -Atqc 'SELECT current_database()')"
+[[ "$connected_db" == "$IROKA_TEST_DATABASE_NAME" ]] || die "Connected database identity does not match the configured isolated test database."
+
 # Frozen source inventory. These are Git blob object IDs, not mutable branch names.
 declare -a versions=("0001" "0002" "0003" "0004")
 declare -a names=(
@@ -72,6 +75,26 @@ trap 'rm -f "$tmp_sql"' EXIT
 cat >"$tmp_sql" <<'PSQL'
 \set ON_ERROR_STOP on
 SELECT pg_advisory_lock(77305110);
+DO $clean_start$
+DECLARE
+  ledger_exists boolean;
+  public_object_count integer;
+BEGIN
+  ledger_exists := to_regclass('public.iroka_migration_ledger') IS NOT NULL;
+  IF NOT ledger_exists THEN
+    SELECT count(*) INTO public_object_count
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relkind IN ('r','p','v','m','S','f')
+      AND c.relname <> 'iroka_migration_ledger'
+      AND c.relname NOT LIKE 'pg_%';
+    IF public_object_count <> 0 THEN
+      RAISE EXCEPTION 'Refusing clean bootstrap: public schema already contains % relation objects and no IROKA migration ledger', public_object_count;
+    END IF;
+  END IF;
+END
+$clean_start$;
 DO $bootstrap$
 BEGIN
   IF NOT EXISTS (
