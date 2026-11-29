@@ -81,7 +81,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.lock crates/iroka-kernel/src/bin/g01-root-provision.rs scripts/provision-g01-root.ps1 docs/operations/G01-OFFLINE-ROOT-GENERATION.md
+          git add Cargo.lock crates/iroka-kernel/src/bin/g01-root-provision.rs crates/iroka-kernel/src/bin/g01-recovery-fixture.rs scripts/provision-g01-root.ps1 docs/operations/G01-OFFLINE-ROOT-GENERATION.md
           if git diff --cached --quiet; then
             echo "Cargo.lock already matches generated dependency resolution."
             exit 0
