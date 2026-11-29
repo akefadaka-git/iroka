@@ -19,7 +19,7 @@ use rand_core::{OsRng, RngCore};
 use rpassword::prompt_password;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 const PRIVATE_FILE: &str = "g01-root-private.dpapi";
 const PUBLIC_FILE: &str = "g01-root-public.json";
@@ -111,10 +111,12 @@ fn derive_recovery_key(
     passphrase: &[u8],
     salt: &[u8],
 ) -> Result<Zeroizing<[u8; 32]>, Box<dyn Error>> {
-    let params = Params::new(ARGON_MEMORY_KIB, ARGON_ITERATIONS, ARGON_LANES, Some(32))?;
+    let params = Params::new(ARGON_MEMORY_KIB, ARGON_ITERATIONS, ARGON_LANES, Some(32))
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Argon2id parameters"))?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut key = Zeroizing::new([0u8; 32]);
-    argon.hash_password_into(passphrase, salt, &mut *key)?;
+    argon.hash_password_into(passphrase, salt, &mut *key)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Argon2id key derivation failed"))?;
     Ok(key)
 }
 
@@ -128,7 +130,9 @@ fn encrypt_recovery(
     OsRng.fill_bytes(&mut nonce);
     let key = derive_recovery_key(passphrase, &salt)?;
     let cipher = ChaCha20Poly1305::new_from_slice(&*key)?;
-    let ciphertext = cipher.encrypt(Nonce::from_slice(&nonce), seed.as_slice())?;
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce), seed.as_slice())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "recovery encryption failed"))?;
     Ok(RecoveryEnvelope {
         schema_version: 1,
         cipher: "ChaCha20-Poly1305".into(),
