@@ -53,7 +53,7 @@ pub struct ConsumedOwnerAuthorizationCode {
 pub trait OwnerAuthorizationCodeStore: Send + Sync {
     fn consume_code(
         &self,
-        code: &str,
+        input: &OwnerCodeExchange,
         now: u64,
     ) -> Result<ConsumedOwnerAuthorizationCode, OwnerSessionError>;
 }
@@ -165,7 +165,7 @@ where
         now: u64,
     ) -> Result<OwnerSessionTokens, OwnerSessionError> {
         validate_exchange_input(input)?;
-        let grant = self.codes.consume_code(&input.authorization_code, now)?;
+        let grant = self.codes.consume_code(input, now)?;
         if grant.expires_at <= now
             || grant.client_id != input.client_id
             || grant.redirect_uri != input.redirect_uri
