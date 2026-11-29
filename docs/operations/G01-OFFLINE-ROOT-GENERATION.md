@@ -47,3 +47,19 @@
 - NOT_ACTIVATED remains the manifest state after both operations.
 - Production activation remains a separate Owner-controlled ceremony after independent public-identity verification and the signed clock-only manifest policy are ready.
 - A partially written output directory after an interrupted operation must be inspected and handled manually; the utility refuses to overwrite any existing files.
+
+
+## Safe physical validation with disposable fixtures (no production root)
+
+**Never run the production provisioner's default generation mode for a recovery test.** It creates a real G01 signing identity even though it remains NOT_ACTIVATED.
+
+Use only the separate `g01-recovery-fixture.exe` and `provision-g01-recovery-fixture.ps1`. This utility has no production mode and requires the exact `TEST_ONLY_DO_NOT_TRUST` marker and separate `g01-test-fixture-*` filenames. Production restore rejects fixture manifests; fixture restore rejects production manifests.
+
+1. On Windows device A, extract the validation artifact and verify all files against `checksums.txt`.
+2. Run the fixture launcher. Confirm only with `CREATE-IROKA-G01-TEST-FIXTURE`; enter a unique passphrase at the hidden prompts.
+3. Transfer only `g01-test-fixture-recovery.json` and `g01-test-fixture-public.json` to Windows device B. Keep the passphrase separate. Never transfer the DPAPI file.
+4. On device B, run the same fixture launcher with `-Restore -RecoveryFile <path> -Manifest <path>`, then enter the passphrase.
+5. Compare key ID and public manifest. Each device must create its own DPAPI CurrentUser copy.
+6. Record device/user identities, checksums and observed results, then remove disposable fixture files using appropriate media-sanitization procedures.
+
+Android may store the encrypted JSON as a transfer medium, but cannot execute this Windows DPAPI restore utility. A genuine separate-device restore requires a second Windows device; a second user profile on one PC is supplementary only. This is not production custody evidence and does not create, activate, pin, register or deploy a production trust root.

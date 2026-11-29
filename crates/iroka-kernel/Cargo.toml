@@ -24,5 +24,9 @@ sha2 = "=0.10.9"
 rusqlite = { version = "=0.32.1", features = ["bundled"] }
 zeroize = "=1.9.1"
 
+[[bin]]
+name = "g01-recovery-fixture"
+path = "src/bin/g01-recovery-fixture.rs"
+
 [lints]
 workspace = true

@@ -29,34 +29,34 @@ const ARGON_ITERATIONS: u32 = 3;
 const ARGON_LANES: u32 = 1;
 
 #[derive(Debug, Serialize, Deserialize)]
-struct PublicManifest {
-    schema_version: u32,
-    purpose: String,
-    algorithm: String,
-    key_id: String,
-    public_key_encoding: String,
-    public_key_hex: String,
-    fingerprint_algorithm: String,
-    fingerprint: String,
-    private_key_protection: String,
-    private_key_file: String,
-    activation_status: String,
+pub(super) struct PublicManifest {
+    pub(super) schema_version: u32,
+    pub(super) purpose: String,
+    pub(super) algorithm: String,
+    pub(super) key_id: String,
+    pub(super) public_key_encoding: String,
+    pub(super) public_key_hex: String,
+    pub(super) fingerprint_algorithm: String,
+    pub(super) fingerprint: String,
+    pub(super) private_key_protection: String,
+    pub(super) private_key_file: String,
+    pub(super) activation_status: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct RecoveryEnvelope {
-    schema_version: u32,
-    cipher: String,
-    kdf: String,
-    memory_kib: u32,
-    iterations: u32,
-    lanes: u32,
-    salt_base64: String,
-    nonce_base64: String,
-    ciphertext_base64: String,
+pub(super) struct RecoveryEnvelope {
+    pub(super) schema_version: u32,
+    pub(super) cipher: String,
+    pub(super) kdf: String,
+    pub(super) memory_kib: u32,
+    pub(super) iterations: u32,
+    pub(super) lanes: u32,
+    pub(super) salt_base64: String,
+    pub(super) nonce_base64: String,
+    pub(super) ciphertext_base64: String,
 }
 
-fn hex_lower(bytes: &[u8]) -> String {
+pub(super) fn hex_lower(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -78,7 +78,7 @@ fn decode_hex_32(input: &str) -> Result<[u8; 32], Box<dyn Error>> {
     Ok(output)
 }
 
-fn public_identity(public_key: &[u8; 32]) -> (String, String) {
+pub(super) fn public_identity(public_key: &[u8; 32]) -> (String, String) {
     let digest = Sha256::digest(public_key);
     let digest_hex = hex_lower(&digest);
     (
@@ -87,12 +87,12 @@ fn public_identity(public_key: &[u8; 32]) -> (String, String) {
     )
 }
 
-fn verify_seed_matches_manifest(
+pub(super) fn verify_seed_identity(
     seed: &[u8; 32],
     manifest: &PublicManifest,
 ) -> Result<(), Box<dyn Error>> {
     if manifest.schema_version != 1 || manifest.algorithm != "Ed25519" {
-        return Err("unsupported G01 public manifest schema or algorithm".into());
+        return Err("unsupported public manifest schema or algorithm".into());
     }
     let expected_public = decode_hex_32(&manifest.public_key_hex)?;
     let signing_key = SigningKey::from_bytes(seed);
@@ -107,7 +107,20 @@ fn verify_seed_matches_manifest(
     Ok(())
 }
 
-fn derive_recovery_key(
+fn verify_seed_matches_manifest(
+    seed: &[u8; 32],
+    manifest: &PublicManifest,
+) -> Result<(), Box<dyn Error>> {
+    if manifest.purpose != "G01 offline trust root; clock-authority manifest signing restricted by signed manifest policy"
+        || manifest.activation_status != "NOT_ACTIVATED"
+        || manifest.private_key_file != PRIVATE_FILE
+    {
+        return Err("manifest is not a production G01 NOT_ACTIVATED manifest".into());
+    }
+    verify_seed_identity(seed, manifest)
+}
+
+pub(super) fn derive_recovery_key(
     passphrase: &[u8],
     salt: &[u8],
 ) -> Result<Zeroizing<[u8; 32]>, Box<dyn Error>> {
@@ -123,7 +136,7 @@ fn derive_recovery_key(
     Ok(key)
 }
 
-fn encrypt_recovery(
+pub(super) fn encrypt_recovery(
     seed: &[u8; 32],
     passphrase: &[u8],
 ) -> Result<RecoveryEnvelope, Box<dyn Error>> {
@@ -149,7 +162,7 @@ fn encrypt_recovery(
     })
 }
 
-fn decrypt_recovery(
+pub(super) fn decrypt_recovery(
     envelope: &RecoveryEnvelope,
     passphrase: &[u8],
 ) -> Result<Zeroizing<[u8; 32]>, Box<dyn Error>> {
@@ -185,7 +198,7 @@ fn decrypt_recovery(
     Ok(seed)
 }
 
-fn write_new_file(path: PathBuf, bytes: &[u8]) -> Result<(), Box<dyn Error>> {
+pub(super) fn write_new_file(path: PathBuf, bytes: &[u8]) -> Result<(), Box<dyn Error>> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
@@ -193,7 +206,7 @@ fn write_new_file(path: PathBuf, bytes: &[u8]) -> Result<(), Box<dyn Error>> {
 }
 
 #[cfg(windows)]
-fn dpapi_transform(input: &[u8], protect: bool) -> Result<Vec<u8>, Box<dyn Error>> {
+pub(super) fn dpapi_transform(input: &[u8], protect: bool) -> Result<Vec<u8>, Box<dyn Error>> {
     use std::process::{Command, Stdio};
 
     let operation = if protect { "Protect" } else { "Unprotect" };
@@ -230,7 +243,7 @@ fn dpapi_transform(_input: &[u8], _protect: bool) -> Result<Vec<u8>, Box<dyn Err
     Err("G01 root provisioning and restore are supported only on Windows".into())
 }
 
-fn output_directory(args: &[String]) -> Result<PathBuf, Box<dyn Error>> {
+pub(super) fn output_directory(args: &[String]) -> Result<PathBuf, Box<dyn Error>> {
     let mut output = None;
     let mut index = 0;
     while index < args.len() {
@@ -254,7 +267,7 @@ fn output_directory(args: &[String]) -> Result<PathBuf, Box<dyn Error>> {
     Ok(path)
 }
 
-fn argument_path(args: &[String], flag: &str) -> Result<PathBuf, Box<dyn Error>> {
+pub(super) fn argument_path(args: &[String], flag: &str) -> Result<PathBuf, Box<dyn Error>> {
     let position = args
         .iter()
         .position(|argument| argument == flag)
@@ -392,7 +405,7 @@ mod tests {
         let (key_id, fingerprint) = public_identity(&public_key);
         PublicManifest {
             schema_version: 1,
-            purpose: "test-only".into(),
+            purpose: "G01 offline trust root; clock-authority manifest signing restricted by signed manifest policy".into(),
             algorithm: "Ed25519".into(),
             key_id,
             public_key_encoding: "raw-32-byte-hex".into(),

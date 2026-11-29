@@ -120,18 +120,26 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         run: cargo generate-lockfile
 
-      - name: Run provisioner unit tests including Windows DPAPI round-trip
+      - name: Run production provisioner tests including Windows DPAPI round-trip
         run: cargo test --locked --bin g01-root-provision
 
-      - name: Build release provisioner
+      - name: Run isolated fixture tests including Windows DPAPI round-trip
+        run: cargo test --locked --bin g01-recovery-fixture
+
+      - name: Build production provisioner
         run: cargo build --locked --release --bin g01-root-provision
+
+      - name: Build isolated fixture utility
+        run: cargo build --locked --release --bin g01-recovery-fixture
 
       - name: Assemble public build artifact
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target/release/g01-root-provision.exe dist/
+          Copy-Item target/release/g01-recovery-fixture.exe dist/
           Copy-Item scripts/provision-g01-root.ps1 dist/
+          Copy-Item scripts/provision-g01-recovery-fixture.ps1 dist/
           $lines = @()
           Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
@@ -142,7 +150,7 @@ jobs:
       - name: Upload Windows provisioner artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: g01-root-provision-windows
+          name: g01-portable-recovery-validation-windows
           path: dist/
           if-no-files-found: error
           retention-days: 14
