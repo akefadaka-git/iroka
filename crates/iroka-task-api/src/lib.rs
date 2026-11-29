@@ -11,6 +11,13 @@ use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 
 mod audit;
+mod owner_session;
+pub use owner_session::{
+    ConsumedOwnerAuthorizationCode, OwnerAccessCredentialIssuer, OwnerAuthorizationCodeStore,
+    OwnerCodeExchange, OwnerSessionAuthority, OwnerSessionError, OwnerSessionMaterial,
+    OwnerSessionService, OwnerSessionStore, OwnerSessionTokens, OWNER_ACCESS_TTL_SECONDS,
+    OWNER_CONSOLE_AUDIENCE, OWNER_REFRESH_TTL_SECONDS,
+};
 pub use audit::{PostgresTaskAuditAuthority, TaskAuditAuthority, TaskAuditEvent, TaskAuditReceipt, TaskEffectAuditGate, TaskEffectPermit};
 
 mod worker;
