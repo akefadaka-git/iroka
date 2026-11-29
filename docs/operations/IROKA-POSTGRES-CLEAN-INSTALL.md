@@ -14,7 +14,7 @@ The migration runner intentionally requires all of the following:
 - an exact `IROKA_TEST_DATABASE_NAME`
 - a direct Neon endpoint (no `-pooler.` hostname)
 - `sslmode=verify-full`
-- a non-superuser migration login with `CREATEROLE` on the isolated branch
+- a dedicated migration login on the isolated branch with `LOGIN`, `CREATEROLE`, `NOSUPERUSER`, `NOCREATEDB`, and `NOBYPASSRLS` (the runner verifies all five flags before DDL)
 
 The workflow never references the production database secret. The exact-host check binds the URL to the configured test endpoint; it does not independently discover Neon branch identity. Set the host only after verifying the branch name and branch ID in Neon Console.
 
