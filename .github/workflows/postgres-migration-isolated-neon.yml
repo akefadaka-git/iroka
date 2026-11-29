@@ -1,6 +1,13 @@
 name: IROKA isolated Neon PostgreSQL clean install
 
 on:
+  push:
+    branches:
+      - feat/g02-owner-signed-commands-checkpoint-http-a3
+    paths:
+      - "scripts/postgres-migrate-isolated-neon.sh"
+      - "crates/iroka-g05-memory/migrations/postgres/**"
+      - ".github/workflows/postgres-migration-isolated-neon.yml"
   workflow_dispatch:
 
 permissions:
@@ -12,6 +19,7 @@ concurrency:
 
 jobs:
   clean-install:
+    if: vars.IROKA_TEST_BRANCH_READY == 'true'
     name: Apply frozen migrations on isolated Neon branch
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -45,6 +53,10 @@ jobs:
           echo "Expected isolated test host: $IROKA_TEST_DATABASE_HOST"
           echo "Expected test database: $IROKA_TEST_DATABASE_NAME"
           echo "Connection secret is configured; value is intentionally not printed."
+
+      - name: Check runner shell syntax
+        shell: bash
+        run: bash -n scripts/postgres-migrate-isolated-neon.sh
 
       - name: Apply migrations and verify clean-install schema
         shell: bash
