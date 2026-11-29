@@ -99,7 +99,12 @@ DO $bootstrap$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_roles
-    WHERE rolname = current_user AND rolsuper = false AND rolcreaterole = true
+    WHERE rolname = current_user
+      AND rolcanlogin = true
+      AND rolsuper = false
+      AND rolcreaterole = true
+      AND rolcreatedb = false
+      AND rolbypassrls = false
   ) THEN
     RAISE EXCEPTION 'Migration login must be non-superuser with CREATEROLE on the isolated test branch';
   END IF;
