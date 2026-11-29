@@ -82,3 +82,4 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
+# Formatting and full verification retry: feat/inga-neurogenetic-a3-foundation
