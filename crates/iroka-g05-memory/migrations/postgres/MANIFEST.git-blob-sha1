@@ -1,0 +1,4 @@
+6120de29d0a0e498a8c18c8513563863b41df214  crates/iroka-g05-memory/migrations/postgres/0001_shared_g05_g11.sql
+c6d492d8b0f006265d2ccd109a8dc871096bc586  crates/iroka-g05-memory/migrations/postgres/0002_g02_authority.sql
+97ee7440123b1beac5b6fc1d3b252c367b0a84ac  crates/iroka-g05-memory/migrations/postgres/0003_g02_owner_key_registry.sql
+6fb0301b2156b145f63d44791a3bb1a9a588a216  crates/iroka-g05-memory/migrations/postgres/0004_g05_episodic_consent.sql
