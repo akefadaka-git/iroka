@@ -11,7 +11,9 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
 
+#[cfg(windows)]
 use base64::engine::general_purpose::STANDARD;
+#[cfg(windows)]
 use base64::Engine as _;
 use ed25519_dalek::SigningKey;
 use rand_core::OsRng;
