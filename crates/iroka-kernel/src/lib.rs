@@ -313,7 +313,7 @@ mod tests {
             "approval:1",
             assertion("owner:1"),
             "records.export",
-            "records.export",
+            "records:other",
             "principal:1",
             "policy-v1",
             90,
