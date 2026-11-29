@@ -1,0 +1,51 @@
+name: IROKA isolated Neon PostgreSQL clean install
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iroka-isolated-neon-migration
+  cancel-in-progress: false
+
+jobs:
+  clean-install:
+    name: Apply frozen migrations on isolated Neon branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IROKA_MIGRATION_TARGET: isolated-neon-test
+      IROKA_TEST_DATABASE_URL: ${{ secrets.IROKA_TEST_DATABASE_URL }}
+      IROKA_TEST_DATABASE_HOST: ${{ vars.IROKA_TEST_DATABASE_HOST }}
+      IROKA_TEST_DATABASE_NAME: ${{ vars.IROKA_TEST_DATABASE_NAME }}
+      IROKA_SOURCE_COMMIT: ${{ github.sha }}
+    steps:
+      - name: Checkout exact dispatch SHA
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Verify source and target configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$IROKA_TEST_DATABASE_URL"
+          test -n "$IROKA_TEST_DATABASE_HOST"
+          test -n "$IROKA_TEST_DATABASE_NAME"
+          test "$IROKA_MIGRATION_TARGET" = "isolated-neon-test"
+          echo "Dispatch SHA: $IROKA_SOURCE_COMMIT"
+          echo "Expected isolated test host: $IROKA_TEST_DATABASE_HOST"
+          echo "Expected test database: $IROKA_TEST_DATABASE_NAME"
+          echo "Connection secret is configured; value is intentionally not printed."
+
+      - name: Apply migrations and verify clean-install schema
+        shell: bash
+        run: bash scripts/postgres-migrate-isolated-neon.sh
