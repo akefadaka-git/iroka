@@ -522,6 +522,7 @@ dependencies = [
 name = "iroka-task-api"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "iroka-g05-memory",
  "iroka-kernel",
  "native-tls",
