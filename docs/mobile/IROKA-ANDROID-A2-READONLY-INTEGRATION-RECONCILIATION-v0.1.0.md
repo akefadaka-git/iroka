@@ -617,3 +617,147 @@ The remaining gaps are now explicit A3 implementation dependencies, not reasons 
 **A2 gate result:** **READ-ONLY RECONCILIATION COMPLETE; IMPLEMENTATION BASELINE FROZEN FOR PLANNING.** This does not certify the backend as production-ready and does not authorize A3 implementation, merge or deployment. Separate Owner authorization remains required for A3.
 
 **Next permitted action:** Owner authorization of A3.1 source-lineage reconciliation against the pinned baseline, on an explicitly selected existing branch, followed by exact-SHA verification.
+
+
+## 17. A2 exact-SHA evidence completion — 2026-11-29
+
+**Authority:** Owner direction to complete the remaining read-only evidence collection, prioritize Owner authentication/task lifecycle/agent execution, produce the eight-module API-to-test matrix and freeze the A3 planning baseline.
+**Mode:** Read-only inspection of implementation refs, tests, comparisons and Actions evidence. This report-only commit is the sole write; no source, workflow, dependency, lockfile, branch target, credential, production resource or deployment is changed.
+**A2 branch before this report commit:** architecture/a2-android-integration-reconciliation@118a5faee37f10b39bfc0789d506277de3049d5f.
+**Canonical current main:** 6b7004c897907f5ca40de58fee7222732fd7cde0.
+
+### 17.1 Foundational contract determination
+
+#### G01 — identity and Owner authentication
+
+Current-main implementation files inspected at 6b7004c897907f5ca40de58fee7222732fd7cde0:
+- crates/iroka-kernel/src/identity.rs blob 36b4230be95e4f72f79e1d4b6b1b29e9062de051: opaque VerifiedPrincipal; test-only assertion/verifier seam; principal construction is restricted to the trusted crate boundary.
+- crates/iroka-kernel/src/identity_crypto.rs blob 1ae42e7439129af0d27148ccc9f8f0b11cd28575: compact JWS Ed25519 credential verifier; issuer/key trust, key validity, claims, audience, expiry and credential/key revocation checks; revocation adapter failure is a deny condition.
+- crates/iroka-kernel/src/owner_approval.rs blob b81a5961565be4b0825c7070a1a2101047c42bc2: explicitly provisioned Owner public keys, signed scoped approvals, expiry/replay protection and one-time consumption. This is an approval-verification mechanism, not a user sign-in/session issuer.
+- crates/iroka-kernel/src/service.rs blob 20a978bbd5b7bf6e0eaf38d92a4e10c5c7ee9682; crates/iroka-kernel/tests/authorization_contract.rs blob d22977252844b0a2c454957b99ee22b6b12fae4a.
+
+G01 root candidate inspected at implementation/a3-1-g01-identity-root@3802690359f5cbe6215e5ae6643ec77612fad734; implementation g01_identity_root.rs blob c48c4e4fbc91a7994989383f434eab55ec0b84cd. Exact-ref Actions run #2025 / ID 44242558076 completed SUCCESS; its job passed formatting, all-target compilation, production-feature guard, complete unit/contract tests, schema/traceability audit and Clippy.
+
+The integrated PR #133 G01 test file crates/iroka-g05-memory/tests/g01_authenticated_principal.rs at 683da7e3f39fcb27a50f46d440fdddcf4d0dde79 (blob acff2d5e6c421f9ce05efeaf7a0b8797a63da388) contains tests for root-signed trust and credential verification, forged-signature rejection, Owner-signed membership/designation/delegation, reviewer-proof binding/one-time consumption and G01/G02/G05/G11 durable activation.
+
+**Verified:** credential verification and trusted-principal creation; separate signed Owner authority/approval primitives.
+**Not verified / missing:** a production Owner authentication issuer, Android client registration, Authorization Code + PKCE exchange, native access-token issuance, refresh rotation/reuse detection, device-bound session lifecycle, device/lost-device revocation endpoint, and an explicit server-side Owner-only console admission test. A client-side Owner flag is not an acceptable substitute. Until these are implemented and tested, the Owner-only Android console cannot authenticate operationally.
+
+#### G02 — Owner authority and tenant/policy authorization
+
+Candidate implementation/a3-g02-owner-governance@47593d4aee130a83a90402e0d38957b0ee14cecd inspected:
+- owner_governance.rs blob 77ef1dac5dae31309ac0f64f25f9608cf6f5cd14: signed Owner decision/approval and register-snapshot evaluation; read-only evaluator, not an execution grant.
+- authority_source.rs blob 10b4f5ef2725d2797afc717ee5178142750ea639: signed principal registration and authority-mandate validation; validation only.
+- No exact-ref workflow run was returned for this branch head.
+
+The PR #133 integrated candidate includes PostgreSQL Owner authority code and owner_authority_postgres_tests.rs blob 30fd1a3d3ab6fb6330e2e7d37309a25fcd5f8566. Its test cases cover G02 migration/command replay/monotonicity/rollback, concurrent duplicate command handling, G09 signed policy/membership/emergency-stop resolution, revoked Owner-key rejection and ingress denial for inactive membership/emergency stop. PR #133 exact-head run #2333 / ID 44678590336 completed SUCCESS; the workflow ran the complete workspace test job with its PostgreSQL service.
+
+**Verified at candidate level:** signed Owner command and policy snapshot mechanisms, membership checks, replay/monotonicity and emergency-stop denial tests.
+**Missing:** a single current-main-integrated, deployment-configured G02 authority service and native Owner login/session contract. The candidate remains unmerged and stale/diverged.
+
+#### Task lifecycle — first-party API candidate
+
+At PR #133 exact head 683da7e3f39fcb27a50f46d440fdddcf4d0dde79:
+- crates/iroka-task-api/src/lib.rs blob 0e2e9d1f3a25a9c8171b94788afd175981fbdfe9: task state machine, submission validation, digest/idempotency, task/event repository, authenticated transport-neutral handlers route_authenticated and route_with_g01.
+- crates/iroka-task-api/src/authority.rs blob 2ccbcecc4e3efd3141bc2cd14efd4809de3a5e04: G02G09TaskAuthorizer, server-side tenant membership and G09 capability/policy checks; capability grants are deployment-owned, not Android-supplied.
+- crates/iroka-task-api/src/worker.rs blob 09931aea727d223c513311eb2a0286e6abdab24c: PostgreSQL lease claim, renewal, token-guarded completion, cancellation acknowledgement, expired-lease reclaim and task expiry methods.
+- crates/iroka-task-api/src/audit.rs and G11 receipt/permit types: task effect gate requires the matching G11 acceptance before a protected effect permit is issued.
+- PostgreSQL migrations 0001_task_lifecycle.sql and 0002_task_worker_leases.sql establish task/event and worker-lease storage.
+
+Task API tests at the same SHA:
+- postgres_tests.rs blob 7b8cbaa0762abd9bd92ad010576ca1af1eeac58a: postgres_idempotency_atomic_transitions_ordering_and_append_only. This test explicitly skips when IROKA_TEST_DATABASE_URL is unset; the PR #133 exact-head run #2333 is the candidate PostgreSQL-backed CI evidence.
+- Inline unit tests in lib.rs: body-size boundary, illegal/terminal state transitions, submission bounds/expiry and stable request digest.
+- Worker lease methods are implemented, but the task API worker file contains no worker-service process/host or lease lifecycle test suite.
+
+**Compatibility finding:** route handlers exist, but they are not a live task HTTP service. The separate G05 HTTP host in this candidate exposes session/capability/G05 execution routes; it does not wire task submit/status/events/cancel routes. The task API does not include a worker-service identity/host, model invocation, result storage/encryption plus result-reference authorization, or protected-effect executor. The G11 permit is a fail-closed gate with no executor consuming it. require_task_owner is task-principal ownership, not proof of a global Owner-only console role.
+
+### 17.2 Agent execution and orchestration
+
+- G07 candidate: implementation/a3-g07-agent-principal@f8bbb60f0c27e6e84ec277f9cef79652f5ad17ea; agent_principal.rs blob 5763a49b7b6316f109920c12a230c31690ff81eb. Exact-ref Actions run #6 / ID 44144294287 completed SUCCESS, including G07-specific tests, full workspace tests and Clippy. Five inline tests cover exact active registry binding, agent/runtime/class substitution, revoked binding, digest substitution and unknown/missing evidence.
+- G07 is identity binding only. Its own module contract states it does not verify signatures itself and does not grant capabilities or execution rights. No production agent runtime, model/tool invocation, agent service endpoint or runtime credential issuer was verified.
+- G08 candidate: implementation/a3-g08-workflow-graph@0dbe0d58f312ef5ddf2be5d3f6b7dde6569d566b; workflow_graph.rs blob 07f1667bfd3af965768220d880d66cb9187ef94a. Exact-ref Actions run #87 / ID 44237722359 completed SUCCESS, including schema validation, workflow graph tests, full workspace tests and Clippy. Tests cover deterministic topological order, digest stability, immutable revisions, registry/operation substitution, effect/dependency registration, cycles, checkpoint/recovery bindings and provenance.
+- G08 validates immutable workflow structure only; its source explicitly says it does not schedule, invoke, authorize or perform node operations.
+- G09 candidate: feat/g02-postgres-g09-resolver-a3@87a9bcc8ebfc7416771878a9b83ef3d285447f26; g09_execution_tests.rs blob 041a6eb9a7f1729908e5aed1df9859081cb54d00. Exact-ref runs #2473 / ID 46148832658 and #2469 / ID 46148365945 completed SUCCESS with formatting, compile, production-feature guard, complete tests and Clippy. G09 provides policy/membership/resource revalidation and emergency-stop checks; this is authorization, not an agent executor.
+- The PR #133 task candidate does not contain the G07 agent-principal module or G08 workflow-graph module. The separately tested G07/G08 commits are not dependency-pinned or integrated into PR #133's task worker. No compatible end-to-end agent execution graph is verified.
+
+**Priority conclusion:** Owner authentication, task lifecycle hosting and agent execution remain three distinct incomplete contracts. They must be integrated in that order: establish the actual Owner session principal; connect task routes to durable authorized worker execution; then connect G07/G08 agent/workflow validation to a runtime that revalidates G02/G09 and obtains G11 acceptance immediately before protected effects.
+
+### 17.3 G05, G11, G10 and G12 dependency disposition
+
+- G05 integration source candidate feat/a3-8-g05-verified-reviewer-integration@10aca6e4fc5ed3a85d7218d6473f72f0c155d154: branch tree contains G05 authority, registry, G04 contract and kernel composition; no exact-ref workflow run was returned for this head.
+- G05 HTTP-host candidate feat/g05-http-host-a3@c8991fc61170bc04d7aeaea390a76a85900c2232: http_host.rs blob e1d6bc675e6c87eef20695b4f3fe90595ddf4179, ingress.rs blob b2d9c2e5b0954abd53031c1a21cdb271043bf1a6. Host binds loopback behind a trusted TLS-terminating proxy and delegates G01/G02/G09 checks; it is a G05 host, not the task API host. Exact-ref run #1423 / ID 43280580981 completed SUCCESS for formatting, compilation, production-feature guard, workspace tests and Clippy.
+- G11 candidate feat/g11-checkpoint-quorum-a3@8bdfc5c2f0352e332e3eeb6651237a8abcd66faf contains checkpoint/witness/retention quorum verification and append-only audit-store code. No exact-ref workflow run was returned for this branch head. The PR #133 candidate includes shared PostgreSQL G11 audit-envelope/receipt integration and exact-head workflow #2333 passes; this does not establish a production external checkpoint/retention operator configuration or a protected-effect executor.
+- G10: no G10 source module, branch head or exact-ref test evidence was located in the inspected current-main tree or relevant branch pages. Do not infer a G10 contract or treat it as present.
+- G12: no G12 source module, branch head or exact-ref test evidence was located in the inspected current-main tree or relevant branch pages. Do not substitute a G05/G02/G11 CI branch for a G12 dependency.
+
+### 17.4 Android integration candidate compatibility
+
+PR #133 remains OPEN / DRAFT / UNMERGED at 683da7e3f39fcb27a50f46d440fdddcf4d0dde79, targeting the historical base 1aea1447eadf1d827d702fd6c4034fa058aac21e. Compare against current main 6b7004c897907f5ca40de58fee7222732fd7cde0 returns **DIVERGED, 453 commits ahead / 4 behind**, merge base 1a6f30cc3e64b8551f8e725c4cad8fcc3fa2c472. Its exact-head Actions run #2333 / ID 44678590336 passed the Rust workspace job. That success does not resolve ancestry, Android API compatibility or absent service wiring.
+
+The candidate's workspace contains kernel, G05 memory and task API. It does not provide the native Android app, G07/G08 runtime integration, Owner token issuer, task HTTP listener, worker process, model invocation or protected-effect executor. The transport-neutral task routes cannot be called as live network endpoints until a trusted host wires them. The G05 host's session route verifies a presented credential; it does not issue a native Owner session. Therefore PR #133 is a **source/evidence reference only**, not a compatible direct A3 base. No merge, rebase, retarget, cherry-pick or branch rewrite was performed.
+
+### 17.5 Eight-module capability → API → test matrix
+
+| Android Console module | Required capability/API contract | Exact implementation and test evidence | A2 state and A3 prerequisite |
+|---|---|---|---|
+| System Health and Monitoring | Read-only service/build/health/readiness, dependency and capability status; redacted diagnostics | Current main kernel only; PR #133 G05 host has bounded loopback HTTP host but no verified Android health/readiness API | **PARTIAL** — define health/readiness contract, service inventory, freshness, redaction and failure semantics; add host-level tests |
+| Intelligence Training | Dataset/version/provenance registry, training/evaluation job submit/status/events, model artifact and approval lifecycle | No production training API, training worker, approved model artifact or model invocation verified | **MISSING** — define dataset rights/splits, reproducibility, no-paid-provider policy, evaluator, artifact provenance and Owner approval; no weight training in first A3 slice |
+| Testing Laboratory | Test catalogue, isolated test execution, run/status/log/artifact retrieval, exact-SHA evidence | Rust Actions exact-SHA evidence: G01 #2025, G07 #6, G08 #87, G09 #2473/#2469, G05 host #1423, PR #133 #2333; no Android test API | **PARTIAL** — implement safe test-run orchestration and artifact/evidence API; test isolation, exact SHA binding, redaction and no production side effects |
+| Agent Laboratory | Agent registry/credential, G07 principal validation, G08 graph validation, G09 authorization, worker/runtime execution and G11 pre-effect gate | G07 agent_principal.rs plus five tests; G08 workflow_graph.rs plus graph/DAG tests; G09 revalidation tests; no runtime/scheduler/model executor | **PARTIAL / EXECUTION MISSING** — integrate registry + scheduler + authenticated worker + model/tool adapters + G02/G09 revalidation + G11 permit; end-to-end denied/allowed/revoked tests |
+| Knowledge Laboratory | G05 propose/retrieve/inspect/activate/correct/delete with tenant, classification, consent, provenance and audit controls | G05 memory candidate in PR #133; G01/G02/G05/G11 integration tests and PostgreSQL persistence tests in candidate; no complete Android-facing knowledge route | **PARTIAL** — wire scoped API; test tenant isolation, consent, provenance, classification, retrieval source ACL, correction/deletion and G11 audit |
+| Performance Laboratory | Device benchmark/telemetry and server metrics/latency/resource API with time windows and provenance | No verified G10 implementation, server metrics API or performance telemetry contract; only CI job completion evidence | **MISSING / PARTIAL DEVICE ONLY** — define G10 ownership, telemetry schema, benchmark harness, SLOs and privacy/redaction; do not present CI duration as production performance |
+| Security and Governance | Owner sign-in/session, G01 trust/revocation, G02 authority/approval, G09 policy/emergency stop, G11 audit/checkpoint | Main G01/G02/G11 primitives; G01/G07/G08/G09 exact-ref tests; G02/G05/G11 PostgreSQL integration evidence in PR #133 run #2333; no native Owner issuer/session | **PARTIAL / BLOCKING** — implement Owner-only server admission and mobile session lifecycle; prove fail-closed revocation, authority, emergency stop, audit and device-loss behavior |
+| Developer Console and Intelligence Improvement | Task API, job/worker lifecycle, logs/artifacts, proposals, comparison and Owner-controlled promotion | PR #133 task API route handlers, PostgreSQL task/event repository, worker lease primitives and G11 permit; exact-head run #2333; no live task host/worker/model/effect executor | **PARTIAL / BLOCKING** — wire task routes/worker identity/host, retries/reclaim/expiry, result authorization, model invocation and proposal-only promotion; add live HTTP and end-to-end tests |
+
+No module may advertise an action as executable unless the server reports the capability as available and the client has a fresh authorization result. The eight modules remain in product scope; missing APIs must render as unavailable/blocked rather than simulated success.
+
+### 17.6 Frozen A3 baseline v0.2.0 — exact pins and gates
+
+**Baseline ID:** IROKA-ANDROID-IMPL-BASELINE-001  
+**Version:** 0.2.0  
+**Status:** **FROZEN FOR PLANNING; CONTRACT-FIRST; NON-PRODUCTION; A3 EXECUTION NOT AUTHORIZED BY THIS RECORD.**
+
+| Baseline role | Exact pin | Use |
+|---|---|---|
+| Canonical source starting point | main@6b7004c897907f5ca40de58fee7222732fd7cde0 | Sole source baseline; current main remains unchanged |
+| Owner A1 product/scope | architecture/a1-android-client-hybrid-spec@7c3268bd31cfec08dbca100a63bcbc6de553d3c4 | Eight modules, hybrid placement, Owner-only access and cost/security constraints |
+| A2 report before this addendum | architecture/a2-android-integration-reconciliation@118a5faee37f10b39bfc0789d506277de3049d5f | Prior report head; current report commit becomes new A2 branch head |
+| G01 identity-root reference | implementation/a3-1-g01-identity-root@3802690359f5cbe6215e5ae6643ec77612fad734 | Reference only; exact run #2025 SUCCESS |
+| G02 Owner-governance reference | implementation/a3-g02-owner-governance@47593d4aee130a83a90402e0d38957b0ee14cecd | Reference only; no exact-ref CI run returned |
+| G05 reviewer integration reference | feat/a3-8-g05-verified-reviewer-integration@10aca6e4fc5ed3a85d7218d6473f72f0c155d154 | Reference only; no exact-ref CI run returned |
+| G05 HTTP host reference | feat/g05-http-host-a3@c8991fc61170bc04d7aeaea390a76a85900c2232 | Reference only; exact run #1423 SUCCESS |
+| G07 agent-principal reference | implementation/a3-g07-agent-principal@f8bbb60f0c27e6e84ec277f9cef79652f5ad17ea | Identity binding only; exact run #6 SUCCESS |
+| G08 workflow-graph reference | implementation/a3-g08-workflow-graph@0dbe0d58f312ef5ddf2be5d3f6b7dde6569d566b | Graph validation only; exact run #87 SUCCESS |
+| G09 execution-policy reference | feat/g02-postgres-g09-resolver-a3@87a9bcc8ebfc7416771878a9b83ef3d285447f26 | Reference only; exact runs #2473 and #2469 SUCCESS |
+| G11 checkpoint/audit reference | feat/g11-checkpoint-quorum-a3@8bdfc5c2f0352e332e3eeb6651237a8abcd66faf | Reference only; no exact-ref CI run returned; PR #133 G11 integration separately tested |
+| G10 / G12 | NO VERIFIED PIN | No matching source/branch/test evidence located; must be specified and reconciled before claiming those dependencies |
+| Unified task/G02/G05/G11 source candidate | feat/a3-android-integration-unification@683da7e3f39fcb27a50f46d440fdddcf4d0dde79 | Reference only; exact run #2333 SUCCESS; diverged 453 ahead / 4 behind current main; do not adopt directly |
+| BRAIN / CIW / TALORA | Prior exact pins in Sections 14–16 | Reference-only candidates; not Android backend dependencies |
+
+These are separate evidence pins, not a composite dependency graph. Do not combine or build directly from these branch tips. Any authorized A3 integration must first reconcile each selected commit's ancestry, workspace/dependency graph and API version against current main on the explicitly selected existing branch. No blind cherry-pick or broad PR #133 adoption.
+
+#### A3 acceptance suite — mandatory exact-SHA gates
+
+1. **Owner identity and session:** valid signed trust chain; correct issuer/audience/subject; exp/nbf/iat/TTL; forged/expired/wrong-audience token denial; key and credential revocation; unavailable revocation authority fails closed; Owner-only server admission; PKCE state/nonce/redirect/replay; refresh rotation and reuse detection; logout and device/lost-device revocation. Prove a non-Owner cannot enter even with a modified client.
+2. **G02 authority:** signed Owner command and policy snapshot verification; canonical tenant membership; command replay and monotonic sequence; concurrent duplicate command has one commit; revoked Owner key, inactive membership and emergency stop deny; no client-supplied role, tenant grant, policy version or risk escalation.
+3. **Task lifecycle:** live HTTP submit/read/events/cancel; body bounds; idempotent replay and digest conflict; PostgreSQL migrations; atomic state/event transaction; compare-and-swap; ordered event cursor; worker identity; exclusive lease claim/renew/expiry/reclaim/retry; crash/restart recovery; queued and running cancellation races; expiry sweeper; authorized result storage and result-reference access.
+4. **Agent execution:** G07 exact credential/agent/runtime/class binding and revocation; G08 immutable registry/provenance, DAG/topological order, cycle rejection and checkpoint/recovery; G09 policy/membership revalidation immediately before each operation; G11 accepted pre-effect audit receipt; worker/model/tool invocation integration; deny stale, revoked, unregistered and unauthorized actions. A graph validator or agent principal alone is not execution.
+5. **Knowledge:** G05 tenant isolation, classification, consent, provenance, retrieval source ACL, durable activation approval, inspect/correct/delete, retention and G11 append-only audit; verify no cross-tenant retrieval.
+6. **Training:** dataset provenance/rights, deduplicated immutable splits, reproducibility, evaluation metrics and thresholds, artifact digest/signature, model/version rollback, human approval; no paid provider or model-weight training unless separately authorized.
+7. **Health/performance:** liveness/readiness and dependency freshness; redacted diagnostics; Android device benchmark plus server metrics; defined measurement windows and SLOs; no secrets or sensitive prompt/result content in telemetry.
+8. **Android build and security:** Kotlin/Gradle compile, unit/instrumentation tests, lint, dependency/license/SBOM checks, APK digest; Keystore storage; HTTPS certificate validation; Amharic/Ethiopic rendering; offline draft/cache behavior with mandatory online re-authentication and re-authorization before execution.
+9. **Evidence discipline:** final source SHA, every required workflow/run ID, every job conclusion, test reports, migration logs and artifact digests must refer to the same exact candidate SHA. A green Rust workflow is not an Android build, live API integration test, or deployment approval.
+
+### 17.7 Final A2 disposition
+
+- **Read-only dependency/source/test reconciliation:** COMPLETE for the exact refs and inspected files listed in this report.
+- **Owner authentication contract:** PARTIAL; credential verification exists, but the Owner mobile sign-in/session lifecycle is missing.
+- **Task lifecycle contract:** PARTIAL; handler/repository primitives exist, but no live task host or worker process.
+- **Agent execution contract:** NOT COMPLETE; G07/G08 validation exists, but no integrated agent runtime/executor.
+- **Eight-module capability-to-API-to-test matrix:** RECORDED above; no module is falsely marked production-ready.
+- **A3 planning baseline:** FROZEN as IROKA-ANDROID-IMPL-BASELINE-001 v0.2.0, with unresolved G10/G12 pins and explicit prerequisites.
+- **A3 execution:** NOT AUTHORIZED by this report.
+- **Deployment readiness:** NOT READY.
+- **Preservation:** all existing branches and PRs remain open and unmerged; main unchanged; no rebase, retarget, merge, source implementation, production mutation, provider activation or deployment.
+
+**Immediate next step:** after separate A3 authorization, reconcile the Owner authentication issuer and G02 authority first against current main; then wire and verify the task HTTP host/worker; then integrate G07/G08/G09/G11 agent execution. Keep every module capability-gated until its acceptance suite passes on the exact final SHA.
