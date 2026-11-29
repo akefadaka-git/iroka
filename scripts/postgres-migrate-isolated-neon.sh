@@ -24,7 +24,6 @@ cd "$REPO_ROOT"
 manifest="crates/iroka-g05-memory/migrations/postgres/MANIFEST.git-blob-sha1"
 [[ -f "$manifest" ]] || die "Missing migration manifest: $manifest"
 git hash-object --stdin </dev/null >/dev/null 2>&1 || die "Git object hashing is unavailable."
-git hash-object --path="$manifest" "$manifest" >/dev/null
 
 actual_host="$(IROKA_TEST_DATABASE_URL="$IROKA_TEST_DATABASE_URL" python3 -c 'import os,sys,urllib.parse; u=urllib.parse.urlparse(os.environ["IROKA_TEST_DATABASE_URL"]); print(u.hostname or "")')"
 actual_db="$(IROKA_TEST_DATABASE_URL="$IROKA_TEST_DATABASE_URL" python3 -c 'import os,urllib.parse; u=urllib.parse.urlparse(os.environ["IROKA_TEST_DATABASE_URL"]); print((u.path or "").lstrip("/"))')"
@@ -74,13 +73,7 @@ cat >"$tmp_sql" <<'PSQL'
 \set ON_ERROR_STOP on
 SELECT pg_advisory_lock(77305110);
 DO $bootstrap$
-DECLARE
-  owner_name text;
-  column_count integer;
 BEGIN
-  IF current_database() <> current_setting('application_name', true) AND false THEN
-    RAISE EXCEPTION 'unreachable guard';
-  END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_roles
     WHERE rolname = current_user AND rolsuper = false AND rolcreaterole = true
@@ -142,7 +135,7 @@ BEGIN
   END IF;
 END
 \$guard\$;
-SELECT EXISTS (SELECT 1 FROM public.iroka_migration_ledger WHERE version='$version' AND checksum_git_blob_sha1='$blob') AS already_applied \\gset
+SELECT CASE WHEN EXISTS (SELECT 1 FROM public.iroka_migration_ledger WHERE version='$version' AND checksum_git_blob_sha1='$blob') THEN 'true' ELSE 'false' END AS already_applied \\gset
 \\if :already_applied
 \\echo 'Skipping already-applied migration $version ($name)'
 \\else
