@@ -107,7 +107,7 @@ pub(super) fn verify_seed_identity(
     Ok(())
 }
 
-fn verify_seed_matches_manifest(
+pub(super) fn verify_seed_matches_manifest(
     seed: &[u8; 32],
     manifest: &PublicManifest,
 ) -> Result<(), Box<dyn Error>> {
