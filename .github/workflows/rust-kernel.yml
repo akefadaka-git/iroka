@@ -1,3 +1,4 @@
+# Triggered branch verification; source changes are tested at the checked-out commit.
 name: Rust kernel verification
 
 on:
