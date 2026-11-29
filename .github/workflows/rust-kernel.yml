@@ -82,3 +82,4 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
+# Formatting and full verification retry: feat/brain-a3-b04-g05-memory-core
