@@ -50,7 +50,6 @@ jobs:
           rustc --version
           cargo --version
 
-
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -65,3 +64,48 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
+
+  build-g01-provisioner-windows:
+    name: Build and DPAPI-test G01 Owner provisioner
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install stable Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Run provisioner unit tests including Windows DPAPI round-trip
+        run: cargo test --locked --bin g01-root-provision
+
+      - name: Build release provisioner
+        run: cargo build --locked --release --bin g01-root-provision
+
+      - name: Assemble public build artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/g01-root-provision.exe dist/
+          Copy-Item scripts/provision-g01-root.ps1 dist/
+          $lines = @()
+          Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+            $lines += "$hash  $($_.Name)"
+          }
+          Set-Content -LiteralPath dist/checksums.txt -Value $lines -Encoding ascii
+
+      - name: Upload Windows provisioner artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: g01-root-provision-windows
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
