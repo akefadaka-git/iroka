@@ -8,6 +8,7 @@ on:
       - feat/g05-postgres-g11-multiworker-a3
       - feat/g02-postgres-g09-resolver-a3
       - feat/g02-postgres-command-processor-a3
+      - feat/a3-android-integration-unification
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
