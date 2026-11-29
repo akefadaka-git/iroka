@@ -29,34 +29,34 @@ const ARGON_ITERATIONS: u32 = 3;
 const ARGON_LANES: u32 = 1;
 
 #[derive(Debug, Serialize, Deserialize)]
-pub(super) struct PublicManifest {
-    pub(super) schema_version: u32,
-    pub(super) purpose: String,
-    pub(super) algorithm: String,
-    pub(super) key_id: String,
-    pub(super) public_key_encoding: String,
-    pub(super) public_key_hex: String,
-    pub(super) fingerprint_algorithm: String,
-    pub(super) fingerprint: String,
-    pub(super) private_key_protection: String,
-    pub(super) private_key_file: String,
-    pub(super) activation_status: String,
+pub(crate) struct PublicManifest {
+    pub(crate) schema_version: u32,
+    pub(crate) purpose: String,
+    pub(crate) algorithm: String,
+    pub(crate) key_id: String,
+    pub(crate) public_key_encoding: String,
+    pub(crate) public_key_hex: String,
+    pub(crate) fingerprint_algorithm: String,
+    pub(crate) fingerprint: String,
+    pub(crate) private_key_protection: String,
+    pub(crate) private_key_file: String,
+    pub(crate) activation_status: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub(super) struct RecoveryEnvelope {
-    pub(super) schema_version: u32,
-    pub(super) cipher: String,
-    pub(super) kdf: String,
-    pub(super) memory_kib: u32,
-    pub(super) iterations: u32,
-    pub(super) lanes: u32,
-    pub(super) salt_base64: String,
-    pub(super) nonce_base64: String,
-    pub(super) ciphertext_base64: String,
+pub(crate) struct RecoveryEnvelope {
+    pub(crate) schema_version: u32,
+    pub(crate) cipher: String,
+    pub(crate) kdf: String,
+    pub(crate) memory_kib: u32,
+    pub(crate) iterations: u32,
+    pub(crate) lanes: u32,
+    pub(crate) salt_base64: String,
+    pub(crate) nonce_base64: String,
+    pub(crate) ciphertext_base64: String,
 }
 
-pub(super) fn hex_lower(bytes: &[u8]) -> String {
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -78,7 +78,7 @@ fn decode_hex_32(input: &str) -> Result<[u8; 32], Box<dyn Error>> {
     Ok(output)
 }
 
-pub(super) fn public_identity(public_key: &[u8; 32]) -> (String, String) {
+pub(crate) fn public_identity(public_key: &[u8; 32]) -> (String, String) {
     let digest = Sha256::digest(public_key);
     let digest_hex = hex_lower(&digest);
     (
@@ -87,7 +87,7 @@ pub(super) fn public_identity(public_key: &[u8; 32]) -> (String, String) {
     )
 }
 
-pub(super) fn verify_seed_identity(
+pub(crate) fn verify_seed_identity(
     seed: &[u8; 32],
     manifest: &PublicManifest,
 ) -> Result<(), Box<dyn Error>> {
@@ -107,7 +107,7 @@ pub(super) fn verify_seed_identity(
     Ok(())
 }
 
-pub(super) fn verify_seed_matches_manifest(
+pub(crate) fn verify_seed_matches_manifest(
     seed: &[u8; 32],
     manifest: &PublicManifest,
 ) -> Result<(), Box<dyn Error>> {
@@ -120,7 +120,7 @@ pub(super) fn verify_seed_matches_manifest(
     verify_seed_identity(seed, manifest)
 }
 
-pub(super) fn derive_recovery_key(
+pub(crate) fn derive_recovery_key(
     passphrase: &[u8],
     salt: &[u8],
 ) -> Result<Zeroizing<[u8; 32]>, Box<dyn Error>> {
@@ -136,7 +136,7 @@ pub(super) fn derive_recovery_key(
     Ok(key)
 }
 
-pub(super) fn encrypt_recovery(
+pub(crate) fn encrypt_recovery(
     seed: &[u8; 32],
     passphrase: &[u8],
 ) -> Result<RecoveryEnvelope, Box<dyn Error>> {
@@ -162,7 +162,7 @@ pub(super) fn encrypt_recovery(
     })
 }
 
-pub(super) fn decrypt_recovery(
+pub(crate) fn decrypt_recovery(
     envelope: &RecoveryEnvelope,
     passphrase: &[u8],
 ) -> Result<Zeroizing<[u8; 32]>, Box<dyn Error>> {
@@ -198,7 +198,7 @@ pub(super) fn decrypt_recovery(
     Ok(seed)
 }
 
-pub(super) fn write_new_file(path: PathBuf, bytes: &[u8]) -> Result<(), Box<dyn Error>> {
+pub(crate) fn write_new_file(path: PathBuf, bytes: &[u8]) -> Result<(), Box<dyn Error>> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
@@ -206,7 +206,7 @@ pub(super) fn write_new_file(path: PathBuf, bytes: &[u8]) -> Result<(), Box<dyn 
 }
 
 #[cfg(windows)]
-pub(super) fn dpapi_transform(input: &[u8], protect: bool) -> Result<Vec<u8>, Box<dyn Error>> {
+pub(crate) fn dpapi_transform(input: &[u8], protect: bool) -> Result<Vec<u8>, Box<dyn Error>> {
     use std::process::{Command, Stdio};
 
     let operation = if protect { "Protect" } else { "Unprotect" };
@@ -239,11 +239,11 @@ pub(super) fn dpapi_transform(input: &[u8], protect: bool) -> Result<Vec<u8>, Bo
 }
 
 #[cfg(not(windows))]
-fn dpapi_transform(_input: &[u8], _protect: bool) -> Result<Vec<u8>, Box<dyn Error>> {
+pub(crate) fn dpapi_transform(_input: &[u8], _protect: bool) -> Result<Vec<u8>, Box<dyn Error>> {
     Err("G01 root provisioning and restore are supported only on Windows".into())
 }
 
-pub(super) fn output_directory(args: &[String]) -> Result<PathBuf, Box<dyn Error>> {
+pub(crate) fn output_directory(args: &[String]) -> Result<PathBuf, Box<dyn Error>> {
     let mut output = None;
     let mut index = 0;
     while index < args.len() {
@@ -267,7 +267,7 @@ pub(super) fn output_directory(args: &[String]) -> Result<PathBuf, Box<dyn Error
     Ok(path)
 }
 
-pub(super) fn argument_path(args: &[String], flag: &str) -> Result<PathBuf, Box<dyn Error>> {
+pub(crate) fn argument_path(args: &[String], flag: &str) -> Result<PathBuf, Box<dyn Error>> {
     let position = args
         .iter()
         .position(|argument| argument == flag)
