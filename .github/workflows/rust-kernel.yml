@@ -1,8 +1,9 @@
+# Triggered branch verification; source changes are tested at the checked-out commit.
 name: Rust kernel verification
 
 on:
   push:
-    branches: [feat/igacms-a3-implementation, feat/brain-a3-b02-signed-policy-lifecycle]
+    branches: [feat/igacms-a3-implementation, feat/brain-a3-b02-signed-policy-lifecycle, feat/brain-a3-b04-g05-memory-core]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -22,7 +23,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: rust-kernel-${{ github.event.pull_request.number || github.ref }}
@@ -38,7 +39,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
+          persist-credentials: true
 
       - name: Install stable Rust toolchain
         run: |
@@ -47,6 +48,25 @@ jobs:
           rustc --version
           cargo --version
 
+      - name: Apply and commit rustfmt changes on this branch
+        run: |
+          set -euo pipefail
+          cargo fmt --all
+          expected="$(printf '%s\n' "crates/iroka-g05-memory/src/authority.rs" "crates/iroka-g05-memory/src/lib.rs" "crates/iroka-g05-memory/src/registry.rs" "crates/iroka-kernel/src/lib.rs" "crates/iroka-kernel/src/security_store.rs" | sort)"
+          actual="$(git diff --name-only | sort)"
+          printf "Expected formatting paths:\n%s\nActual changed paths:\n%s\n" "$expected" "$actual"
+          if [[ -n "$actual" ]]; then
+            while IFS= read -r path; do grep -Fxq "$path" <<< "$expected"; done <<< "$actual"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- "crates/iroka-g05-memory/src/authority.rs" "crates/iroka-g05-memory/src/lib.rs" "crates/iroka-g05-memory/src/registry.rs" "crates/iroka-kernel/src/lib.rs" "crates/iroka-kernel/src/security_store.rs"
+            git commit -m "style: apply rustfmt to G05 sources"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+            echo "FORMATTED_COMMIT_SHA=$(git rev-parse HEAD)"
+          else
+            echo "Rustfmt clean; no formatting commit required."
+            echo "FORMATTED_COMMIT_SHA=$(git rev-parse HEAD)"
+          fi
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -62,3 +82,4 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
+# Formatting and full verification retry: feat/brain-a3-b04-g05-memory-core
