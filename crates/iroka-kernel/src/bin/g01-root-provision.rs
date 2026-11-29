@@ -276,7 +276,7 @@ fn generation_mode(args: &[String]) -> Result<(), Box<dyn Error>> {
     let passphrase = Zeroizing::new(prompt_password(
         "Create portable recovery passphrase (minimum 16 bytes): ",
     )?);
-    if passphrase.as_bytes().len() < 16 {
+    if passphrase.len() < 16 {
         return Err("recovery passphrase must contain at least 16 bytes".into());
     }
     let confirmation_passphrase = Zeroizing::new(prompt_password(
