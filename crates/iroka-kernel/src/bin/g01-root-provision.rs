@@ -7,7 +7,7 @@
 //! It never prints or writes plaintext private-key material.
 
 use std::error::Error;
-use std::fs::{self, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -23,7 +23,6 @@ const PRIVATE_FILE: &str = "g01-root-private.dpapi";
 const PUBLIC_FILE: &str = "g01-root-public.json";
 
 #[derive(Serialize)]
-#[serde(deny_unknown_fields)]
 struct PublicManifest {
     schema_version: u32,
     purpose: &'static str,
@@ -109,7 +108,9 @@ fn output_directory() -> Result<PathBuf, Box<dyn Error>> {
             if output.is_some() {
                 return Err("--output-dir may be supplied only once".into());
             }
-            output = Some(PathBuf::from(args.next().ok_or("--output-dir requires a path")?));
+            output = Some(PathBuf::from(
+                args.next().ok_or("--output-dir requires a path")?,
+            ));
         } else {
             return Err("usage: g01-root-provision.exe --output-dir <protected-directory>".into());
         }
@@ -142,12 +143,27 @@ fn run() -> Result<(), Box<dyn Error>> {
     let signing_key = SigningKey::generate(&mut OsRng);
     let public_key = signing_key.verifying_key().to_bytes();
     let mut private_seed = signing_key.to_bytes();
-    let protected = dpapi_transform(&private_seed, true)?;
-    let recovered = dpapi_transform(&protected, false)?;
-    if recovered.as_slice() != private_seed {
+    let protected = match dpapi_transform(&private_seed, true) {
+        Ok(value) => value,
+        Err(error) => {
+            private_seed.zeroize();
+            return Err(error);
+        }
+    };
+    let mut recovered = match dpapi_transform(&protected, false) {
+        Ok(value) => value,
+        Err(error) => {
+            private_seed.zeroize();
+            return Err(error);
+        }
+    };
+    let round_trip_valid = recovered.as_slice() == private_seed.as_slice();
+    recovered.zeroize();
+    if !round_trip_valid {
         private_seed.zeroize();
         return Err("DPAPI round-trip verification failed; refusing to write key files".into());
     }
+
     let (key_id, fingerprint) = public_identity(&public_key);
     let manifest = PublicManifest {
         schema_version: 1,
@@ -170,8 +186,14 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     println!("Provisioning files created successfully.");
     println!("Key ID: {key_id}");
-    println!("Public identity: {}", output_dir.join(PUBLIC_FILE).display());
-    println!("Encrypted private material: {}", output_dir.join(PRIVATE_FILE).display());
+    println!(
+        "Public identity: {}",
+        output_dir.join(PUBLIC_FILE).display()
+    );
+    println!(
+        "Encrypted private material: {}",
+        output_dir.join(PRIVATE_FILE).display()
+    );
     println!("Fingerprint is recorded in the public identity file.");
     println!("Keep this Windows user profile and its DPAPI recovery capability protected.");
     println!("Do not upload either file to GitHub. Do not treat this key as active until G01 verification and Owner ceremony are complete.");
