@@ -53,14 +53,15 @@ The runner is `scripts/postgres-migrate-isolated-neon.sh`.
 
 It:
 
-1. Validates the isolated-target marker, direct endpoint, exact hostname, database name, TLS mode and full source SHA.
+1. Validates the isolated-target marker, direct endpoint, exact hostname, database name, TLS mode and full source SHA; it also connects read-only first and checks the actual database identity.
 2. Verifies the manifest and each migration Git blob ID.
 3. Acquires a session-scoped PostgreSQL advisory lock (key 77305110) to serialize the whole baseline, including the interval between each migration commit and its ledger insert.
-4. Creates `public.iroka_migration_ledger` owned by the migration login, if absent.
-5. Rejects a ledger owned by another role, an unexpected ledger column layout, a version/name mismatch or a checksum mismatch.
-6. Applies migrations in order and records each committed migration with its exact Git blob ID and source commit.
-7. Verifies all 17 expected application tables and both NOLOGIN runtime roles.
-8. Prints the four ledger rows as the installation evidence.
+4. If no ledger exists, refuses to bootstrap when the `public` schema already contains relation objects; this prevents silently treating a non-empty database as a clean install.
+5. Creates `public.iroka_migration_ledger` owned by the migration login, if absent.
+6. Rejects a ledger owned by another role, an unexpected ledger column layout, a version/name mismatch or a checksum mismatch.
+7. Applies migrations in order and records each committed migration with its exact Git blob ID and source commit.
+8. Verifies all 17 expected application tables and both NOLOGIN runtime roles.
+9. Prints the four ledger rows as the installation evidence.
 
 Each migration already owns its own transaction. The runner records the ledger row immediately after the migration commits, on the same locked connection. If the process stops after a migration commits but before its ledger row is inserted, rerunning is safe only because these four migrations are currently written to tolerate the expected re-application patterns (IF NOT EXISTS, guarded role creation, and replaceable triggers). Any migration that is not safely repeatable must be redesigned before adding it to this runner.
 
