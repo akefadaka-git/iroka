@@ -8,6 +8,7 @@ on:
       - "scripts/postgres-migrate-isolated-neon.sh"
       - "crates/iroka-g05-memory/migrations/postgres/**"
       - ".github/workflows/postgres-migration-isolated-neon.yml"
+      - "docs/operations/IROKA-POSTGRES-CLEAN-INSTALL.md"
   workflow_dispatch:
 
 permissions:
