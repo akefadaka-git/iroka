@@ -6,6 +6,9 @@
 mod assurance;
 mod audit_store;
 mod decision;
+mod g01_compatibility;
+mod g01_identity_root;
+mod g01_lineage;
 #[cfg(test)]
 mod governance;
 mod identity;
@@ -21,6 +24,20 @@ mod trust_lifecycle;
 pub use assurance::{record_decision, AuditError, AuditEvent, AuditSink};
 pub use audit_store::{AuditStoreError, SqliteAuditSink};
 pub use decision::{Decision, DecisionCode, DecisionReason};
+pub use g01_compatibility::{
+    evaluate_compatibility, CompatibilityDecision, CompatibilityError, CompatibilityEvidence,
+    CompatibilityInput, CompatibilityOutput, CompatibilityProof, CompatibilityResolver,
+};
+pub use g01_identity_root::{
+    evaluate_identity_root, AlgorithmPolicyEvidence, IdentityRootError, IdentityRootEvidence,
+    IdentityRootInput, IdentityRootOutput, IdentityRootRegistry, IdentityRootRegistryRecord,
+    IssuerLinkEvidence, RootStatus, RootTrustDecision,
+};
+pub use g01_lineage::{
+    evaluate_lineage, EpochValidationEvidence, GraphIntegrityEvidence, LineageError,
+    LineageEvidence, LineageInput, LineageOutput, LineageRelationship, LineageResolver,
+    LineageVerificationRecord, ParentResolutionEvidence, ProofVerificationEvidence,
+};
 #[cfg(test)]
 pub(crate) use governance::{
     validate_approval_scope, ApprovalError, ApprovalEvidence, ApprovalVerifier,
@@ -344,6 +361,7 @@ mod tests {
         assert_eq!(d.code(), DecisionCode::Escalate);
         assert_eq!(d.reason(), DecisionReason::AuditUnavailable);
     }
+
     #[test]
     fn production_pipeline_requires_and_consumes_signed_owner_approval() {
         use ed25519_dalek::{Signer, SigningKey};
