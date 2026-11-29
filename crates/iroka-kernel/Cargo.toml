@@ -11,6 +11,9 @@ dev-no-revocations = []
 
 [dependencies]
 base64 = "=0.22.1"
+argon2 = "=0.5.3"
+chacha20poly1305 = "=0.10.1"
+rpassword = "=7.3.1"
 ed25519-dalek = { version = "=2.1.1", default-features = false, features = ["std", "rand_core", "zeroize"] }
 rand_core = { version = "=0.6.4", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }

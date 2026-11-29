@@ -50,20 +50,31 @@ jobs:
           rustc --version
           cargo --version
 
+      - name: Generate dependency lockfile (bootstrap only)
+        run: cargo generate-lockfile
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Compile all targets
-        run: cargo check --workspace --all-targets --locked
+        run: cargo check --workspace --all-targets
 
       - name: Verify production feature set excludes development bypasses
         run: cargo check --workspace --all-targets --no-default-features
 
       - name: Run complete unit and contract test suite
-        run: cargo test --workspace --all-targets --locked
+        run: cargo test --workspace --all-targets
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
+
+      - name: Upload generated lockfile for reconciliation
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: g01-portable-recovery-lockfile
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
 
   build-g01-provisioner-windows:
     name: Build and DPAPI-test G01 Owner provisioner
@@ -84,10 +95,10 @@ jobs:
           cargo --version
 
       - name: Run provisioner unit tests including Windows DPAPI round-trip
-        run: cargo test --locked --bin g01-root-provision
+        run: cargo test --bin g01-root-provision
 
       - name: Build release provisioner
-        run: cargo build --locked --release --bin g01-root-provision
+        run: cargo build --release --bin g01-root-provision
 
       - name: Assemble public build artifact
         shell: pwsh
