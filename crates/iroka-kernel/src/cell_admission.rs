@@ -86,6 +86,8 @@ pub enum ManifestDigestError {
 /// Evaluate the admission boundary in authority order:
 /// G01 verified principal (required input), G12 artifact admission, G02 policy,
 /// then G11 durable audit. An audit failure always downgrades ALLOW to ESCALATE.
+/// Admission trust dependencies are explicit at this boundary by design.
+#[allow(clippy::too_many_arguments)]
 pub fn admit_runtime_cell<G02, G12, S>(
     principal: &VerifiedPrincipal,
     manifest: &RuntimeCellManifest,
