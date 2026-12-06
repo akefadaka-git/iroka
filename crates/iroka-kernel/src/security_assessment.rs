@@ -226,8 +226,8 @@ pub fn authorize_and_sign_security_assessment<S: AuditSink>(
         expires_at_epoch_seconds: expires_at,
         key_id: signing_key_id.to_owned(),
     };
-    let canonical = serde_jcs::to_vec(&payload)
-        .map_err(|_| SecurityAssessmentError::CanonicalizationFailed)?;
+    let canonical =
+        serde_jcs::to_vec(&payload).map_err(|_| SecurityAssessmentError::CanonicalizationFailed)?;
     let signature = signing_key.sign(&canonical).to_bytes().to_vec();
 
     Ok(SecurityAssessmentReceipt {
@@ -241,7 +241,8 @@ pub fn authorize_and_sign_security_assessment<S: AuditSink>(
             ReceiptDecision::Deny => "DENY",
             ReceiptDecision::RequireApproval => "REQUIRE_APPROVAL",
             ReceiptDecision::Escalate => "ESCALATE",
-        }.to_owned(),
+        }
+        .to_owned(),
         issued_at_epoch_seconds: payload.issued_at_epoch_seconds,
         expires_at_epoch_seconds: payload.expires_at_epoch_seconds,
         key_id: payload.key_id,
@@ -252,9 +253,9 @@ pub fn authorize_and_sign_security_assessment<S: AuditSink>(
 fn valid_token(value: &str, max_len: usize) -> bool {
     !value.is_empty()
         && value.len() <= max_len
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':')
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
 }
 
 fn valid_policy_version(value: &str) -> bool {
@@ -317,10 +318,16 @@ mod tests {
     fn rejects_unknown_schema_malformed_device_and_oversized_findings() {
         let mut value = request();
         value.schema_version = 2;
-        assert_eq!(value.validate(), Err(SecurityAssessmentError::UnsupportedSchema));
+        assert_eq!(
+            value.validate(),
+            Err(SecurityAssessmentError::UnsupportedSchema)
+        );
         let mut value = request();
         value.device_ref = "device-1".into();
-        assert_eq!(value.validate(), Err(SecurityAssessmentError::MalformedRequest));
+        assert_eq!(
+            value.validate(),
+            Err(SecurityAssessmentError::MalformedRequest)
+        );
         let mut value = request();
         value.findings = vec![value.findings[0].clone(); MAX_FINDINGS + 1];
         assert_eq!(value.validate(), Err(SecurityAssessmentError::MalformedRequest));
@@ -330,7 +337,10 @@ mod tests {
     fn rejects_duplicate_bot_finding_pairs_and_unknown_codes() {
         let mut value = request();
         value.findings.push(value.findings[0].clone());
-        assert_eq!(value.validate(), Err(SecurityAssessmentError::DuplicateFinding));
+        assert_eq!(
+            value.validate(),
+            Err(SecurityAssessmentError::DuplicateFinding)
+        );
         let mut value = request();
         value.findings[0].code = "ARBITRARY_COMMAND".into();
         assert_eq!(value.validate(), Err(SecurityAssessmentError::MalformedRequest));
