@@ -315,3 +315,33 @@ This specification does not authorize runtime implementation or dependency chang
 **Architecture direction:** ADOPTED.  
 **Detailed A1 specification:** DRAFT FOR REVIEW.  
 **Implementation:** NOT STARTED BY THIS SPECIFICATION.
+
+
+## 17. A2 reconciliation clarification — INGA and runtime-cell distinction
+
+The repository contains a separate INGA neurogenetic candidate. Its `ComputationalCell` is a node inside a G03 neural network/circuit, not an independently authenticated, schedulable worker. The proposed cellular runtime therefore distinguishes:
+
+- **Neurogenetic computational cell (`ComputationalCell`):** an internal G03 neural/network node with a role, activation function, synaptic connections and structural status. It executes only within its bounded network/circuit evaluator.
+- **Runtime cell (`RuntimeCell`):** the proposed independently schedulable workload unit with a manifest, workload identity, resource budget, lifecycle and placement. It may host a G03 neural circuit or another bounded capability.
+
+These are related layers, not competing implementations. INGA neural networks/circuits may be hosted by a RuntimeCell through a versioned G03 adapter. Tissue composition coordinates RuntimeCells; a neural network composes INGA computational cells. Neither composition level creates authority.
+
+The inspected INGA candidate currently implements bounded deterministic feed-forward evaluation and proposal contracts. It does not implement recurrent execution, live adaptation, training, memory persistence, distributed computation, G07 delegation or G08 durable orchestration. Its adaptation and learning structures are proposals only. The adopted adaptive direction therefore extends beyond current INGA behavior and must remain policy-bounded: runtime strategy selection may use approved options, while weight mutation, model training, artifact replacement and promotion remain G10/G12-governed operations.
+
+### 17.1 Authority clarification
+
+- G01 authenticates the runtime workload principal and resolves verified identity context.
+- G07 applies only when a RuntimeCell is acting as a governed agent or delegated subagent. Not every RuntimeCell is an agent.
+- G02 decides policy, risk, approval and capability permission; a cell manifest is descriptive, not an authorization grant.
+- G08 owns durable workflow/task lifecycle and orchestration. A tissue graph evaluator is not itself a scheduler.
+- G09 remains the protected side-effect boundary.
+- G10 evaluates learning/adaptation proposals; G12 governs approved versioned evolution.
+- G11 remains independent assurance and audit authority.
+
+The runtime's active-cell registry may be a derived operational index only. Its authoritative admission, artifact provenance, version promotion and revocation sources must be resolved against G02/G07/G12 during A2; the registry must not become a new identity, policy or evolution authority.
+
+### 17.2 Current implementation boundary
+
+The proposed `iroka-cell-runtime` crate is still a target architecture, not an existing repository crate. The current `main` Cargo workspace contains only `iroka-kernel`. The INGA and Brain candidates remain on unmerged, divergent branches. No source-code reuse or integration is approved by this clarification.
+
+**A2 disposition:** INGA is a relevant G03 computational-cell substrate candidate; it is not a generic runtime-cell implementation. Reuse is conditional on exact-lineage reconciliation and an explicit adapter boundary. Runtime-cell registry, lifecycle, placement and scheduling remain missing.
