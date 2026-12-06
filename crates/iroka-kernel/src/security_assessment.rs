@@ -5,7 +5,8 @@
 //! short-lived receipt. It never executes a device command.
 use crate::{
     authorize_authenticated_with_owner_approval, AuditSink, DecisionCode, OwnerApprovalVerifier,
-    Policy, RiskLevel, SignedOwnerApproval, SqliteSecurityStore, VerifiedGenesis, VerifiedPrincipal,
+    Policy, RiskLevel, SignedOwnerApproval, SqliteSecurityStore, VerifiedGenesis,
+    VerifiedPrincipal,
 };
 use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
