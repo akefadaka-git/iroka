@@ -482,6 +482,85 @@ mod tests {
         assert_eq!(store.install(&v1, NOW), Err(PolicyLifecycleError::Rollback));
     }
 
+    struct TestCellContextResolver {
+        risk: PolicyRiskLevel,
+    }
+
+    impl G02CellContextResolver for TestCellContextResolver {
+        fn resolve_context(
+            &self,
+            _principal: &crate::VerifiedPrincipal,
+            _manifest: &crate::RuntimeCellManifest,
+        ) -> Result<CellPolicyContext, ()> {
+            Ok(CellPolicyContext {
+                tenant_id: "tenant:test".into(),
+                policy_id: "runtime-cell-admission".into(),
+                risk: self.risk,
+            })
+        }
+    }
+
+    fn test_manifest(capability: &str) -> crate::RuntimeCellManifest {
+        use crate::{DataClassification, ExecutionMode, GenomeDomain, IntelligenceProfile, ResourceBudget};
+        crate::RuntimeCellManifest {
+            manifest_version: "1.0.0".into(),
+            cell_id: "cell.test.g02".into(),
+            cell_version: "1.0.0".into(),
+            owner_domain: GenomeDomain::G03,
+            parent_composition_ref: "composition.test.v1".into(),
+            responsibility: "G02 policy adapter test".into(),
+            supported_task_classes: vec!["test.run".into()],
+            input_schema_ref: "schema:test-input:v1".into(),
+            output_schema_ref: "schema:test-output:v1".into(),
+            declared_capabilities: vec![capability.into()],
+            allowed_data_classifications: vec![DataClassification::Public],
+            intelligence_profile: IntelligenceProfile::Deterministic,
+            execution_modes: vec![ExecutionMode::InProcess],
+            resource_budget: ResourceBudget {
+                cpu_millis: 100,
+                memory_bytes: 1024,
+                max_concurrency: 1,
+                timeout_ms: 1000,
+                max_iterations: 1,
+                max_cost_microunits: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn signed_policy_adapter_enforces_capability_approval_risk_and_tenant_context() {
+        let (store, signer) = fixture();
+        store.install(&signed(&signer, 1, "1.0.0"), NOW).unwrap();
+        let principal = crate::VerifiedPrincipal::from_verified_credential(
+            "workload:cell".into(), "issuer:test".into(), "credential:test".into(),
+        );
+        let normal = TestCellContextResolver { risk: PolicyRiskLevel::Low };
+        let authority = SignedPolicyCellAuthority::new(&store, &normal);
+
+        let allowed = crate::G02CellPolicyAuthority::authorize_cell_admission(
+            &authority, &principal, &test_manifest("cell.inspect"), "digest", NOW,
+        );
+        assert_eq!(allowed.outcome, crate::CellPolicyOutcome::Allow);
+        assert_eq!(allowed.policy_version, "1.0.0");
+
+        let approval = crate::G02CellPolicyAuthority::authorize_cell_admission(
+            &authority, &principal, &test_manifest("cell.execute"), "digest", NOW,
+        );
+        assert_eq!(approval.outcome, crate::CellPolicyOutcome::RequireApproval);
+
+        let denied = crate::G02CellPolicyAuthority::authorize_cell_admission(
+            &authority, &principal, &test_manifest("admin.root"), "digest", NOW,
+        );
+        assert_eq!(denied.outcome, crate::CellPolicyOutcome::Deny);
+
+        let elevated = TestCellContextResolver { risk: PolicyRiskLevel::Critical };
+        let elevated_authority = SignedPolicyCellAuthority::new(&store, &elevated);
+        let escalated = crate::G02CellPolicyAuthority::authorize_cell_admission(
+            &elevated_authority, &principal, &test_manifest("cell.inspect"), "digest", NOW,
+        );
+        assert_eq!(escalated.outcome, crate::CellPolicyOutcome::Escalate);
+    }
+
     #[test]
     fn rejects_duplicate_capabilities_and_approval_outside_allowlist() {
         let (store, signer) = fixture();
