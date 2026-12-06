@@ -4,9 +4,8 @@
 //! through the existing authenticated authorization pipeline, and signs a
 //! short-lived receipt. It never executes a device command.
 use crate::{
-    authorize_authenticated_with_owner_approval, AuditSink, DecisionCode,
-    OwnerApprovalVerifier, Policy, RiskLevel, SignedOwnerApproval, VerifiedGenesis,
-    VerifiedPrincipal,
+    authorize_authenticated_with_owner_approval, AuditSink, DecisionCode, OwnerApprovalVerifier,
+    Policy, RiskLevel, SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
 };
 use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
@@ -330,7 +329,10 @@ mod tests {
         );
         let mut value = request();
         value.findings = vec![value.findings[0].clone(); MAX_FINDINGS + 1];
-        assert_eq!(value.validate(), Err(SecurityAssessmentError::MalformedRequest));
+        assert_eq!(
+            value.validate(),
+            Err(SecurityAssessmentError::MalformedRequest)
+        );
     }
 
     #[test]
