@@ -357,7 +357,10 @@ mod tests {
         );
         let mut value = request();
         value.findings[0].code = "ARBITRARY_COMMAND".into();
-        assert_eq!(value.validate(), Err(SecurityAssessmentError::MalformedRequest));
+        assert_eq!(
+            value.validate(),
+            Err(SecurityAssessmentError::MalformedRequest)
+        );
     }
 
     #[test]
