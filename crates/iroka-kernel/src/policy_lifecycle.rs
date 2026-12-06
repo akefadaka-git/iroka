@@ -221,7 +221,10 @@ impl SignedPolicyStore {
         let key = self.trusted_keys.iter()
             .find(|key| key.key_id == signed.signer_key_id)
             .ok_or(PolicyLifecycleError::UnknownSigningKey)?;
-        if now < key.not_before || now >= key.not_after {
+        if now < key.not_before || now >= key.not_after
+            || signed.payload.issued_at < key.not_before
+            || signed.payload.issued_at >= key.not_after
+        {
             return Err(PolicyLifecycleError::SigningKeyNotValid);
         }
         let verifying_key = VerifyingKey::from_bytes(&key.public_key)
