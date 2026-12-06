@@ -5,6 +5,7 @@
 
 mod assurance;
 mod audit_store;
+mod cell_admission;
 mod decision;
 #[cfg(test)]
 mod governance;
@@ -21,6 +22,11 @@ mod trust_lifecycle;
 
 pub use assurance::{record_decision, AuditError, AuditEvent, AuditSink};
 pub use audit_store::{AuditStoreError, SqliteAuditSink};
+pub use cell_admission::{
+    admit_runtime_cell, runtime_cell_manifest_digest, CellArtifactAdmissionError,
+    CellPolicyDecision, CellPolicyOutcome, G02CellPolicyAuthority, G12CellArtifactAuthority,
+    ManifestDigestError,
+};
 pub use decision::{Decision, DecisionCode, DecisionReason};
 #[cfg(test)]
 pub(crate) use governance::{
