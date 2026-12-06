@@ -326,6 +326,73 @@ impl SignedPolicyStore {
     }
 }
 
+/// Context resolved from trusted identity/tenant membership state. The
+/// resolver must not trust tenant identifiers from RuntimeCell manifests.
+pub struct CellPolicyContext {
+    pub tenant_id: String,
+    pub policy_id: String,
+    pub risk: PolicyRiskLevel,
+}
+
+pub trait G02CellContextResolver {
+    fn resolve_context(
+        &self,
+        principal: &crate::VerifiedPrincipal,
+        manifest: &crate::RuntimeCellManifest,
+    ) -> Result<CellPolicyContext, ()>;
+}
+
+/// Production G02 adapter for RuntimeCell admission. It obtains tenant/policy
+/// scope from a trusted resolver, loads the currently active signed policy, and
+/// never treats manifest capability declarations as grants.
+pub struct SignedPolicyCellAuthority<'a, R> {
+    store: &'a SignedPolicyStore,
+    resolver: &'a R,
+}
+
+impl<'a, R> SignedPolicyCellAuthority<'a, R> {
+    pub fn new(store: &'a SignedPolicyStore, resolver: &'a R) -> Self {
+        Self { store, resolver }
+    }
+}
+
+impl<R: G02CellContextResolver> crate::G02CellPolicyAuthority for SignedPolicyCellAuthority<'_, R> {
+    fn authorize_cell_admission(
+        &self,
+        principal: &crate::VerifiedPrincipal,
+        manifest: &crate::RuntimeCellManifest,
+        _manifest_digest: &str,
+        now: u64,
+    ) -> crate::CellPolicyDecision {
+        use crate::{CellPolicyDecision, CellPolicyOutcome};
+
+        let context = match self.resolver.resolve_context(principal, manifest) {
+            Ok(context) if !context.tenant_id.trim().is_empty()
+                && !context.policy_id.trim().is_empty() => context,
+            _ => return CellPolicyDecision::new(CellPolicyOutcome::Escalate, "g02-context-unavailable"),
+        };
+        let installed = match self.store.active(&context.tenant_id, &context.policy_id, now) {
+            Ok(policy) => policy,
+            Err(_) => return CellPolicyDecision::new(CellPolicyOutcome::Escalate, "g02-policy-unavailable"),
+        };
+        let policy = &installed.payload;
+        if manifest.declared_capabilities.iter()
+            .any(|capability| !policy.allowed_capabilities.iter().any(|allowed| allowed == capability))
+        {
+            return CellPolicyDecision::new(CellPolicyOutcome::Deny, policy.version.clone());
+        }
+        if context.risk > policy.maximum_risk {
+            return CellPolicyDecision::new(CellPolicyOutcome::Escalate, policy.version.clone());
+        }
+        if manifest.declared_capabilities.iter()
+            .any(|capability| policy.approval_required.iter().any(|required| required == capability))
+        {
+            return CellPolicyDecision::new(CellPolicyOutcome::RequireApproval, policy.version.clone());
+        }
+        CellPolicyDecision::new(CellPolicyOutcome::Allow, policy.version.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
