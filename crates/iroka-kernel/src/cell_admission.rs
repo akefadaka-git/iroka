@@ -6,9 +6,8 @@
 
 use crate::{
     record_decision, AuditEvent, AuditSink, Decision, DecisionCode, DecisionReason,
-    ManifestValidationError, RuntimeCellManifest, VerifiedPrincipal,
+    RuntimeCellManifest, VerifiedPrincipal,
 };
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
