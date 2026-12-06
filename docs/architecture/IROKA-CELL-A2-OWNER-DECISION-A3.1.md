@@ -40,8 +40,8 @@ A3.1 adds authority-neutral Rust contracts in the existing iroka-kernel crate:
 - bounded ResourceBudget;
 - typed CellTaskEnvelope;
 - typed CellResultEnvelope;
-- deterministic manifest, task and result validation;
-- explicit task status, termination, execution placement, data classification, model attribution and verification-state types;
+- deterministic manifest, task and result envelope validation, including input/output schema-reference binding (JSON payload validation is delegated to a later schema-aware adapter);
+- explicit task status, termination, execution placement, data classification, model attribution and producer verification-claim types (only unverified or locally checked; G11 assurance remains external);
 - unit tests for valid manifests/tasks/results, malformed versions, undeclared capabilities, resource escalation, correlation mismatch and false success envelopes.
 
 A3.1 intentionally does not add a registry, lifecycle engine, scheduler, worker, transport, model/provider adapter, memory store, autonomous learning, protected effect executor, migration or production configuration. It adds no dependency and does not modify the Genome or trust roots.

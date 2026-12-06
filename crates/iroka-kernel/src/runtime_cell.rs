@@ -156,6 +156,7 @@ pub struct CellTaskEnvelope {
     pub purpose: String,
     pub data_classification: DataClassification,
     pub input_schema_ref: String,
+    pub output_schema_ref: String,
     pub input: Value,
     pub requested_capability: String,
     pub deadline_unix_ms: u64,
@@ -176,6 +177,7 @@ pub enum TaskValidationError {
     CapabilityNotDeclared,
     DataClassificationNotAllowed,
     InputSchemaMismatch,
+    OutputSchemaMismatch,
     DeadlineExpired,
     DeadlineExceedsBudget,
     InvalidResourceBudget,
@@ -232,6 +234,9 @@ impl CellTaskEnvelope {
         if self.input_schema_ref != manifest.input_schema_ref {
             return Err(TaskValidationError::InputSchemaMismatch);
         }
+        if self.output_schema_ref != manifest.output_schema_ref {
+            return Err(TaskValidationError::OutputSchemaMismatch);
+        }
         if self.deadline_unix_ms <= now_unix_ms {
             return Err(TaskValidationError::DeadlineExpired);
         }
@@ -285,7 +290,6 @@ pub struct ModelAttribution {
 pub enum VerificationState {
     Unverified,
     LocallyChecked,
-    IndependentlyVerified,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ActualExecutionPlacement {
@@ -307,6 +311,7 @@ pub struct CellResultEnvelope {
     pub cell_id: String,
     pub correlation_id: String,
     pub trace_id: String,
+    pub output_schema_ref: String,
     pub status: CellTaskStatus,
     pub termination_reason: TerminationReason,
     pub output: Option<Value>,
@@ -322,6 +327,7 @@ pub struct CellResultEnvelope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultValidationError {
     TaskMismatch,
+    OutputSchemaMismatch,
     EmptyRequiredField,
     EmptyProvenanceReference,
     InvalidConfidence,
@@ -341,6 +347,9 @@ impl CellResultEnvelope {
             || self.trace_id != task.trace_id
         {
             return Err(ResultValidationError::TaskMismatch);
+        }
+        if self.output_schema_ref != task.output_schema_ref {
+            return Err(ResultValidationError::OutputSchemaMismatch);
         }
         if !is_nonempty(&self.task_id) || !is_nonempty(&self.cell_id) {
             return Err(ResultValidationError::EmptyRequiredField);
@@ -474,6 +483,7 @@ mod tests {
             purpose: "classify submitted text".into(),
             data_classification: DataClassification::Internal,
             input_schema_ref: "schema:text-input:v1".into(),
+            output_schema_ref: "schema:text-output:v1".into(),
             input: serde_json::json!({"text":"hello"}),
             requested_capability: "text.classify".into(),
             deadline_unix_ms: 4_000,
@@ -534,6 +544,7 @@ mod tests {
             cell_id: request.cell_id.clone(),
             correlation_id: request.correlation_id.clone(),
             trace_id: request.trace_id.clone(),
+            output_schema_ref: request.output_schema_ref.clone(),
             status: CellTaskStatus::Succeeded,
             termination_reason: TerminationReason::Completed,
             output: Some(serde_json::json!({"label":"greeting"})),
@@ -567,6 +578,7 @@ mod tests {
             cell_id: request.cell_id.clone(),
             correlation_id: request.correlation_id.clone(),
             trace_id: request.trace_id.clone(),
+            output_schema_ref: request.output_schema_ref.clone(),
             status: CellTaskStatus::Succeeded,
             termination_reason: TerminationReason::Completed,
             output: None,
