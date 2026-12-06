@@ -632,25 +632,41 @@ mod tests {
         let store = SqliteSecurityStore::open_in_memory().unwrap();
         assert_eq!(
             store.consume_security_assessment_nonce(
-                "assessment-1", "nonce-0000000000000001", &"a".repeat(64), "policy-v1", 100
+                "assessment-1",
+                "nonce-0000000000000001",
+                &"a".repeat(64),
+                "policy-v1",
+                100
             ),
             Ok(())
         );
         assert_eq!(
             store.consume_security_assessment_nonce(
-                "assessment-1", "nonce-0000000000000002", &"a".repeat(64), "policy-v1", 101
+                "assessment-1",
+                "nonce-0000000000000002",
+                &"a".repeat(64),
+                "policy-v1",
+                101
             ),
             Err(SecurityStoreError::Replay)
         );
         assert_eq!(
             store.consume_security_assessment_nonce(
-                "assessment-2", "nonce-0000000000000001", &"b".repeat(64), "policy-v1", 102
+                "assessment-2",
+                "nonce-0000000000000001",
+                &"b".repeat(64),
+                "policy-v1",
+                102
             ),
             Err(SecurityStoreError::Replay)
         );
         assert_eq!(
             store.consume_security_assessment_nonce(
-                "assessment-2", "nonce-0000000000000002", &"b".repeat(64), "policy-v1", 103
+                "assessment-2",
+                "nonce-0000000000000002",
+                &"b".repeat(64),
+                "policy-v1",
+                103
             ),
             Ok(())
         );
