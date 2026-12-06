@@ -17,6 +17,7 @@ mod policy;
 mod request;
 mod runtime_cell;
 mod security_store;
+mod security_assessment;
 mod service;
 mod trust_lifecycle;
 
@@ -63,6 +64,10 @@ pub use runtime_cell::{
     TaskValidationError, TerminationReason, VerificationState,
 };
 pub use security_store::{SecurityStoreError, SqliteSecurityStore};
+pub use security_assessment::{
+    authorize_and_sign_security_assessment, SecurityAssessmentError, SecurityAssessmentReceipt,
+    SecurityAssessmentRequest, SecurityFinding, SecurityFindingRecommendation, SecurityFindingSeverity,
+};
 pub use service::authorize_authenticated_with_owner_approval;
 #[cfg(test)]
 pub(crate) use service::{authorize, authorize_authenticated};
