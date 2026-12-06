@@ -5,7 +5,7 @@
 //! short-lived receipt. It never executes a device command.
 use crate::{
     authorize_authenticated_with_owner_approval, AuditSink, DecisionCode, OwnerApprovalVerifier,
-    Policy, RiskLevel, SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
+    Policy, RiskLevel, SignedOwnerApproval, SqliteSecurityStore, VerifiedGenesis, VerifiedPrincipal,
 };
 use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,7 @@ pub enum SecurityAssessmentError {
     PolicyVersionMismatch,
     InvalidReceiptTtl,
     InvalidSigningKeyId,
+    ReplayOrStoreUnavailable,
     CanonicalizationFailed,
 }
 
@@ -171,6 +172,7 @@ pub fn authorize_and_sign_security_assessment<S: AuditSink>(
     approval: Option<&SignedOwnerApproval>,
     owner_approval_verifier: &OwnerApprovalVerifier,
     audit_sink: &S,
+    security_store: &SqliteSecurityStore,
     policy: &Policy,
     now: u64,
     emergency_stop_active: bool,
@@ -193,6 +195,16 @@ pub fn authorize_and_sign_security_assessment<S: AuditSink>(
     let expires_at = now
         .checked_add(receipt_ttl_seconds)
         .ok_or(SecurityAssessmentError::InvalidReceiptTtl)?;
+
+    security_store
+        .consume_security_assessment_nonce(
+            &request.request_id,
+            &request.nonce,
+            &request.device_ref,
+            &request.policy_version,
+            now,
+        )
+        .map_err(|_| SecurityAssessmentError::ReplayOrStoreUnavailable)?;
 
     let authorization = crate::AuthorizationRequest::new(
         principal.subject(),
