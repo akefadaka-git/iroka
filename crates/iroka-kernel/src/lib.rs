@@ -14,6 +14,7 @@ mod identity_crypto;
 mod igacms;
 mod owner_approval;
 mod policy;
+mod policy_lifecycle;
 mod request;
 mod runtime_cell;
 mod security_assessment;
@@ -56,6 +57,10 @@ pub use owner_approval::{
     OwnerSecurityCommandPayload, SignedOwnerApproval, SignedOwnerSecurityCommand, TrustedOwnerKey,
 };
 pub use policy::{Policy, RiskLevel};
+pub use policy_lifecycle::{
+    InstalledPolicy, PolicyLifecycleError, PolicyRiskLevel, SignedPolicy, SignedPolicyPayload,
+    SignedPolicyStore, TrustedPolicyKey,
+};
 pub use request::AuthorizationRequest;
 pub use runtime_cell::{
     ActualExecutionPlacement, CellFailure, CellResultEnvelope, CellTaskEnvelope, CellTaskStatus,
