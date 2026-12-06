@@ -58,7 +58,8 @@ pub use owner_approval::{
 };
 pub use policy::{Policy, RiskLevel};
 pub use policy_lifecycle::{
-    InstalledPolicy, PolicyLifecycleError, PolicyRiskLevel, SignedPolicy, SignedPolicyPayload,
+    CellPolicyContext, G02CellContextResolver, InstalledPolicy, PolicyLifecycleError,
+    PolicyRiskLevel, SignedPolicy, SignedPolicyCellAuthority, SignedPolicyPayload,
     SignedPolicyStore, TrustedPolicyKey,
 };
 pub use request::AuthorizationRequest;
