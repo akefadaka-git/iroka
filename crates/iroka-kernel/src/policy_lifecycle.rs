@@ -389,7 +389,12 @@ mod tests {
         expired.payload.expires_at = NOW - 1;
         assert_eq!(store.install(&expired, NOW), Err(PolicyLifecycleError::InvalidPayload));
         let later = NOW + 20_000;
-        assert_eq!(store.install(&signed(&signer, 2, "2.0.0"), later),
+        let mut future_valid = signed(&signer, 2, "2.0.0");
+        future_valid.payload.issued_at = NOW;
+        future_valid.payload.expires_at = later + 1_000;
+        future_valid.signature = signer.sign(&future_valid.payload.signing_bytes().unwrap())
+            .to_bytes().to_vec();
+        assert_eq!(store.install(&future_valid, later),
             Err(PolicyLifecycleError::SigningKeyNotValid));
     }
 
