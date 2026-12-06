@@ -4,7 +4,7 @@
 //! through the existing authenticated authorization pipeline, and signs a
 //! short-lived receipt. It never executes a device command.
 use crate::{
-    authorize_authenticated_with_owner_approval, AuditSink, Decision, DecisionCode,
+    authorize_authenticated_with_owner_approval, AuditSink, DecisionCode,
     OwnerApprovalVerifier, Policy, RiskLevel, SignedOwnerApproval, VerifiedGenesis,
     VerifiedPrincipal,
 };
