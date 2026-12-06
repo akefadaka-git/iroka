@@ -72,7 +72,8 @@ pub trait G12CellArtifactAuthority {
 pub fn runtime_cell_manifest_digest(
     manifest: &RuntimeCellManifest,
 ) -> Result<String, ManifestDigestError> {
-    let canonical = serde_jcs::to_vec(manifest).map_err(|_| ManifestDigestError::Canonicalization)?;
+    let canonical =
+        serde_jcs::to_vec(manifest).map_err(|_| ManifestDigestError::Canonicalization)?;
     let digest = Sha256::digest(canonical);
     Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }
@@ -120,7 +121,8 @@ where
                 "not-evaluated".to_owned(),
                 "unavailable".to_owned(),
             ),
-            Ok(digest) => match artifact_authority.verify_admitted_manifest(manifest, &digest, now) {
+            Ok(digest) => match artifact_authority.verify_admitted_manifest(manifest, &digest, now)
+            {
                 Err(_) => (
                     Decision::new(
                         DecisionCode::Escalate,
@@ -131,12 +133,8 @@ where
                     digest,
                 ),
                 Ok(()) => {
-                    let policy = policy_authority.authorize_cell_admission(
-                        principal,
-                        manifest,
-                        &digest,
-                        now,
-                    );
+                    let policy = policy_authority
+                        .authorize_cell_admission(principal, manifest, &digest, now);
                     if policy.policy_version.trim().is_empty() {
                         (
                             Decision::new(
@@ -177,10 +175,7 @@ where
         },
     };
 
-    let resource = format!(
-        "runtime-cell:{}:sha256:{}",
-        manifest.cell_id, digest
-    );
+    let resource = format!("runtime-cell:{}:sha256:{}", manifest.cell_id, digest);
     let event = AuditEvent::new(
         event_id,
         correlation_id,
