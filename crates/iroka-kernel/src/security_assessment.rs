@@ -187,7 +187,7 @@ pub fn authorize_and_sign_security_assessment<S: AuditSink>(
     if request.policy_version != policy.version() {
         return Err(SecurityAssessmentError::PolicyVersionMismatch);
     }
-    if signing_key_id.trim().is_empty() || signing_key_id.len() > 128 {
+    if !valid_token(signing_key_id, 128) {
         return Err(SecurityAssessmentError::InvalidSigningKeyId);
     }
     if receipt_ttl_seconds == 0 || receipt_ttl_seconds > MAX_RECEIPT_TTL_SECONDS {
