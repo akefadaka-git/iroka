@@ -17,6 +17,7 @@ pub enum SecurityStoreError {
     Rollback,
     ConflictingVersion,
     InvalidVersion,
+    Replay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +145,10 @@ impl SqliteSecurityStore {
              );
              CREATE TABLE IF NOT EXISTS approval_consumptions (
                approval_id TEXT PRIMARY KEY, scope_digest BLOB NOT NULL, consumed_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS security_assessment_nonces (
+               request_id TEXT PRIMARY KEY, nonce TEXT NOT NULL UNIQUE, device_ref TEXT NOT NULL,
+               policy_version TEXT NOT NULL, consumed_at INTEGER NOT NULL
              );"
         ).map_err(|_| SecurityStoreError::Unavailable)?;
         Ok(Self {
@@ -209,6 +214,52 @@ impl SqliteSecurityStore {
             "INSERT INTO trust_bundle_history(version, digest, issued_at, expires_at, installed_at) VALUES(?1, ?2, ?3, ?4, ?5)",
             params![version_i, digest, issued_i, expires_i, installed_i]
         ).map_err(|_| SecurityStoreError::Unavailable)?;
+        tx.commit().map_err(|_| SecurityStoreError::Unavailable)
+    }
+
+    /// Atomically consume an IROKA security-assessment request ID and nonce.
+    /// Both identifiers remain single-use for the lifetime of the authority ledger.
+    pub(crate) fn consume_security_assessment_nonce(
+        &self,
+        request_id: &str,
+        nonce: &str,
+        device_ref: &str,
+        policy_version: &str,
+        consumed_at: u64,
+    ) -> Result<(), SecurityStoreError> {
+        if request_id.trim().is_empty()
+            || nonce.trim().is_empty()
+            || device_ref.len() != 64
+            || policy_version.trim().is_empty()
+        {
+            return Err(SecurityStoreError::InvalidVersion);
+        }
+        let consumed_i =
+            i64::try_from(consumed_at).map_err(|_| SecurityStoreError::InvalidVersion)?;
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        let tx = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        let already_seen: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM security_assessment_nonces
+                 WHERE request_id=?1 OR nonce=?2)",
+                params![request_id, nonce],
+                |row| row.get(0),
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        if already_seen {
+            return Err(SecurityStoreError::Replay);
+        }
+        tx.execute(
+            "INSERT INTO security_assessment_nonces(request_id, nonce, device_ref, policy_version, consumed_at)
+             VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![request_id, nonce, device_ref, policy_version, consumed_i],
+        )
+        .map_err(|_| SecurityStoreError::Unavailable)?;
         tx.commit().map_err(|_| SecurityStoreError::Unavailable)
     }
 
@@ -575,6 +626,51 @@ impl RevocationChecker for SqliteSecurityStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn security_assessment_request_id_and_nonce_are_single_use() {
+        let store = SqliteSecurityStore::open_in_memory().unwrap();
+        assert_eq!(
+            store.consume_security_assessment_nonce(
+                "assessment-1",
+                "nonce-0000000000000001",
+                &"a".repeat(64),
+                "policy-v1",
+                100
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            store.consume_security_assessment_nonce(
+                "assessment-1",
+                "nonce-0000000000000002",
+                &"a".repeat(64),
+                "policy-v1",
+                101
+            ),
+            Err(SecurityStoreError::Replay)
+        );
+        assert_eq!(
+            store.consume_security_assessment_nonce(
+                "assessment-2",
+                "nonce-0000000000000001",
+                &"b".repeat(64),
+                "policy-v1",
+                102
+            ),
+            Err(SecurityStoreError::Replay)
+        );
+        assert_eq!(
+            store.consume_security_assessment_nonce(
+                "assessment-2",
+                "nonce-0000000000000002",
+                &"b".repeat(64),
+                "policy-v1",
+                103
+            ),
+            Ok(())
+        );
+    }
 
     #[test]
     fn trust_versions_are_monotonic_and_idempotent() {

@@ -5,6 +5,7 @@
 
 mod assurance;
 mod audit_store;
+mod cell_admission;
 mod decision;
 #[cfg(test)]
 mod governance;
@@ -13,13 +14,21 @@ mod identity_crypto;
 mod igacms;
 mod owner_approval;
 mod policy;
+mod policy_lifecycle;
 mod request;
+mod runtime_cell;
+mod security_assessment;
 mod security_store;
 mod service;
 mod trust_lifecycle;
 
 pub use assurance::{record_decision, AuditError, AuditEvent, AuditSink};
 pub use audit_store::{AuditStoreError, SqliteAuditSink};
+pub use cell_admission::{
+    admit_runtime_cell, runtime_cell_manifest_digest, CellArtifactAdmissionError,
+    CellPolicyDecision, CellPolicyOutcome, G02CellPolicyAuthority, G12CellArtifactAuthority,
+    ManifestDigestError,
+};
 pub use decision::{Decision, DecisionCode, DecisionReason};
 #[cfg(test)]
 pub(crate) use governance::{
@@ -48,7 +57,23 @@ pub use owner_approval::{
     OwnerSecurityCommandPayload, SignedOwnerApproval, SignedOwnerSecurityCommand, TrustedOwnerKey,
 };
 pub use policy::{Policy, RiskLevel};
+pub use policy_lifecycle::{
+    CellPolicyContext, G02CellContextResolver, InstalledPolicy, PolicyLifecycleError,
+    PolicyRiskLevel, SignedPolicy, SignedPolicyCellAuthority, SignedPolicyPayload,
+    SignedPolicyStore, TrustedPolicyKey,
+};
 pub use request::AuthorizationRequest;
+pub use runtime_cell::{
+    ActualExecutionPlacement, CellFailure, CellResultEnvelope, CellTaskEnvelope, CellTaskStatus,
+    DataClassification, ExecutionMode, GenomeDomain, IntelligenceProfile, ManifestValidationError,
+    ModelAttribution, ResourceBudget, ResourceUsage, ResultValidationError, RuntimeCellManifest,
+    TaskValidationError, TerminationReason, VerificationState,
+};
+pub use security_assessment::{
+    authorize_and_sign_security_assessment, SecurityAssessmentError, SecurityAssessmentReceipt,
+    SecurityAssessmentRequest, SecurityFinding, SecurityFindingRecommendation,
+    SecurityFindingSeverity,
+};
 pub use security_store::{SecurityStoreError, SqliteSecurityStore};
 pub use service::authorize_authenticated_with_owner_approval;
 #[cfg(test)]
