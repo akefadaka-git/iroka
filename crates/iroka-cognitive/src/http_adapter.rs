@@ -3,9 +3,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     http::{AssistRequestV1, AssistResponseV1, BackendError, CitationV1, CognitiveHttpBackend},
-    CognitiveRuntime, DataClassification, ModelProvider, ProviderConsent, RiskLevel, RuntimeError,
+    CognitiveRuntime, DataClassification, ModelProvider, ProviderConsent, RuntimeError,
     RuntimeRequest,
 };
+use iroka_kernel::RiskLevel;
 
 /// Injectable wall clock keeps expiry checks deterministic in integration tests.
 pub trait UnixClock: Send + Sync {
