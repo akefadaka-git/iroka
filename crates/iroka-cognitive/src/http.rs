@@ -147,7 +147,7 @@ fn validate_text(value: &str, max_chars: usize, max_bytes: usize, allow_prompt_w
         && value.len() <= max_bytes
         && !value.chars().any(|ch| {
             ch.is_control()
-                && !(allow_prompt_whitespace && matches!(ch, '\\n' | '\\r' | '\\t'))
+                && !(allow_prompt_whitespace && matches!(ch, '\n' | '\r' | '\t'))
         })
 }
 
@@ -158,7 +158,7 @@ fn validate_assist_request(request: &AssistRequestV1) -> Result<(), BackendError
         && matches!(request.classification.as_str(), "public" | "internal" | "confidential" | "restricted")
         && validate_text(&request.capability, 128, 512, false)
         && validate_text(&request.resource, 512, 2_048, false)
-        && validate_text(&request.prompt, 8_192, 32 * 1_024, true);
+        && validate_text(&request.prompt, 8_192, 24 * 1_024, true);
     if valid { Ok(()) } else { Err(BackendError::InvalidRequest) }
 }
 
@@ -256,9 +256,9 @@ mod request_validation_tests {
     #[test]
     fn enforces_utf8_byte_limit_independently_of_code_point_limit() {
         // Each scalar is three UTF-8 bytes; this remains below 8,192 chars
-        // but exceeds the 32 KiB encoded-byte ceiling.
+        // but exceeds the 24 KiB encoded-byte ceiling.
         assert!(matches!(
-            validate_assist_request(&request(&"ሀ".repeat(8_192))),
+            validate_assist_request(&request(&"🌿".repeat(8_192))),
             Err(BackendError::InvalidRequest)
         ));
     }
@@ -270,10 +270,10 @@ mod request_validation_tests {
             Err(BackendError::InvalidRequest)
         ));
         assert!(matches!(
-            validate_assist_request(&request("valid\\u{0007}text")),
+            validate_assist_request(&request("valid\u{0007}text")),
             Err(BackendError::InvalidRequest)
         ));
-        assert!(validate_assist_request(&request("line one\\nline two")).is_ok());
+        assert!(validate_assist_request(&request("line one\nline two")).is_ok());
     }
 
     #[test]
