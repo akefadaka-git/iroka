@@ -1,4 +1,5 @@
 name: Rust kernel verification
+# Run the full gate on every cognitive-runtime remediation commit.
 
 on:
   push:
