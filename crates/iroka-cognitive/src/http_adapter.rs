@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     http::{AssistRequestV1, AssistResponseV1, BackendError, CitationV1, CognitiveHttpBackend},
-    CognitiveRuntime, DataClassification, ModelProvider, ProviderConsent, RuntimeError,
+    CognitiveRuntime, DataClassification, ModelProvider, RuntimeError,
     RuntimeRequest,
 };
 use iroka_kernel::RiskLevel;
@@ -94,15 +94,6 @@ where
             _ => return Err(BackendError::InvalidRequest),
         };
         let now = self.clock.now();
-        // Consent is retained in the wire struct for forward-compatible parsing,
-        // but it is not used to authorize external inference on this local-only path.
-        let consent = request.consent.map(|c| ProviderConsent {
-            provider_id: c.provider_id,
-            capability: c.capability,
-            granted_at: now,
-            expires_at: c.expires_at,
-            consent_record_id: c.consent_record_id,
-        });
         let runtime = CognitiveRuntime {
             authenticator: self.authenticator.as_ref(),
             governance: self.governance.as_ref(),
@@ -121,7 +112,6 @@ where
             request.prompt,
             now,
         );
-        runtime_request.consent = consent;
         let result = runtime
             .run(&runtime_request, self.provider.as_ref(), None)
             .map_err(map_runtime_error)?;
