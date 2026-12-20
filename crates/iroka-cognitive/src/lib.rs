@@ -4,6 +4,8 @@
 //! never executes tools, mutates user data, or treats model output as authority.
 //! Network transports are supplied by deployment adapters implementing ModelProvider.
 
+pub mod http;
+
 use sha2::{Digest, Sha256};
 
 use iroka_kernel::{
