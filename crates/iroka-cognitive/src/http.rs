@@ -164,13 +164,23 @@ impl IntoResponse for HttpError {
 /// Build the v1 router. TLS termination and credential/key provisioning belong to
 /// the deployment host; do not expose this listener publicly without HTTPS.
 pub fn router(backend: Arc<dyn CognitiveHttpBackend>) -> Router {
+    router_with_provider_limit(backend, MAX_CONCURRENT_PROVIDER_CALLS)
+}
+
+/// Construct the router with an explicit provider concurrency ceiling.
+/// A zero limit is normalized to one so the service never becomes permanently
+/// unavailable through a misconfigured semaphore.
+pub fn router_with_provider_limit(
+    backend: Arc<dyn CognitiveHttpBackend>,
+    max_concurrent_calls: usize,
+) -> Router {
     Router::new()
         .route("/v1/health", get(health))
         .route("/v1/assist", post(assist))
         .layer(DefaultBodyLimit::max(40 * 1024))
         .with_state(HttpState {
             backend,
-            provider_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_PROVIDER_CALLS)),
+            provider_slots: Arc::new(Semaphore::new(max_concurrent_calls.max(1))),
         })
 }
 
