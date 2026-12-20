@@ -159,12 +159,22 @@ fn validate_text(
 fn validate_assist_request(request: &AssistRequestV1) -> Result<(), BackendError> {
     let valid = request.api_version == "v1"
         && request.provider_preference == "local_only"
-        && matches!(\n            request.risk.as_str(),\n            "low" | "medium" | "high" | "critical"\n        )
-        && matches!(\n            request.classification.as_str(),\n            "public" | "internal" | "confidential" | "restricted"\n        )
+        && matches!(
+            request.risk.as_str(),
+            "low" | "medium" | "high" | "critical"
+        )
+        && matches!(
+            request.classification.as_str(),
+            "public" | "internal" | "confidential" | "restricted"
+        )
         && validate_text(&request.capability, 128, 512, false)
         && validate_text(&request.resource, 512, 2_048, false)
         && validate_text(&request.prompt, 8_192, 24 * 1_024, true);
-    if valid {\n        Ok(())\n    } else {\n        Err(BackendError::InvalidRequest)\n    }
+    if valid {
+        Ok(())
+    } else {
+        Err(BackendError::InvalidRequest)
+    }
 }
 
 struct HttpError(BackendError);
