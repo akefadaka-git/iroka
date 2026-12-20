@@ -10,7 +10,9 @@ use axum::{
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Semaphore};
+
+const MAX_CONCURRENT_PROVIDER_CALLS: usize = 8;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,15 +24,6 @@ pub struct AssistRequestV1 {
     pub classification: String,
     pub prompt: String,
     pub provider_preference: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ConsentV1 {
-    pub provider_id: String,
-    pub capability: String,
-    pub consent_record_id: String,
-    pub expires_at: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -82,6 +75,7 @@ pub trait CognitiveHttpBackend: Send + Sync + 'static {
 #[derive(Clone)]
 struct HttpState {
     backend: Arc<dyn CognitiveHttpBackend>,
+    provider_slots: Arc<Semaphore>,
 }
 
 #[derive(Serialize)]
@@ -110,11 +104,26 @@ async fn assist(
         .ok_or(HttpError(BackendError::InvalidCredential))?;
     let request_id = header_value(&headers, "x-request-id")?;
     let correlation_id = header_value(&headers, "x-correlation-id")?;
-    state
-        .backend
-        .assist(bearer, &request_id, &correlation_id, request)
-        .map(Json)
-        .map_err(HttpError)
+    // Never run a synchronous provider on an Axum/Tokio worker. A permit is
+    // acquired without waiting and is held inside the blocking closure until the
+    // provider actually returns, so a timed-out HTTP waiter cannot free capacity
+    // while the underlying synchronous call is still running.
+    let permit = state
+        .provider_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| HttpError(BackendError::RateLimited))?;
+    let backend = state.backend.clone();
+    let request_id = request_id;
+    let correlation_id = correlation_id;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        backend.assist(bearer, &request_id, &correlation_id, request)
+    })
+    .await
+    .map_err(|_| HttpError(BackendError::Unavailable))?
+    .map(Json)
+    .map_err(HttpError)
 }
 
 fn header_value(headers: &HeaderMap, name: &'static str) -> Result<String, HttpError> {
@@ -158,7 +167,10 @@ pub fn router(backend: Arc<dyn CognitiveHttpBackend>) -> Router {
         .route("/v1/health", get(health))
         .route("/v1/assist", post(assist))
         .layer(DefaultBodyLimit::max(40 * 1024))
-        .with_state(HttpState { backend })
+        .with_state(HttpState {
+            backend,
+            provider_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_PROVIDER_CALLS)),
+        })
 }
 
 /// Serve on a caller-provided listener after deployment has installed its trust,
