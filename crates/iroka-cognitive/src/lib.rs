@@ -7,8 +7,9 @@
 use sha2::{Digest, Sha256};
 
 use iroka_kernel::{
-    authorize_authenticated_with_owner_approval, AuditSink, AuthorizationRequest, DecisionCode, Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy, RevocationChecker,
-    RiskLevel, SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
+    authorize_authenticated_with_owner_approval, AuditSink, AuthorizationRequest, DecisionCode,
+    Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy, RevocationChecker, RiskLevel,
+    SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
 };
 
 const MAX_PROMPT_BYTES: usize = 32 * 1024;
@@ -137,7 +138,9 @@ pub trait PrincipalContext {
 }
 
 impl PrincipalContext for VerifiedPrincipal {
-    fn subject(&self) -> &str { self.subject() }
+    fn subject(&self) -> &str {
+        self.subject()
+    }
 }
 
 pub trait PrincipalAuthenticator {
@@ -295,7 +298,9 @@ pub enum RuntimeError {
     OutputTooLarge,
 }
 
-impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit> CognitiveRuntime<'_, A, G, L> {
+impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit>
+    CognitiveRuntime<'_, A, G, L>
+{
     pub fn run<P: ModelProvider>(
         &self,
         request: &RuntimeRequest,
@@ -499,7 +504,9 @@ mod tests {
     use super::*;
     struct FakePrincipal(String);
     impl PrincipalContext for FakePrincipal {
-        fn subject(&self) -> &str { &self.0 }
+        fn subject(&self) -> &str {
+            &self.0
+        }
     }
 
     struct TestAuthenticator;
@@ -683,7 +690,10 @@ mod tests {
     fn denied_or_approval_required_requests_never_reach_a_model() {
         for (outcome, expected) in [
             (GovernanceOutcome::Deny, RuntimeError::AuthorizationDenied),
-            (GovernanceOutcome::RequireApproval, RuntimeError::ApprovalRequired),
+            (
+                GovernanceOutcome::RequireApproval,
+                RuntimeError::ApprovalRequired,
+            ),
             (GovernanceOutcome::Escalate, RuntimeError::Escalated),
         ] {
             let auth = TestAuthenticator;
