@@ -86,7 +86,7 @@ paths:
         '401': { description: Invalid or expired credential }
         '403': { description: Governance denial, missing approval, or classification policy denial }
         '413': { description: Request or output exceeds configured limit }
-        '429': { description: Provider rate limit }
+        '429': { description: Provider concurrency limit or upstream rate limit }
         '503': { description: Provider, audit store or service unavailable }
 components:
   securitySchemes:
