@@ -151,8 +151,7 @@ fn validate_text(
         && chars <= max_chars
         && value.len() <= max_bytes
         && !value.chars().any(|ch| {
-            ch.is_control()
-                && !(allow_prompt_whitespace && matches!(ch, '\n' | '\r' | '\t'))
+            ch.is_control() && !(allow_prompt_whitespace && matches!(ch, '\n' | '\r' | '\t'))
         })
 }
 
@@ -234,7 +233,6 @@ pub async fn serve(
     axum::serve(listener, router(backend)).await
 }
 
-
 #[cfg(test)]
 mod request_validation_tests {
     use super::{validate_assist_request, AssistRequestV1, BackendError};
@@ -301,6 +299,9 @@ mod request_validation_tests {
         ));
         let mut req = request("valid");
         req.capability = "x".repeat(129);
-        assert!(matches!(validate_assist_request(&req), Err(BackendError::InvalidRequest)));
+        assert!(matches!(
+            validate_assist_request(&req),
+            Err(BackendError::InvalidRequest)
+        ));
     }
 }
