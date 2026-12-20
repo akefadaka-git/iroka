@@ -949,11 +949,7 @@ mod tests {
         assert!(runtime
             .run(&request(DataClassification::Internal), &provider, None)
             .is_ok());
-        assert_eq!(
-            governance.0.borrow().as_deref(),
-            Some("principal:test")
-        );
+        assert_eq!(governance.0.borrow().as_deref(), Some("principal:test"));
         assert_eq!(provider.calls.get(), 1);
     }
-
 }
