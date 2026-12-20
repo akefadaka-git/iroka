@@ -7,8 +7,8 @@ use std::{
 
 use axum::http::StatusCode;
 use iroka_cognitive::http::{
-    router_with_provider_limit, AssistRequestV1, AssistResponseV1, BackendError,
-    CitationV1, CognitiveHttpBackend,
+    router_with_provider_limit, AssistRequestV1, AssistResponseV1, BackendError, CitationV1,
+    CognitiveHttpBackend,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -261,11 +261,9 @@ async fn health_route_is_reachable_without_assist_credentials() {
     task.abort();
 }
 
-
 #[tokio::test]
 async fn actual_route_rejects_excess_provider_concurrency_without_blocking_the_runtime() {
-    let (address, task, _) =
-        server_with_limit(Ok(()), 1, Duration::from_millis(300)).await;
+    let (address, task, _) = server_with_limit(Ok(()), 1, Duration::from_millis(300)).await;
     let first_address = address;
     let first = tokio::spawn(async move {
         send(
