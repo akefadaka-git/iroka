@@ -295,7 +295,10 @@ mod request_validation_tests {
     fn rejects_invalid_enums_and_oversized_identifiers() {
         let mut req = request("valid");
         req.risk = "moderate".into();
-        assert!(matches!(\n            validate_assist_request(&req),\n            Err(BackendError::InvalidRequest)\n        ));
+        assert!(matches!(
+            validate_assist_request(&req),
+            Err(BackendError::InvalidRequest)
+        ));
         let mut req = request("valid");
         req.capability = "x".repeat(129);
         assert!(matches!(validate_assist_request(&req), Err(BackendError::InvalidRequest)));
