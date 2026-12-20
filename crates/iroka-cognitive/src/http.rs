@@ -102,6 +102,7 @@ async fn assist(
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|v| !v.trim().is_empty())
         .ok_or(HttpError(BackendError::InvalidCredential))?;
+    let bearer = bearer.to_owned();
     let request_id = header_value(&headers, "x-request-id")?;
     let correlation_id = header_value(&headers, "x-correlation-id")?;
     // Never run a synchronous provider on an Axum/Tokio worker. A permit is
@@ -118,7 +119,7 @@ async fn assist(
     let correlation_id = correlation_id;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        backend.assist(bearer, &request_id, &correlation_id, request)
+        backend.assist(&bearer, &request_id, &correlation_id, request)
     })
     .await
     .map_err(|_| HttpError(BackendError::Unavailable))?
