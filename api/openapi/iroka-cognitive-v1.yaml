@@ -55,15 +55,6 @@ paths:
                 classification: { type: string, enum: [public, internal, confidential, restricted] }
                 prompt: { type: string, minLength: 1, maxLength: 32768 }
                 provider_preference: { type: string, enum: [local_only] }
-                consent:
-                  type: object
-                  additionalProperties: false
-                  required: [provider_id, capability, consent_record_id, expires_at]
-                  properties:
-                    provider_id: { type: string }
-                    capability: { type: string }
-                    consent_record_id: { type: string }
-                    expires_at: { type: integer, minimum: 1 }
       responses:
         '200':
           description: Draft generated; human review is mandatory
