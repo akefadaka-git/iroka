@@ -148,7 +148,9 @@ fn map_runtime_error(error: RuntimeError) -> BackendError {
         }
         RuntimeError::ApprovalRequired => BackendError::ApprovalRequired,
         RuntimeError::ConsentRequired => BackendError::ConsentRequired,
-        RuntimeError::ProviderNotPermittedForClassification => BackendError::ClassificationPolicyDenied,
+        RuntimeError::ProviderNotPermittedForClassification => {
+            BackendError::ClassificationPolicyDenied
+        }
         RuntimeError::OutputTooLarge => BackendError::TooLarge,
         RuntimeError::ProviderRateLimited => BackendError::RateLimited,
         RuntimeError::ProviderTimeout
