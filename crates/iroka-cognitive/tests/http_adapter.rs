@@ -121,7 +121,7 @@ fn request(classification: &str) -> AssistRequestV1 {
         risk: "low".into(),
         classification: classification.into(),
         prompt: "Explain this passage".into(),
-        provider_preference: "auto".into(),
+        provider_preference: "local_only".into(),
         consent: None,
     }
 }
@@ -150,11 +150,11 @@ fn concrete_adapter_rejects_invalid_credentials_before_provider_call() {
 }
 
 #[test]
-fn concrete_adapter_blocks_external_provider_for_confidential_content() {
+fn concrete_adapter_rejects_external_provider_configuration_on_local_only_http_contract() {
     let (backend, provider) = backend(GovernanceOutcome::Allow, ProviderKind::External);
     assert!(matches!(
         backend.assist("valid", "req-3", "corr-3", request("confidential")),
-        Err(BackendError::ConsentRequired)
+        Err(BackendError::InvalidRequest)
     ));
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 }
