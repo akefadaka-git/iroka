@@ -4,8 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     http::{AssistRequestV1, AssistResponseV1, BackendError, CitationV1, CognitiveHttpBackend},
-    CognitiveRuntime, DataClassification, ModelProvider, RuntimeError,
-    RuntimeRequest,
+    CognitiveRuntime, DataClassification, ModelProvider, RuntimeError, RuntimeRequest,
 };
 use iroka_kernel::RiskLevel;
 
