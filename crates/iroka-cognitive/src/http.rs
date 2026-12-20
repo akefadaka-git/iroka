@@ -115,9 +115,7 @@ async fn assist(
         .try_acquire_owned()
         .map_err(|_| HttpError(BackendError::RateLimited))?;
     let backend = state.backend.clone();
-    let request_id = request_id;
-    let correlation_id = correlation_id;
-    tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
         let _permit = permit;
         backend.assist(&bearer, &request_id, &correlation_id, request)
     })
