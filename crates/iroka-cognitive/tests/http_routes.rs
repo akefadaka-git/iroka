@@ -93,7 +93,6 @@ fn valid_body() -> String {
         "classification":"internal",
         "prompt":"Explain this passage",
         "provider_preference":"local_only",
-        "consent":null
     })
     .to_string()
 }
