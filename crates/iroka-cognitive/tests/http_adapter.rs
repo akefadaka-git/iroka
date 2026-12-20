@@ -78,28 +78,28 @@ fn concrete_adapter_returns_reviewable_draft_and_unverified_citations() {
 fn concrete_adapter_rejects_invalid_credentials_before_provider_call() {
     let auth = Auth; let governance = Governance(GovernanceOutcome::Allow); let audit = Audit;
     let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka" };
-    let provider = Provider { kind: ProviderKind::Local, calls: Cell::new(0) }; let clock = Clock;
+    let provider = Provider { kind: ProviderKind::Local, calls: AtomicU32::new(0) }; let clock = Clock;
     let backend = RuntimeHttpBackend { runtime: &runtime, provider: &provider, clock: &clock };
     assert!(matches!(backend.assist("bad", "req-2", "corr-2", request("public")), Err(BackendError::InvalidCredential)));
-    assert_eq!(provider.calls.get(), 0);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 }
 
 #[test]
 fn concrete_adapter_blocks_external_provider_for_confidential_content() {
     let auth = Auth; let governance = Governance(GovernanceOutcome::Allow); let audit = Audit;
     let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka" };
-    let provider = Provider { kind: ProviderKind::External, calls: Cell::new(0) }; let clock = Clock;
+    let provider = Provider { kind: ProviderKind::External, calls: AtomicU32::new(0) }; let clock = Clock;
     let backend = RuntimeHttpBackend { runtime: &runtime, provider: &provider, clock: &clock };
     assert!(matches!(backend.assist("valid", "req-3", "corr-3", request("confidential")), Err(BackendError::ConsentRequired)));
-    assert_eq!(provider.calls.get(), 0);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 }
 
 #[test]
 fn concrete_adapter_preserves_kernel_denial_without_provider_execution() {
     let auth = Auth; let governance = Governance(GovernanceOutcome::Deny); let audit = Audit;
     let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka" };
-    let provider = Provider { kind: ProviderKind::Local, calls: Cell::new(0) }; let clock = Clock;
+    let provider = Provider { kind: ProviderKind::Local, calls: AtomicU32::new(0) }; let clock = Clock;
     let backend = RuntimeHttpBackend { runtime: &runtime, provider: &provider, clock: &clock };
     assert!(matches!(backend.assist("valid", "req-4", "corr-4", request("public")), Err(BackendError::GovernanceDenied)));
-    assert_eq!(provider.calls.get(), 0);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 }
