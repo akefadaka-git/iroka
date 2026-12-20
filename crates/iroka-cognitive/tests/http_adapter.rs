@@ -122,7 +122,6 @@ fn request(classification: &str) -> AssistRequestV1 {
         classification: classification.into(),
         prompt: "Explain this passage".into(),
         provider_preference: "local_only".into(),
-        consent: None,
     }
 }
 
@@ -167,4 +166,13 @@ fn concrete_adapter_preserves_kernel_denial_without_provider_execution() {
         Err(BackendError::GovernanceDenied)
     ));
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn concrete_adapter_accepts_openapi_medium_risk_value() {
+    let (backend, provider) = backend(GovernanceOutcome::Allow, ProviderKind::Local);
+    let mut req = request("internal");
+    req.risk = "medium".into();
+    assert!(backend.assist("valid", "req-medium", "corr-medium", req).is_ok());
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
 }
