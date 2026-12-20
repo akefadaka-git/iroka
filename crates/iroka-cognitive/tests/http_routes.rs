@@ -1,10 +1,18 @@
-use std::{io, net::SocketAddr, sync::{Arc, Mutex}};
+use std::{
+    io,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
 
 use axum::http::StatusCode;
 use iroka_cognitive::http::{
     router, AssistRequestV1, AssistResponseV1, BackendError, CitationV1, CognitiveHttpBackend,
 };
-use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::{TcpListener, TcpStream}, task::JoinHandle};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    task::JoinHandle,
+};
 
 #[derive(Clone)]
 struct StubBackend {
@@ -43,11 +51,20 @@ impl CognitiveHttpBackend for StubBackend {
     }
 }
 
-async fn server(result: Result<(), BackendError>) -> (SocketAddr, JoinHandle<io::Result<()>>, Arc<Mutex<Vec<(String, String, String)>>>) {
+async fn server(
+    result: Result<(), BackendError>,
+) -> (
+    SocketAddr,
+    JoinHandle<io::Result<()>>,
+    Arc<Mutex<Vec<(String, String, String)>>>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let observed = Arc::new(Mutex::new(Vec::new()));
-    let backend = StubBackend { result, observed: observed.clone() };
+    let backend = StubBackend {
+        result,
+        observed: observed.clone(),
+    };
     let task = tokio::spawn(async move { axum::serve(listener, router(Arc::new(backend))).await });
     (address, task, observed)
 }
@@ -77,28 +94,46 @@ fn valid_body() -> String {
         "prompt":"Explain this passage",
         "provider_preference":"auto",
         "consent":null
-    }).to_string()
+    })
+    .to_string()
 }
 
 fn status(response: &str) -> u16 {
-    response.lines().next().unwrap().split_whitespace().nth(1).unwrap().parse().unwrap()
+    response
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap()
 }
 
 #[tokio::test]
 async fn actual_route_extracts_bearer_and_propagates_request_and_correlation_ids() {
     let (address, task, observed) = server(Ok(())).await;
-    let response = send(address, &valid_body(), &[
-        ("Authorization", "Bearer route-secret"),
-        ("x-request-id", "request-route-17"),
-        ("x-correlation-id", "correlation-route-29"),
-    ]).await;
+    let response = send(
+        address,
+        &valid_body(),
+        &[
+            ("Authorization", "Bearer route-secret"),
+            ("x-request-id", "request-route-17"),
+            ("x-correlation-id", "correlation-route-29"),
+        ],
+    )
+    .await;
     assert_eq!(status(&response), 200);
     assert!(response.contains("request-route-17"));
     assert!(response.contains("correlation-route-29"));
     assert!(response.contains("IROKA_MODEL_DRAFT"));
     assert_eq!(
         observed.lock().unwrap().as_slice(),
-        &[("route-secret".into(), "request-route-17".into(), "correlation-route-29".into())]
+        &[(
+            "route-secret".into(),
+            "request-route-17".into(),
+            "correlation-route-29".into()
+        )]
     );
     task.abort();
 }
@@ -107,21 +142,30 @@ async fn actual_route_extracts_bearer_and_propagates_request_and_correlation_ids
 async fn actual_route_rejects_missing_or_malformed_bearer_and_missing_ids() {
     let (address, task, observed) = server(Ok(())).await;
     let body = valid_body();
-    let missing_auth = send(address, &body, &[
-        ("x-request-id", "req"),
-        ("x-correlation-id", "corr"),
-    ]).await;
+    let missing_auth = send(
+        address,
+        &body,
+        &[("x-request-id", "req"), ("x-correlation-id", "corr")],
+    )
+    .await;
     assert_eq!(status(&missing_auth), 401);
-    let malformed_auth = send(address, &body, &[
-        ("Authorization", "Basic abc"),
-        ("x-request-id", "req"),
-        ("x-correlation-id", "corr"),
-    ]).await;
+    let malformed_auth = send(
+        address,
+        &body,
+        &[
+            ("Authorization", "Basic abc"),
+            ("x-request-id", "req"),
+            ("x-correlation-id", "corr"),
+        ],
+    )
+    .await;
     assert_eq!(status(&malformed_auth), 401);
-    let missing_correlation = send(address, &body, &[
-        ("Authorization", "Bearer token"),
-        ("x-request-id", "req"),
-    ]).await;
+    let missing_correlation = send(
+        address,
+        &body,
+        &[("Authorization", "Bearer token"), ("x-request-id", "req")],
+    )
+    .await;
     assert_eq!(status(&missing_correlation), 400);
     assert!(observed.lock().unwrap().is_empty());
     task.abort();
@@ -134,11 +178,16 @@ async fn actual_route_enforces_the_json_request_body_limit() {
         "{{\"api_version\":\"v1\",\"capability\":\"study.assist\",\"resource\":\"sermon:123\",\"risk\":\"low\",\"classification\":\"internal\",\"prompt\":\"{}\",\"provider_preference\":\"auto\",\"consent\":null}}",
         "x".repeat(41 * 1024)
     );
-    let response = send(address, &body, &[
-        ("Authorization", "Bearer token"),
-        ("x-request-id", "req-large"),
-        ("x-correlation-id", "corr-large"),
-    ]).await;
+    let response = send(
+        address,
+        &body,
+        &[
+            ("Authorization", "Bearer token"),
+            ("x-request-id", "req-large"),
+            ("x-correlation-id", "corr-large"),
+        ],
+    )
+    .await;
     assert_eq!(status(&response), 413);
     assert!(observed.lock().unwrap().is_empty());
     task.abort();
@@ -158,11 +207,16 @@ async fn actual_route_maps_backend_errors_to_contract_http_statuses() {
     ];
     for (error, expected) in cases {
         let (address, task, _) = server(Err(error)).await;
-        let response = send(address, &valid_body(), &[
-            ("Authorization", "Bearer route-secret"),
-            ("x-request-id", "request-error"),
-            ("x-correlation-id", "correlation-error"),
-        ]).await;
+        let response = send(
+            address,
+            &valid_body(),
+            &[
+                ("Authorization", "Bearer route-secret"),
+                ("x-request-id", "request-error"),
+                ("x-correlation-id", "correlation-error"),
+            ],
+        )
+        .await;
         assert_eq!(status(&response), expected, "wrong status for {error:?}");
         task.abort();
     }
@@ -172,7 +226,13 @@ async fn actual_route_maps_backend_errors_to_contract_http_statuses() {
 async fn health_route_is_reachable_without_assist_credentials() {
     let (address, task, _) = server(Ok(())).await;
     let mut stream = TcpStream::connect(address).await.unwrap();
-    stream.write_all(format!("GET /v1/health HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    stream
+        .write_all(
+            format!("GET /v1/health HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
     let mut response = Vec::new();
     stream.read_to_end(&mut response).await.unwrap();
     let response = String::from_utf8(response).unwrap();
