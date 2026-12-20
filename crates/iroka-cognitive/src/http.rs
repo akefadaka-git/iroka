@@ -135,7 +135,6 @@ fn header_value(headers: &HeaderMap, name: &'static str) -> Result<String, HttpE
         .ok_or(HttpError(BackendError::InvalidRequest))
 }
 
-
 /// OpenAPI maxLength is measured in Unicode code points, not UTF-8 bytes.
 /// Enforce both dimensions: a character ceiling for contract consistency and
 /// a byte ceiling for bounded memory/transport cost. No normalization is
