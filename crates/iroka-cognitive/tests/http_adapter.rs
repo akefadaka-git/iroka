@@ -94,7 +94,10 @@ impl UnixClock for Clock {
 fn backend(
     outcome: GovernanceOutcome,
     kind: ProviderKind,
-) -> (RuntimeHttpBackend<Auth, Governance, Audit, Provider, Clock>, Arc<Provider>) {
+) -> (
+    RuntimeHttpBackend<Auth, Governance, Audit, Provider, Clock>,
+    Arc<Provider>,
+) {
     let provider = Arc::new(Provider {
         kind,
         calls: AtomicU32::new(0),
