@@ -662,6 +662,27 @@ mod tests {
         }
     }
 
+    struct OversizedProvider;
+    impl ModelProvider for OversizedProvider {
+        fn provider_id(&self) -> &str {
+            "oversized-test"
+        }
+        fn model_id(&self) -> &str {
+            "test-model"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Local
+        }
+        fn complete(&self, _request: &ModelRequest) -> Result<ModelResponse, ProviderFailure> {
+            Ok(ModelResponse {
+                provider_id: self.provider_id().into(),
+                model_id: self.model_id().into(),
+                content: "output exceeds the configured limit".into(),
+                citations: Vec::new(),
+            })
+        }
+    }
+
     fn request(classification: DataClassification) -> RuntimeRequest {
         RuntimeRequest::new(
             "req:1",
@@ -799,6 +820,32 @@ mod tests {
             );
             assert_eq!(provider.calls.get(), 0);
         }
+    }
+
+    #[test]
+    fn oversized_provider_output_is_audited_as_provider_failure() {
+        let auth = TestAuthenticator;
+        let governance = TestGovernance {
+            outcome: GovernanceOutcome::Allow,
+        };
+        let audit = TestAudit::default();
+        let runtime = CognitiveRuntime {
+            authenticator: &auth,
+            governance: &governance,
+            audit: &audit,
+            expected_audience: "iroka-app",
+        };
+        let provider = OversizedProvider;
+        let mut oversized = request(DataClassification::Internal);
+        oversized.max_output_bytes = 1;
+        assert_eq!(
+            runtime.run(&oversized, &provider, None),
+            Err(RuntimeError::OutputTooLarge)
+        );
+        assert_eq!(
+            audit.0.borrow().last().unwrap().phase,
+            RuntimeAuditPhase::ProviderFailed
+        );
     }
 
     #[test]
