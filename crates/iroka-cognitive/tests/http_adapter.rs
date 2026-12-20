@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use iroka_cognitive::{
     http::{AssistRequestV1, BackendError, CognitiveHttpBackend},
@@ -30,13 +30,13 @@ struct Audit;
 impl RuntimeAudit for Audit {
     fn append(&self, _: &RuntimeAuditEvent) -> Result<(), RuntimeAuditError> { Ok(()) }
 }
-struct Provider { kind: ProviderKind, calls: Cell<u32> }
+struct Provider { kind: ProviderKind, calls: AtomicU32 }
 impl ModelProvider for Provider {
     fn provider_id(&self) -> &str { "local-test" }
     fn model_id(&self) -> &str { "model-test" }
     fn kind(&self) -> ProviderKind { self.kind }
     fn complete(&self, request: &ModelRequest) -> Result<ModelResponse, ProviderFailure> {
-        self.calls.set(self.calls.get() + 1);
+        self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(ModelResponse {
             provider_id: self.provider_id().into(),
             model_id: self.model_id().into(),
@@ -64,14 +64,14 @@ fn request(classification: &str) -> AssistRequestV1 {
 fn concrete_adapter_returns_reviewable_draft_and_unverified_citations() {
     let auth = Auth; let governance = Governance(GovernanceOutcome::Allow); let audit = Audit;
     let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka" };
-    let provider = Provider { kind: ProviderKind::Local, calls: Cell::new(0) }; let clock = Clock;
+    let provider = Provider { kind: ProviderKind::Local, calls: AtomicU32::new(0) }; let clock = Clock;
     let backend = RuntimeHttpBackend { runtime: &runtime, provider: &provider, clock: &clock };
     let response = backend.assist("valid", "req-1", "corr-1", request("internal")).unwrap();
     assert_eq!(response.origin, "IROKA_MODEL_DRAFT");
     assert!(response.requires_human_review);
     assert_eq!(response.citations[0].verification, "unverified");
     assert_eq!(response.request_id, "req-1");
-    assert_eq!(provider.calls.get(), 1);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
 }
 
 #[test]
