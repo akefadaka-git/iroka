@@ -270,7 +270,7 @@ mod request_validation_tests {
 
     #[test]
     fn enforces_utf8_byte_limit_independently_of_code_point_limit() {
-        // Each scalar is three UTF-8 bytes; this remains below 8,192 chars
+        // Each emoji scalar is four UTF-8 bytes; this remains at 8,192 code points
         // but exceeds the 24 KiB encoded-byte ceiling.
         assert!(matches!(
             validate_assist_request(&request(&"🌿".repeat(8_192))),
