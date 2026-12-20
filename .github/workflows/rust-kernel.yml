@@ -8,6 +8,8 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/**"
+      - "api/openapi/iroka-cognitive-v1.yaml"
+      - "scripts/validate_iroka_cognitive_openapi.rb"
       - "docs/constitutional/IGACMS-A3-IMPLEMENTATION-RECORD.md"
       - ".github/workflows/rust-kernel.yml"
   pull_request:
@@ -16,6 +18,8 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/**"
+      - "api/openapi/iroka-cognitive-v1.yaml"
+      - "scripts/validate_iroka_cognitive_openapi.rb"
       - "docs/architecture/G01-CREDENTIAL-VERIFICATION.md"
       - "docs/architecture/G01-IDENTITY-CONTRACT.md"
       - "docs/constitutional/IGACMS-A3-IMPLEMENTATION-RECORD.md"
@@ -59,6 +63,9 @@ jobs:
 
       - name: Run complete unit and contract test suite
         run: cargo test --workspace --all-targets --locked
+
+      - name: Validate OpenAPI schema conformance
+        run: ruby scripts/validate_iroka_cognitive_openapi.rb
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
