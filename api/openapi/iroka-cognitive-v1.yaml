@@ -1,0 +1,105 @@
+openapi: 3.1.0
+info:
+  title: IROKA Cognitive API
+  version: 1.0.0
+  description: Governed AI assistance API. Model output is untrusted draft content and never executes tools or mutates user data.
+servers:
+  - url: https://iroka.example.invalid
+security:
+  - bearerAuth: []
+paths:
+  /v1/health:
+    get:
+      security: []
+      responses:
+        '200':
+          description: Service health
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, api_version]
+                properties:
+                  status: { const: ok }
+                  api_version: { const: v1 }
+  /v1/assist:
+    post:
+      operationId: createAssistanceDraft
+      description: Submit one bounded assistance request. External-provider consent is required only when routing to an external provider; confidential and restricted content must never be routed externally.
+      parameters:
+        - in: header
+          name: X-Request-Id
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - in: header
+          name: X-Correlation-Id
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - in: header
+          name: Authorization
+          required: true
+          schema: { type: string, pattern: '^Bearer .+$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [api_version, capability, resource, risk, classification, prompt, provider_preference]
+              properties:
+                api_version: { const: v1 }
+                capability: { type: string, minLength: 1, maxLength: 128 }
+                resource: { type: string, minLength: 1, maxLength: 512 }
+                risk: { type: string, enum: [low, medium, high, critical] }
+                classification: { type: string, enum: [public, internal, confidential, restricted] }
+                prompt: { type: string, minLength: 1, maxLength: 32768 }
+                provider_preference: { type: string, enum: [local_only, consented_external, automatic_local_first] }
+                consent:
+                  type: object
+                  additionalProperties: false
+                  required: [provider_id, capability, consent_record_id, expires_at]
+                  properties:
+                    provider_id: { type: string }
+                    capability: { type: string }
+                    consent_record_id: { type: string }
+                    expires_at: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Draft generated; human review is mandatory
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [api_version, request_id, correlation_id, provider_id, model_id, content, citations, origin, requires_human_review]
+                properties:
+                  api_version: { const: v1 }
+                  request_id: { type: string }
+                  correlation_id: { type: string }
+                  provider_id: { type: string }
+                  model_id: { type: string }
+                  content: { type: string }
+                  citations:
+                    type: array
+                    items:
+                      type: object
+                      required: [source_id, locator, verification]
+                      properties:
+                        source_id: { type: string }
+                        locator: { type: string }
+                        excerpt: { type: [string, 'null'] }
+                        verification: { const: unverified }
+                  origin: { const: IROKA_MODEL_DRAFT }
+                  requires_human_review: { const: true }
+        '400': { description: Invalid request }
+        '401': { description: Invalid or expired credential }
+        '403': { description: Governance denial, missing approval or missing consent }
+        '413': { description: Request or output exceeds configured limit }
+        '429': { description: Provider rate limit }
+        '503': { description: Provider, audit store or service unavailable }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: IROKA-G01
