@@ -140,7 +140,12 @@ fn header_value(headers: &HeaderMap, name: &'static str) -> Result<String, HttpE
 /// Enforce both dimensions: a character ceiling for contract consistency and
 /// a byte ceiling for bounded memory/transport cost. No normalization is
 /// performed, so caller-provided text is preserved exactly.
-fn validate_text(value: &str, max_chars: usize, max_bytes: usize, allow_prompt_whitespace: bool) -> bool {
+fn validate_text(
+    value: &str,
+    max_chars: usize,
+    max_bytes: usize,
+    allow_prompt_whitespace: bool,
+) -> bool {
     let chars = value.chars().count();
     !value.trim().is_empty()
         && chars <= max_chars
@@ -154,12 +159,12 @@ fn validate_text(value: &str, max_chars: usize, max_bytes: usize, allow_prompt_w
 fn validate_assist_request(request: &AssistRequestV1) -> Result<(), BackendError> {
     let valid = request.api_version == "v1"
         && request.provider_preference == "local_only"
-        && matches!(request.risk.as_str(), "low" | "medium" | "high" | "critical")
-        && matches!(request.classification.as_str(), "public" | "internal" | "confidential" | "restricted")
+        && matches!(\n            request.risk.as_str(),\n            "low" | "medium" | "high" | "critical"\n        )
+        && matches!(\n            request.classification.as_str(),\n            "public" | "internal" | "confidential" | "restricted"\n        )
         && validate_text(&request.capability, 128, 512, false)
         && validate_text(&request.resource, 512, 2_048, false)
         && validate_text(&request.prompt, 8_192, 24 * 1_024, true);
-    if valid { Ok(()) } else { Err(BackendError::InvalidRequest) }
+    if valid {\n        Ok(())\n    } else {\n        Err(BackendError::InvalidRequest)\n    }
 }
 
 struct HttpError(BackendError);
@@ -280,7 +285,7 @@ mod request_validation_tests {
     fn rejects_invalid_enums_and_oversized_identifiers() {
         let mut req = request("valid");
         req.risk = "moderate".into();
-        assert!(matches!(validate_assist_request(&req), Err(BackendError::InvalidRequest)));
+        assert!(matches!(\n            validate_assist_request(&req),\n            Err(BackendError::InvalidRequest)\n        ));
         let mut req = request("valid");
         req.capability = "x".repeat(129);
         assert!(matches!(validate_assist_request(&req), Err(BackendError::InvalidRequest)));
