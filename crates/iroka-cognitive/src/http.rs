@@ -96,6 +96,7 @@ async fn assist(
     headers: HeaderMap,
     Json(request): Json<AssistRequestV1>,
 ) -> Result<Json<AssistResponseV1>, HttpError> {
+    validate_assist_request(&request).map_err(HttpError)?;
     let bearer = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -132,6 +133,33 @@ fn header_value(headers: &HeaderMap, name: &'static str) -> Result<String, HttpE
         .filter(|v| !v.trim().is_empty() && v.len() <= 128)
         .map(str::to_owned)
         .ok_or(HttpError(BackendError::InvalidRequest))
+}
+
+
+/// OpenAPI maxLength is measured in Unicode code points, not UTF-8 bytes.
+/// Enforce both dimensions: a character ceiling for contract consistency and
+/// a byte ceiling for bounded memory/transport cost. No normalization is
+/// performed, so caller-provided text is preserved exactly.
+fn validate_text(value: &str, max_chars: usize, max_bytes: usize, allow_prompt_whitespace: bool) -> bool {
+    let chars = value.chars().count();
+    !value.trim().is_empty()
+        && chars <= max_chars
+        && value.len() <= max_bytes
+        && !value.chars().any(|ch| {
+            ch.is_control()
+                && !(allow_prompt_whitespace && matches!(ch, '\\n' | '\\r' | '\\t'))
+        })
+}
+
+fn validate_assist_request(request: &AssistRequestV1) -> Result<(), BackendError> {
+    let valid = request.api_version == "v1"
+        && request.provider_preference == "local_only"
+        && matches!(request.risk.as_str(), "low" | "medium" | "high" | "critical")
+        && matches!(request.classification.as_str(), "public" | "internal" | "confidential" | "restricted")
+        && validate_text(&request.capability, 128, 512, false)
+        && validate_text(&request.resource, 512, 2_048, false)
+        && validate_text(&request.prompt, 8_192, 32 * 1_024, true);
+    if valid { Ok(()) } else { Err(BackendError::InvalidRequest) }
 }
 
 struct HttpError(BackendError);
@@ -189,4 +217,72 @@ pub async fn serve(
     backend: Arc<dyn CognitiveHttpBackend>,
 ) -> std::io::Result<()> {
     axum::serve(listener, router(backend)).await
+}
+
+
+#[cfg(test)]
+mod request_validation_tests {
+    use super::{validate_assist_request, AssistRequestV1, BackendError};
+
+    fn request(prompt: &str) -> AssistRequestV1 {
+        AssistRequestV1 {
+            api_version: "v1".into(),
+            capability: "study.assist".into(),
+            resource: "sermon:123".into(),
+            risk: "low".into(),
+            classification: "internal".into(),
+            prompt: prompt.into(),
+            provider_preference: "local_only".into(),
+        }
+    }
+
+    #[test]
+    fn accepts_amharic_and_mixed_unicode_without_normalizing_text() {
+        let value = "ጌኤዦ ማፃኣፖ — Explain መዝሙር 23 🌿";
+        let req = request(value);
+        assert!(validate_assist_request(&req).is_ok());
+        assert_eq!(req.prompt, value);
+    }
+
+    #[test]
+    fn enforces_unicode_code_point_limit_at_boundary() {
+        assert!(validate_assist_request(&request(&"ሀ".repeat(8_192))).is_ok());
+        assert!(matches!(
+            validate_assist_request(&request(&"ሀ".repeat(8_193))),
+            Err(BackendError::InvalidRequest)
+        ));
+    }
+
+    #[test]
+    fn enforces_utf8_byte_limit_independently_of_code_point_limit() {
+        // Each scalar is three UTF-8 bytes; this remains below 8,192 chars
+        // but exceeds the 32 KiB encoded-byte ceiling.
+        assert!(matches!(
+            validate_assist_request(&request(&"ሀ".repeat(8_192))),
+            Err(BackendError::InvalidRequest)
+        ));
+    }
+
+    #[test]
+    fn rejects_whitespace_only_and_disallowed_control_characters() {
+        assert!(matches!(
+            validate_assist_request(&request(" \n\t ")),
+            Err(BackendError::InvalidRequest)
+        ));
+        assert!(matches!(
+            validate_assist_request(&request("valid\\u{0007}text")),
+            Err(BackendError::InvalidRequest)
+        ));
+        assert!(validate_assist_request(&request("line one\\nline two")).is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_enums_and_oversized_identifiers() {
+        let mut req = request("valid");
+        req.risk = "moderate".into();
+        assert!(matches!(validate_assist_request(&req), Err(BackendError::InvalidRequest)));
+        let mut req = request("valid");
+        req.capability = "x".repeat(129);
+        assert!(matches!(validate_assist_request(&req), Err(BackendError::InvalidRequest)));
+    }
 }
