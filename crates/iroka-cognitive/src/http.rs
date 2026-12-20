@@ -303,4 +303,29 @@ mod request_validation_tests {
             Err(BackendError::InvalidRequest)
         ));
     }
+
+    #[test]
+    fn rejects_non_local_provider_preferences_and_unknown_api_versions() {
+        let mut req = request("valid");
+        req.provider_preference = "auto".into();
+        assert!(matches!(
+            validate_assist_request(&req),
+            Err(BackendError::InvalidRequest)
+        ));
+
+        let mut req = request("valid");
+        req.api_version = "v2".into();
+        assert!(matches!(
+            validate_assist_request(&req),
+            Err(BackendError::InvalidRequest)
+        ));
+
+        let mut req = request("valid");
+        req.classification = "top_secret".into();
+        assert!(matches!(
+            validate_assist_request(&req),
+            Err(BackendError::InvalidRequest)
+        ));
+    }
+
 }
