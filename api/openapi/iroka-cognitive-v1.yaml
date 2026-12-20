@@ -84,7 +84,7 @@ paths:
                   requires_human_review: { const: true }
         '400': { description: Invalid request }
         '401': { description: Invalid or expired credential }
-        '403': { description: Governance denial, missing approval, missing consent, or classification policy denial }
+        '403': { description: Governance denial, missing approval, or classification policy denial }
         '413': { description: Request or output exceeds configured limit }
         '429': { description: Provider rate limit }
         '503': { description: Provider, audit store or service unavailable }
