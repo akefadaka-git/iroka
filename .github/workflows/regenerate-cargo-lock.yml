@@ -1,0 +1,45 @@
+name: Regenerate Rust dependency lockfile
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/iroka-cognitive-runtime
+    paths:
+      - "Cargo.toml"
+      - "crates/**/Cargo.toml"
+      - ".github/workflows/regenerate-cargo-lock.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: iroka-cargo-lock-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact triggering revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Regenerate workspace lockfile
+        run: cargo generate-lockfile
+      - name: Validate locked dependency graph
+        run: cargo metadata --workspace --all-features --locked --format-version 1 > /tmp/iroka-metadata.json
+      - name: Commit lockfile when changed
+        run: |
+          if git diff --quiet -- Cargo.lock; then
+            echo "Cargo.lock is already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          git commit -m "build: regenerate Cargo.lock from workspace manifests"
+          git push origin HEAD:${GITHUB_REF_NAME}
