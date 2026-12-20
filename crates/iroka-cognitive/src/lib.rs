@@ -825,5 +825,13 @@ mod tests {
             Err(RuntimeError::InvalidCredential)
         );
         assert_eq!(provider.calls.get(), 0);
+        assert_eq!(
+            audit.0.borrow().last().unwrap().phase,
+            RuntimeAuditPhase::RequestRejected
+        );
+        assert_eq!(
+            audit.0.borrow().last().unwrap().principal_subject,
+            "unauthenticated"
+        );
     }
 }
