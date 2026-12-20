@@ -736,6 +736,10 @@ mod tests {
             Err(RuntimeError::ProviderNotPermittedForClassification)
         );
         assert_eq!(provider.calls.get(), 0);
+        assert_eq!(
+            audit.0.borrow().last().unwrap().phase,
+            RuntimeAuditPhase::RequestRejected
+        );
     }
 
     #[test]
