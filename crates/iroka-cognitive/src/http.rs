@@ -22,7 +22,6 @@ pub struct AssistRequestV1 {
     pub classification: String,
     pub prompt: String,
     pub provider_preference: String,
-    pub consent: Option<ConsentV1>,
 }
 
 #[derive(Debug, Deserialize)]
