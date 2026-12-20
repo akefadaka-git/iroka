@@ -192,12 +192,7 @@ fn audit_store_failure_on_governance_rejection_fails_closed() {
     let provider = provider(ProviderKind::Local, None);
 
     assert_eq!(
-        execute(
-            &audit,
-            GovernanceOutcome::Deny,
-            &provider,
-            &request()
-        ),
+        execute(&audit, GovernanceOutcome::Deny, &provider, &request()),
         Err(RuntimeError::AuditUnavailable)
     );
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
@@ -209,12 +204,7 @@ fn audit_store_failure_on_provider_policy_rejection_fails_closed() {
     let provider = provider(ProviderKind::External, None);
 
     assert_eq!(
-        execute(
-            &audit,
-            GovernanceOutcome::Allow,
-            &provider,
-            &request()
-        ),
+        execute(&audit, GovernanceOutcome::Allow, &provider, &request()),
         Err(RuntimeError::AuditUnavailable)
     );
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
@@ -226,12 +216,7 @@ fn audit_store_failure_before_provider_execution_prevents_the_call() {
     let provider = provider(ProviderKind::Local, None);
 
     assert_eq!(
-        execute(
-            &audit,
-            GovernanceOutcome::Allow,
-            &provider,
-            &request()
-        ),
+        execute(&audit, GovernanceOutcome::Allow, &provider, &request()),
         Err(RuntimeError::AuditUnavailable)
     );
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
@@ -243,12 +228,7 @@ fn audit_store_failure_recording_provider_failure_returns_audit_unavailable() {
     let provider = provider(ProviderKind::Local, Some(ProviderFailure::Unavailable));
 
     assert_eq!(
-        execute(
-            &audit,
-            GovernanceOutcome::Allow,
-            &provider,
-            &request()
-        ),
+        execute(&audit, GovernanceOutcome::Allow, &provider, &request()),
         Err(RuntimeError::AuditUnavailable)
     );
     assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
@@ -261,12 +241,7 @@ fn audit_store_failure_recording_provider_completion_returns_audit_unavailable()
     let provider = provider(ProviderKind::Local, None);
 
     assert_eq!(
-        execute(
-            &audit,
-            GovernanceOutcome::Allow,
-            &provider,
-            &request()
-        ),
+        execute(&audit, GovernanceOutcome::Allow, &provider, &request()),
         Err(RuntimeError::AuditUnavailable)
     );
     assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
