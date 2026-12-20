@@ -5,6 +5,7 @@
 //! Network transports are supplied by deployment adapters implementing ModelProvider.
 
 pub mod http;
+pub mod http_adapter;
 
 use sha2::{Digest, Sha256};
 
