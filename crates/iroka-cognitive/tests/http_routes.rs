@@ -92,7 +92,7 @@ fn valid_body() -> String {
         "risk":"low",
         "classification":"internal",
         "prompt":"Explain this passage",
-        "provider_preference":"auto",
+        "provider_preference":"local_only",
         "consent":null
     })
     .to_string()
