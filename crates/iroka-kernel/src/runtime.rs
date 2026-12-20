@@ -23,17 +23,6 @@ pub enum DataClassification {
     Restricted,
 }
 
-impl DataClassification {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Public => "PUBLIC",
-            Self::Internal => "INTERNAL",
-            Self::Confidential => "CONFIDENTIAL",
-            Self::Restricted => "RESTRICTED",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderConsent {
     pub provider_id: String,
@@ -60,6 +49,8 @@ pub struct RuntimeRequest {
 }
 
 impl RuntimeRequest {
+    // Keep the trust and policy inputs explicit at the request boundary.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         request_id: impl Into<String>,
         correlation_id: impl Into<String>,
