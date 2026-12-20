@@ -2,11 +2,13 @@ use std::{
     io,
     net::SocketAddr,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use axum::http::StatusCode;
 use iroka_cognitive::http::{
-    router, AssistRequestV1, AssistResponseV1, BackendError, CitationV1, CognitiveHttpBackend,
+    router, router_with_provider_limit, AssistRequestV1, AssistResponseV1, BackendError,
+    CitationV1, CognitiveHttpBackend,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -18,6 +20,7 @@ use tokio::{
 struct StubBackend {
     result: Result<(), BackendError>,
     observed: Arc<Mutex<Vec<(String, String, String)>>>,
+    delay: Duration,
 }
 impl CognitiveHttpBackend for StubBackend {
     fn assist(
@@ -27,6 +30,9 @@ impl CognitiveHttpBackend for StubBackend {
         correlation_id: &str,
         _: AssistRequestV1,
     ) -> Result<AssistResponseV1, BackendError> {
+        if !self.delay.is_zero() {
+            std::thread::sleep(self.delay);
+        }
         self.observed.lock().unwrap().push((
             bearer.to_owned(),
             request_id.to_owned(),
@@ -58,14 +64,28 @@ async fn server(
     JoinHandle<io::Result<()>>,
     Arc<Mutex<Vec<(String, String, String)>>>,
 ) {
+    server_with_limit(result, 8, Duration::ZERO).await
+}
+
+async fn server_with_limit(
+    result: Result<(), BackendError>,
+    limit: usize,
+    delay: Duration,
+) -> (
+    SocketAddr,
+    JoinHandle<io::Result<()>>,
+    Arc<Mutex<Vec<(String, String, String)>>>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let observed = Arc::new(Mutex::new(Vec::new()));
     let backend = StubBackend {
         result,
         observed: observed.clone(),
+        delay,
     };
-    let task = tokio::spawn(async move { axum::serve(listener, router(Arc::new(backend))).await });
+    let app = router_with_provider_limit(Arc::new(backend), limit);
+    let task = tokio::spawn(async move { axum::serve(listener, app).await });
     (address, task, observed)
 }
 
@@ -238,5 +258,39 @@ async fn health_route_is_reachable_without_assist_credentials() {
     let response = String::from_utf8(response).unwrap();
     assert_eq!(status(&response), StatusCode::OK.as_u16());
     assert!(response.contains("\"status\":\"ok\""));
+    task.abort();
+}
+
+
+#[tokio::test]
+async fn actual_route_rejects_excess_provider_concurrency_without_blocking_the_runtime() {
+    let (address, task, _) =
+        server_with_limit(Ok(()), 1, Duration::from_millis(300)).await;
+    let first_address = address;
+    let first = tokio::spawn(async move {
+        send(
+            first_address,
+            &valid_body(),
+            &[
+                ("Authorization", "Bearer first"),
+                ("x-request-id", "req-first"),
+                ("x-correlation-id", "corr-first"),
+            ],
+        )
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    let second = send(
+        address,
+        &valid_body(),
+        &[
+            ("Authorization", "Bearer second"),
+            ("x-request-id", "req-second"),
+            ("x-correlation-id", "corr-second"),
+        ],
+    )
+    .await;
+    assert_eq!(status(&second), 429);
+    assert_eq!(status(&first.await.unwrap()), 200);
     task.abort();
 }
