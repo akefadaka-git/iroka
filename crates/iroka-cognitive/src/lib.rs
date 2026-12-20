@@ -594,7 +594,7 @@ mod tests {
     fn local_provider_runs_only_after_kernel_allow_and_marks_output_for_review() {
         let auth = TestAuthenticator;
         let governance = TestGovernance {
-            code: DecisionCode::Allow,
+            outcome: GovernanceOutcome::Allow,
         };
         let audit = TestAudit::default();
         let runtime = CognitiveRuntime {
@@ -624,7 +624,7 @@ mod tests {
     fn external_provider_requires_scoped_unexpired_consent_and_public_or_internal_data() {
         let auth = TestAuthenticator;
         let governance = TestGovernance {
-            code: DecisionCode::Allow,
+            outcome: GovernanceOutcome::Allow,
         };
         let audit = TestAudit::default();
         let runtime = CognitiveRuntime {
@@ -659,7 +659,7 @@ mod tests {
     fn external_provider_never_receives_confidential_or_restricted_content() {
         let auth = TestAuthenticator;
         let governance = TestGovernance {
-            code: DecisionCode::Allow,
+            outcome: GovernanceOutcome::Allow,
         };
         let audit = TestAudit::default();
         let runtime = CognitiveRuntime {
@@ -711,7 +711,7 @@ mod tests {
     fn rejects_invalid_credentials_before_governance_or_model_call() {
         let auth = TestAuthenticator;
         let governance = TestGovernance {
-            code: DecisionCode::Allow,
+            outcome: GovernanceOutcome::Allow,
         };
         let audit = TestAudit::default();
         let runtime = CognitiveRuntime {
