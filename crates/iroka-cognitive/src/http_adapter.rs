@@ -71,15 +71,17 @@ where
         correlation_id: &str,
         request: AssistRequestV1,
     ) -> Result<AssistResponseV1, BackendError> {
+        // HTTP v1 deliberately exposes local-only execution until a trusted
+        // consent verifier and provider registry are wired into this boundary.
         if request.api_version != "v1"
-            || (request.provider_preference != "auto"
-                && request.provider_preference != self.provider.provider_id())
+            || request.provider_preference != "local_only"
+            || self.provider.kind() != crate::ProviderKind::Local
         {
             return Err(BackendError::InvalidRequest);
         }
         let risk = match request.risk.as_str() {
             "low" => RiskLevel::Low,
-            "moderate" => RiskLevel::Moderate,
+            "medium" => RiskLevel::Moderate,
             "high" => RiskLevel::High,
             "critical" => RiskLevel::Critical,
             _ => return Err(BackendError::InvalidRequest),
@@ -92,11 +94,11 @@ where
             _ => return Err(BackendError::InvalidRequest),
         };
         let now = self.clock.now();
+        // Consent is retained in the wire struct for forward-compatible parsing,
+        // but it is not used to authorize external inference on this local-only path.
         let consent = request.consent.map(|c| ProviderConsent {
             provider_id: c.provider_id,
             capability: c.capability,
-            // v1 carries an explicit record ID and expiry; grant time is bounded
-            // to this request's receipt time and cannot be backdated by the caller.
             granted_at: now,
             expires_at: c.expires_at,
             consent_record_id: c.consent_record_id,
@@ -156,9 +158,8 @@ fn map_runtime_error(error: RuntimeError) -> BackendError {
             BackendError::GovernanceDenied
         }
         RuntimeError::ApprovalRequired => BackendError::ApprovalRequired,
-        RuntimeError::ConsentRequired | RuntimeError::ProviderNotPermittedForClassification => {
-            BackendError::ConsentRequired
-        }
+        RuntimeError::ConsentRequired => BackendError::ConsentRequired,
+        RuntimeError::ProviderNotPermittedForClassification => BackendError::ClassificationPolicyDenied,
         RuntimeError::OutputTooLarge => BackendError::TooLarge,
         RuntimeError::ProviderRateLimited => BackendError::RateLimited,
         RuntimeError::ProviderTimeout
