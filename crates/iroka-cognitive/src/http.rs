@@ -91,7 +91,10 @@ struct HealthResponse {
 }
 
 async fn health() -> Json<HealthResponse> {
-    Json(HealthResponse { status: "ok", api_version: "v1" })
+    Json(HealthResponse {
+        status: "ok",
+        api_version: "v1",
+    })
 }
 
 async fn assist(
@@ -107,14 +110,16 @@ async fn assist(
         .ok_or(HttpError(BackendError::InvalidCredential))?;
     let request_id = header_value(&headers, "x-request-id")?;
     let correlation_id = header_value(&headers, "x-correlation-id")?;
-    state.backend
+    state
+        .backend
         .assist(bearer, &request_id, &correlation_id, request)
         .map(Json)
         .map_err(HttpError)
 }
 
 fn header_value(headers: &HeaderMap, name: &'static str) -> Result<String, HttpError> {
-    headers.get(name)
+    headers
+        .get(name)
         .and_then(|v| v.to_str().ok())
         .filter(|v| !v.trim().is_empty() && v.len() <= 128)
         .map(str::to_owned)
@@ -135,7 +140,11 @@ impl IntoResponse for HttpError {
             BackendError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED"),
             BackendError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE"),
         };
-        (status, Json(serde_json::json!({"api_version":"v1","error":{"code":code}}))).into_response()
+        (
+            status,
+            Json(serde_json::json!({"api_version":"v1","error":{"code":code}})),
+        )
+            .into_response()
     }
 }
 
