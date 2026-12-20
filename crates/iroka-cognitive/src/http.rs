@@ -136,7 +136,9 @@ impl IntoResponse for HttpError {
             BackendError::GovernanceDenied => (StatusCode::FORBIDDEN, "GOVERNANCE_DENIED"),
             BackendError::ApprovalRequired => (StatusCode::FORBIDDEN, "APPROVAL_REQUIRED"),
             BackendError::ConsentRequired => (StatusCode::FORBIDDEN, "CONSENT_REQUIRED"),
-            BackendError::ClassificationPolicyDenied => (StatusCode::FORBIDDEN, "CLASSIFICATION_POLICY_DENIED"),
+            BackendError::ClassificationPolicyDenied => {
+                (StatusCode::FORBIDDEN, "CLASSIFICATION_POLICY_DENIED")
+            }
             BackendError::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "REQUEST_TOO_LARGE"),
             BackendError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED"),
             BackendError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE"),
