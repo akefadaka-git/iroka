@@ -31,7 +31,7 @@ jobs:
       - name: Regenerate workspace lockfile
         run: cargo generate-lockfile
       - name: Validate locked dependency graph
-        run: cargo metadata --workspace --all-features --locked --format-version 1 > /tmp/iroka-metadata.json
+        run: cargo metadata --all-features --locked --format-version 1 > /tmp/iroka-metadata.json
       - name: Commit lockfile when changed
         run: |
           if git diff --quiet -- Cargo.lock; then
