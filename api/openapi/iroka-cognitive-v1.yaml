@@ -49,11 +49,11 @@ paths:
               required: [api_version, capability, resource, risk, classification, prompt, provider_preference]
               properties:
                 api_version: { const: v1 }
-                capability: { type: string, minLength: 1, maxLength: 128, description: Non-blank Unicode text; UTF-8 encoded size at most 512 bytes, control characters forbidden., x-maxUtf8Bytes: 512 }
-                resource: { type: string, minLength: 1, maxLength: 512, description: Non-blank Unicode text; UTF-8 encoded size at most 2048 bytes, control characters forbidden., x-maxUtf8Bytes: 2048 }
+                capability: { type: string, minLength: 1, maxLength: 128, description: 'Non-blank Unicode text; UTF-8 encoded size at most 512 bytes, control characters forbidden.', x-maxUtf8Bytes: 512 }
+                resource: { type: string, minLength: 1, maxLength: 512, description: 'Non-blank Unicode text; UTF-8 encoded size at most 2048 bytes, control characters forbidden.', x-maxUtf8Bytes: 2048 }
                 risk: { type: string, enum: [low, medium, high, critical] }
                 classification: { type: string, enum: [public, internal, confidential, restricted] }
-                prompt: { type: string, minLength: 1, maxLength: 8192, description: Non-blank Unicode text measured in Unicode code points; UTF-8 encoded size at most 24576 bytes. Newline, carriage return and tab are allowed; other control characters are rejected. Text is not normalized., x-maxUtf8Bytes: 24576 }
+                prompt: { type: string, minLength: 1, maxLength: 8192, description: 'Non-blank Unicode text measured in Unicode code points; UTF-8 encoded size at most 24576 bytes. Newline, carriage return and tab are allowed; other control characters are rejected. Text is not normalized.', x-maxUtf8Bytes: 24576 }
                 provider_preference: { type: string, enum: [local_only] }
       responses:
         '200':
