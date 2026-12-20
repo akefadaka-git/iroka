@@ -25,7 +25,7 @@ paths:
   /v1/assist:
     post:
       operationId: createAssistanceDraft
-      description: Submit one bounded assistance request. External-provider consent is required only when routing to an external provider; confidential and restricted content must never be routed externally.
+      description: Submit one bounded assistance request to the configured local provider. This HTTP v1 adapter intentionally supports local_only routing only; external-provider routing is not exposed until trusted consent verification and provider selection are implemented.
       parameters:
         - in: header
           name: X-Request-Id
@@ -54,7 +54,7 @@ paths:
                 risk: { type: string, enum: [low, medium, high, critical] }
                 classification: { type: string, enum: [public, internal, confidential, restricted] }
                 prompt: { type: string, minLength: 1, maxLength: 32768 }
-                provider_preference: { type: string, enum: [local_only, consented_external, automatic_local_first] }
+                provider_preference: { type: string, enum: [local_only] }
                 consent:
                   type: object
                   additionalProperties: false
@@ -93,7 +93,7 @@ paths:
                   requires_human_review: { const: true }
         '400': { description: Invalid request }
         '401': { description: Invalid or expired credential }
-        '403': { description: Governance denial, missing approval or missing consent }
+        '403': { description: Governance denial, missing approval, missing consent, or classification policy denial }
         '413': { description: Request or output exceeds configured limit }
         '429': { description: Provider rate limit }
         '503': { description: Provider, audit store or service unavailable }
