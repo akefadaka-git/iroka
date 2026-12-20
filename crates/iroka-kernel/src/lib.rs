@@ -14,6 +14,7 @@ mod igacms;
 mod owner_approval;
 mod policy;
 mod request;
+pub mod runtime;
 mod security_store;
 mod service;
 mod trust_lifecycle;
