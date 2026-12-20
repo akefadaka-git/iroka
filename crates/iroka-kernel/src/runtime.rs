@@ -234,7 +234,12 @@ pub enum RuntimeAuditPhase {
 }
 
 pub trait RuntimeAudit {
-    fn append(&self, event: &RuntimeAuditEvent) -> Result<(), ()>;
+    fn append(&self, event: &RuntimeAuditEvent) -> Result<(), RuntimeAuditError>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeAuditError {
+    Unavailable,
 }
 
 pub struct CognitiveRuntime<'a, A, G, L> {
@@ -316,17 +321,22 @@ impl<A: PrincipalAuthenticator, G: GovernancePort, L: RuntimeAudit> CognitiveRun
         );
 
         if decision.code() != DecisionCode::Allow {
-            self.audit.append(&RuntimeAuditEvent {
-                request_id: request.request_id.clone(),
-                correlation_id: request.correlation_id.clone(),
-                principal_subject: principal.subject().to_owned(),
-                provider_id: provider.provider_id().to_owned(),
-                model_id: provider.model_id().to_owned(),
-                classification: request.classification,
-                phase: RuntimeAuditPhase::RequestRejected,
-                content_sha256: None,
-                consent_record_id: request.consent.as_ref().map(|c| c.consent_record_id.clone()),
-            }).map_err(|_| RuntimeError::AuditUnavailable)?;
+            self.audit
+                .append(&RuntimeAuditEvent {
+                    request_id: request.request_id.clone(),
+                    correlation_id: request.correlation_id.clone(),
+                    principal_subject: principal.subject().to_owned(),
+                    provider_id: provider.provider_id().to_owned(),
+                    model_id: provider.model_id().to_owned(),
+                    classification: request.classification,
+                    phase: RuntimeAuditPhase::RequestRejected,
+                    content_sha256: None,
+                    consent_record_id: request
+                        .consent
+                        .as_ref()
+                        .map(|c| c.consent_record_id.clone()),
+                })
+                .map_err(|_| RuntimeError::AuditUnavailable)?;
             return Err(match decision.code() {
                 DecisionCode::Deny => RuntimeError::AuthorizationDenied,
                 DecisionCode::RequireApproval => RuntimeError::ApprovalRequired,
@@ -337,18 +347,23 @@ impl<A: PrincipalAuthenticator, G: GovernancePort, L: RuntimeAudit> CognitiveRun
 
         self.check_provider_permission(request, provider)?;
 
-        let consent_record_id = request.consent.as_ref().map(|c| c.consent_record_id.clone());
-        self.audit.append(&RuntimeAuditEvent {
-            request_id: request.request_id.clone(),
-            correlation_id: request.correlation_id.clone(),
-            principal_subject: principal.subject().to_owned(),
-            provider_id: provider.provider_id().to_owned(),
-            model_id: provider.model_id().to_owned(),
-            classification: request.classification,
-            phase: RuntimeAuditPhase::RequestAccepted,
-            content_sha256: None,
-            consent_record_id,
-        }).map_err(|_| RuntimeError::AuditUnavailable)?;
+        let consent_record_id = request
+            .consent
+            .as_ref()
+            .map(|c| c.consent_record_id.clone());
+        self.audit
+            .append(&RuntimeAuditEvent {
+                request_id: request.request_id.clone(),
+                correlation_id: request.correlation_id.clone(),
+                principal_subject: principal.subject().to_owned(),
+                provider_id: provider.provider_id().to_owned(),
+                model_id: provider.model_id().to_owned(),
+                classification: request.classification,
+                phase: RuntimeAuditPhase::RequestAccepted,
+                content_sha256: None,
+                consent_record_id,
+            })
+            .map_err(|_| RuntimeError::AuditUnavailable)?;
 
         let provider_request = ModelRequest {
             correlation_id: request.correlation_id.clone(),
@@ -361,17 +376,22 @@ impl<A: PrincipalAuthenticator, G: GovernancePort, L: RuntimeAudit> CognitiveRun
             Ok(response) => response,
             Err(error) => {
                 let phase = RuntimeAuditPhase::ProviderFailed;
-                self.audit.append(&RuntimeAuditEvent {
-                    request_id: request.request_id.clone(),
-                    correlation_id: request.correlation_id.clone(),
-                    principal_subject: principal.subject().to_owned(),
-                    provider_id: provider.provider_id().to_owned(),
-                    model_id: provider.model_id().to_owned(),
-                    classification: request.classification,
-                    phase,
-                    content_sha256: None,
-                    consent_record_id: request.consent.as_ref().map(|c| c.consent_record_id.clone()),
-                }).map_err(|_| RuntimeError::AuditUnavailable)?;
+                self.audit
+                    .append(&RuntimeAuditEvent {
+                        request_id: request.request_id.clone(),
+                        correlation_id: request.correlation_id.clone(),
+                        principal_subject: principal.subject().to_owned(),
+                        provider_id: provider.provider_id().to_owned(),
+                        model_id: provider.model_id().to_owned(),
+                        classification: request.classification,
+                        phase,
+                        content_sha256: None,
+                        consent_record_id: request
+                            .consent
+                            .as_ref()
+                            .map(|c| c.consent_record_id.clone()),
+                    })
+                    .map_err(|_| RuntimeError::AuditUnavailable)?;
                 return Err(match error {
                     ProviderFailure::Timeout => RuntimeError::ProviderTimeout,
                     ProviderFailure::Unavailable => RuntimeError::ProviderUnavailable,
@@ -392,18 +412,26 @@ impl<A: PrincipalAuthenticator, G: GovernancePort, L: RuntimeAudit> CognitiveRun
         }
 
         let digest = Sha256::digest(response.content.as_bytes());
-        let content_sha256 = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-        self.audit.append(&RuntimeAuditEvent {
-            request_id: request.request_id.clone(),
-            correlation_id: request.correlation_id.clone(),
-            principal_subject: principal.subject().to_owned(),
-            provider_id: response.provider_id.clone(),
-            model_id: response.model_id.clone(),
-            classification: request.classification,
-            phase: RuntimeAuditPhase::ProviderCompleted,
-            content_sha256: Some(content_sha256.clone()),
-            consent_record_id: request.consent.as_ref().map(|c| c.consent_record_id.clone()),
-        }).map_err(|_| RuntimeError::AuditUnavailable)?;
+        let content_sha256 = digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        self.audit
+            .append(&RuntimeAuditEvent {
+                request_id: request.request_id.clone(),
+                correlation_id: request.correlation_id.clone(),
+                principal_subject: principal.subject().to_owned(),
+                provider_id: response.provider_id.clone(),
+                model_id: response.model_id.clone(),
+                classification: request.classification,
+                phase: RuntimeAuditPhase::ProviderCompleted,
+                content_sha256: Some(content_sha256.clone()),
+                consent_record_id: request
+                    .consent
+                    .as_ref()
+                    .map(|c| c.consent_record_id.clone()),
+            })
+            .map_err(|_| RuntimeError::AuditUnavailable)?;
 
         Ok(RuntimeResult {
             request_id: request.request_id.clone(),
@@ -426,10 +454,16 @@ impl<A: PrincipalAuthenticator, G: GovernancePort, L: RuntimeAudit> CognitiveRun
         match provider.kind() {
             ProviderKind::Local => Ok(()),
             ProviderKind::External => {
-                if matches!(request.classification, DataClassification::Confidential | DataClassification::Restricted) {
+                if matches!(
+                    request.classification,
+                    DataClassification::Confidential | DataClassification::Restricted
+                ) {
                     return Err(RuntimeError::ProviderNotPermittedForClassification);
                 }
-                let consent = request.consent.as_ref().ok_or(RuntimeError::ConsentRequired)?;
+                let consent = request
+                    .consent
+                    .as_ref()
+                    .ok_or(RuntimeError::ConsentRequired)?;
                 if consent.provider_id != provider.provider_id()
                     || consent.capability != request.capability
                     || consent.consent_record_id.trim().is_empty()
@@ -451,17 +485,36 @@ mod tests {
 
     struct TestAuthenticator;
     impl PrincipalAuthenticator for TestAuthenticator {
-        fn authenticate(&self, credential: &str, _audience: &str, _now: u64) -> Result<VerifiedPrincipal, RuntimeError> {
-            if credential != "valid" { return Err(RuntimeError::InvalidCredential); }
+        fn authenticate(
+            &self,
+            credential: &str,
+            _audience: &str,
+            _now: u64,
+        ) -> Result<VerifiedPrincipal, RuntimeError> {
+            if credential != "valid" {
+                return Err(RuntimeError::InvalidCredential);
+            }
             Ok(VerifiedPrincipal::from_verified_credential(
-                "principal:test".into(), "issuer:test".into(), "credential:test".into()
+                "principal:test".into(),
+                "issuer:test".into(),
+                "credential:test".into(),
             ))
         }
     }
 
-    struct TestGovernance { code: DecisionCode }
+    struct TestGovernance {
+        code: DecisionCode,
+    }
     impl GovernancePort for TestGovernance {
-        fn authorize(&self, _principal: &VerifiedPrincipal, _request: &AuthorizationRequest, _approval: Option<&SignedOwnerApproval>, _request_id: &str, _correlation_id: &str, _now: u64) -> Decision {
+        fn authorize(
+            &self,
+            _principal: &VerifiedPrincipal,
+            _request: &AuthorizationRequest,
+            _approval: Option<&SignedOwnerApproval>,
+            _request_id: &str,
+            _correlation_id: &str,
+            _now: u64,
+        ) -> Decision {
             let reason = match self.code {
                 DecisionCode::Allow => DecisionReason::PolicySatisfied,
                 DecisionCode::Deny => DecisionReason::CapabilityNotGranted,
@@ -475,17 +528,26 @@ mod tests {
     #[derive(Default)]
     struct TestAudit(std::cell::RefCell<Vec<RuntimeAuditEvent>>);
     impl RuntimeAudit for TestAudit {
-        fn append(&self, event: &RuntimeAuditEvent) -> Result<(), ()> {
+        fn append(&self, event: &RuntimeAuditEvent) -> Result<(), RuntimeAuditError> {
             self.0.borrow_mut().push(event.clone());
             Ok(())
         }
     }
 
-    struct TestProvider { kind: ProviderKind, calls: std::cell::Cell<u32> }
+    struct TestProvider {
+        kind: ProviderKind,
+        calls: std::cell::Cell<u32>,
+    }
     impl ModelProvider for TestProvider {
-        fn provider_id(&self) -> &str { "test-provider" }
-        fn model_id(&self) -> &str { "test-model" }
-        fn kind(&self) -> ProviderKind { self.kind }
+        fn provider_id(&self) -> &str {
+            "test-provider"
+        }
+        fn model_id(&self) -> &str {
+            "test-model"
+        }
+        fn kind(&self) -> ProviderKind {
+            self.kind
+        }
         fn complete(&self, request: &ModelRequest) -> Result<ModelResponse, ProviderFailure> {
             self.calls.set(self.calls.get() + 1);
             Ok(ModelResponse {
@@ -503,32 +565,71 @@ mod tests {
     }
 
     fn request(classification: DataClassification) -> RuntimeRequest {
-        RuntimeRequest::new("req:1", "trace:1", "valid", "iroka-app", "study.exposition", "sermon:draft-1", RiskLevel::Low, classification, "Explain the selected passage.", 1_700_000_000)
+        RuntimeRequest::new(
+            "req:1",
+            "trace:1",
+            "valid",
+            "iroka-app",
+            "study.exposition",
+            "sermon:draft-1",
+            RiskLevel::Low,
+            classification,
+            "Explain the selected passage.",
+            1_700_000_000,
+        )
     }
 
     #[test]
     fn local_provider_runs_only_after_kernel_allow_and_marks_output_for_review() {
         let auth = TestAuthenticator;
-        let governance = TestGovernance { code: DecisionCode::Allow };
+        let governance = TestGovernance {
+            code: DecisionCode::Allow,
+        };
         let audit = TestAudit::default();
-        let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
-        let provider = TestProvider { kind: ProviderKind::Local, calls: std::cell::Cell::new(0) };
-        let result = runtime.run(&request(DataClassification::Confidential), &provider, None).unwrap();
+        let runtime = CognitiveRuntime {
+            authenticator: &auth,
+            governance: &governance,
+            audit: &audit,
+            expected_audience: "iroka-app",
+        };
+        let provider = TestProvider {
+            kind: ProviderKind::Local,
+            calls: std::cell::Cell::new(0),
+        };
+        let result = runtime
+            .run(&request(DataClassification::Confidential), &provider, None)
+            .unwrap();
         assert_eq!(result.origin, "IROKA_MODEL_DRAFT");
         assert!(result.requires_human_review);
         assert_eq!(provider.calls.get(), 1);
         assert_eq!(audit.0.borrow().len(), 2);
-        assert_eq!(result.citations[0].verification, CitationVerification::Unverified);
+        assert_eq!(
+            result.citations[0].verification,
+            CitationVerification::Unverified
+        );
     }
 
     #[test]
     fn external_provider_requires_scoped_unexpired_consent_and_public_or_internal_data() {
         let auth = TestAuthenticator;
-        let governance = TestGovernance { code: DecisionCode::Allow };
+        let governance = TestGovernance {
+            code: DecisionCode::Allow,
+        };
         let audit = TestAudit::default();
-        let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
-        let provider = TestProvider { kind: ProviderKind::External, calls: std::cell::Cell::new(0) };
-        assert_eq!(runtime.run(&request(DataClassification::Public), &provider, None), Err(RuntimeError::ConsentRequired));
+        let runtime = CognitiveRuntime {
+            authenticator: &auth,
+            governance: &governance,
+            audit: &audit,
+            expected_audience: "iroka-app",
+        };
+        let provider = TestProvider {
+            kind: ProviderKind::External,
+            calls: std::cell::Cell::new(0),
+        };
+        assert_eq!(
+            runtime.run(&request(DataClassification::Public), &provider, None),
+            Err(RuntimeError::ConsentRequired)
+        );
         assert_eq!(provider.calls.get(), 0);
 
         let mut allowed = request(DataClassification::Internal);
@@ -546,11 +647,24 @@ mod tests {
     #[test]
     fn external_provider_never_receives_confidential_or_restricted_content() {
         let auth = TestAuthenticator;
-        let governance = TestGovernance { code: DecisionCode::Allow };
+        let governance = TestGovernance {
+            code: DecisionCode::Allow,
+        };
         let audit = TestAudit::default();
-        let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
-        let provider = TestProvider { kind: ProviderKind::External, calls: std::cell::Cell::new(0) };
-        assert_eq!(runtime.run(&request(DataClassification::Confidential), &provider, None), Err(RuntimeError::ProviderNotPermittedForClassification));
+        let runtime = CognitiveRuntime {
+            authenticator: &auth,
+            governance: &governance,
+            audit: &audit,
+            expected_audience: "iroka-app",
+        };
+        let provider = TestProvider {
+            kind: ProviderKind::External,
+            calls: std::cell::Cell::new(0),
+        };
+        assert_eq!(
+            runtime.run(&request(DataClassification::Confidential), &provider, None),
+            Err(RuntimeError::ProviderNotPermittedForClassification)
+        );
         assert_eq!(provider.calls.get(), 0);
     }
 
@@ -558,15 +672,29 @@ mod tests {
     fn denied_or_approval_required_requests_never_reach_a_model() {
         for (code, expected) in [
             (DecisionCode::Deny, RuntimeError::AuthorizationDenied),
-            (DecisionCode::RequireApproval, RuntimeError::ApprovalRequired),
+            (
+                DecisionCode::RequireApproval,
+                RuntimeError::ApprovalRequired,
+            ),
             (DecisionCode::Escalate, RuntimeError::Escalated),
         ] {
             let auth = TestAuthenticator;
             let governance = TestGovernance { code };
             let audit = TestAudit::default();
-            let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
-            let provider = TestProvider { kind: ProviderKind::Local, calls: std::cell::Cell::new(0) };
-            assert_eq!(runtime.run(&request(DataClassification::Public), &provider, None), Err(expected));
+            let runtime = CognitiveRuntime {
+                authenticator: &auth,
+                governance: &governance,
+                audit: &audit,
+                expected_audience: "iroka-app",
+            };
+            let provider = TestProvider {
+                kind: ProviderKind::Local,
+                calls: std::cell::Cell::new(0),
+            };
+            assert_eq!(
+                runtime.run(&request(DataClassification::Public), &provider, None),
+                Err(expected)
+            );
             assert_eq!(provider.calls.get(), 0);
         }
     }
@@ -574,13 +702,26 @@ mod tests {
     #[test]
     fn rejects_invalid_credentials_before_governance_or_model_call() {
         let auth = TestAuthenticator;
-        let governance = TestGovernance { code: DecisionCode::Allow };
+        let governance = TestGovernance {
+            code: DecisionCode::Allow,
+        };
         let audit = TestAudit::default();
-        let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
-        let provider = TestProvider { kind: ProviderKind::Local, calls: std::cell::Cell::new(0) };
+        let runtime = CognitiveRuntime {
+            authenticator: &auth,
+            governance: &governance,
+            audit: &audit,
+            expected_audience: "iroka-app",
+        };
+        let provider = TestProvider {
+            kind: ProviderKind::Local,
+            calls: std::cell::Cell::new(0),
+        };
         let mut invalid = request(DataClassification::Public);
         invalid.bearer_credential = "invalid".into();
-        assert_eq!(runtime.run(&invalid, &provider, None), Err(RuntimeError::InvalidCredential));
+        assert_eq!(
+            runtime.run(&invalid, &provider, None),
+            Err(RuntimeError::InvalidCredential)
+        );
         assert_eq!(provider.calls.get(), 0);
     }
 }
