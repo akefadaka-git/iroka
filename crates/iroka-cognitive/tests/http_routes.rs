@@ -201,6 +201,7 @@ async fn actual_route_maps_backend_errors_to_contract_http_statuses() {
         (BackendError::GovernanceDenied, 403),
         (BackendError::ApprovalRequired, 403),
         (BackendError::ConsentRequired, 403),
+        (BackendError::ClassificationPolicyDenied, 403),
         (BackendError::TooLarge, 413),
         (BackendError::RateLimited, 429),
         (BackendError::Unavailable, 503),
