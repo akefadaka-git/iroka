@@ -6,9 +6,8 @@
 
 use sha2::{Digest, Sha256};
 
-use crate::{
-    authorize_authenticated_with_owner_approval, AuditSink, AuthorizationRequest, Decision,
-    DecisionCode, Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy, RevocationChecker,
+use iroka_kernel::{
+    authorize_authenticated_with_owner_approval, AuditSink, AuthorizationRequest, DecisionCode, Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy, RevocationChecker,
     RiskLevel, SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
 };
 
@@ -133,37 +132,57 @@ pub trait ModelProvider {
     fn complete(&self, request: &ModelRequest) -> Result<ModelResponse, ProviderFailure>;
 }
 
+pub trait PrincipalContext {
+    fn subject(&self) -> &str;
+}
+
+impl PrincipalContext for VerifiedPrincipal {
+    fn subject(&self) -> &str { self.subject() }
+}
+
 pub trait PrincipalAuthenticator {
+    type Principal: PrincipalContext;
+
     fn authenticate(
         &self,
         credential: &str,
         audience: &str,
         now: u64,
-    ) -> Result<VerifiedPrincipal, RuntimeError>;
+    ) -> Result<Self::Principal, RuntimeError>;
 }
 
 impl<R: RevocationChecker> PrincipalAuthenticator for Ed25519CredentialVerifier<R> {
+    type Principal = VerifiedPrincipal;
+
     fn authenticate(
         &self,
         credential: &str,
         audience: &str,
         now: u64,
-    ) -> Result<VerifiedPrincipal, RuntimeError> {
+    ) -> Result<Self::Principal, RuntimeError> {
         Ed25519CredentialVerifier::authenticate(self, credential, audience, now)
             .map_err(|_| RuntimeError::InvalidCredential)
     }
 }
 
-pub trait GovernancePort {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GovernanceOutcome {
+    Allow,
+    Deny,
+    RequireApproval,
+    Escalate,
+}
+
+pub trait GovernancePort<P: PrincipalContext> {
     fn authorize(
         &self,
-        principal: &VerifiedPrincipal,
+        principal: &P,
         request: &AuthorizationRequest,
         approval: Option<&SignedOwnerApproval>,
         request_id: &str,
         correlation_id: &str,
         now: u64,
-    ) -> Decision;
+    ) -> GovernanceOutcome;
 }
 
 /// Production adapter to the existing IROKA trusted Kernel authorization pipeline.
@@ -176,7 +195,7 @@ pub struct KernelGovernance<'a, S: AuditSink> {
     pub emergency_stop_active: bool,
 }
 
-impl<S: AuditSink> GovernancePort for KernelGovernance<'_, S> {
+impl<S: AuditSink> GovernancePort<VerifiedPrincipal> for KernelGovernance<'_, S> {
     fn authorize(
         &self,
         principal: &VerifiedPrincipal,
@@ -185,9 +204,9 @@ impl<S: AuditSink> GovernancePort for KernelGovernance<'_, S> {
         request_id: &str,
         correlation_id: &str,
         now: u64,
-    ) -> Decision {
+    ) -> GovernanceOutcome {
         let event_id = format!("iroka:cognitive:{request_id}");
-        authorize_authenticated_with_owner_approval(
+        let decision = authorize_authenticated_with_owner_approval(
             request,
             principal,
             self.genesis,
@@ -199,7 +218,13 @@ impl<S: AuditSink> GovernancePort for KernelGovernance<'_, S> {
             self.emergency_stop_active,
             &event_id,
             correlation_id,
-        )
+        );
+        match decision.code() {
+            DecisionCode::Allow => GovernanceOutcome::Allow,
+            DecisionCode::Deny => GovernanceOutcome::Deny,
+            DecisionCode::RequireApproval => GovernanceOutcome::RequireApproval,
+            DecisionCode::Escalate => GovernanceOutcome::Escalate,
+        }
     }
 }
 
@@ -270,7 +295,7 @@ pub enum RuntimeError {
     OutputTooLarge,
 }
 
-impl<A: PrincipalAuthenticator, G: GovernancePort, L: RuntimeAudit> CognitiveRuntime<'_, A, G, L> {
+impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit> CognitiveRuntime<'_, A, G, L> {
     pub fn run<P: ModelProvider>(
         &self,
         request: &RuntimeRequest,
@@ -311,7 +336,7 @@ impl<A: PrincipalAuthenticator, G: GovernancePort, L: RuntimeAudit> CognitiveRun
             request.now,
         );
 
-        if decision.code() != DecisionCode::Allow {
+        if decision != GovernanceOutcome::Allow {
             self.audit
                 .append(&RuntimeAuditEvent {
                     request_id: request.request_id.clone(),
@@ -328,11 +353,11 @@ impl<A: PrincipalAuthenticator, G: GovernancePort, L: RuntimeAudit> CognitiveRun
                         .map(|c| c.consent_record_id.clone()),
                 })
                 .map_err(|_| RuntimeError::AuditUnavailable)?;
-            return Err(match decision.code() {
-                DecisionCode::Deny => RuntimeError::AuthorizationDenied,
-                DecisionCode::RequireApproval => RuntimeError::ApprovalRequired,
-                DecisionCode::Escalate => RuntimeError::Escalated,
-                DecisionCode::Allow => RuntimeError::AuthorizationDenied,
+            return Err(match decision {
+                GovernanceOutcome::Deny => RuntimeError::AuthorizationDenied,
+                GovernanceOutcome::RequireApproval => RuntimeError::ApprovalRequired,
+                GovernanceOutcome::Escalate => RuntimeError::Escalated,
+                GovernanceOutcome::Allow => RuntimeError::AuthorizationDenied,
             });
         }
 
@@ -472,47 +497,42 @@ impl<A: PrincipalAuthenticator, G: GovernancePort, L: RuntimeAudit> CognitiveRun
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DecisionReason, VerifiedPrincipal};
+    struct FakePrincipal(String);
+    impl PrincipalContext for FakePrincipal {
+        fn subject(&self) -> &str { &self.0 }
+    }
 
     struct TestAuthenticator;
     impl PrincipalAuthenticator for TestAuthenticator {
+        type Principal = FakePrincipal;
+
         fn authenticate(
             &self,
             credential: &str,
             _audience: &str,
             _now: u64,
-        ) -> Result<VerifiedPrincipal, RuntimeError> {
+        ) -> Result<Self::Principal, RuntimeError> {
             if credential != "valid" {
                 return Err(RuntimeError::InvalidCredential);
             }
-            Ok(VerifiedPrincipal::from_verified_credential(
-                "principal:test".into(),
-                "issuer:test".into(),
-                "credential:test".into(),
-            ))
+            Ok(FakePrincipal("principal:test".into()))
         }
     }
 
     struct TestGovernance {
-        code: DecisionCode,
+        outcome: GovernanceOutcome,
     }
-    impl GovernancePort for TestGovernance {
+    impl GovernancePort<FakePrincipal> for TestGovernance {
         fn authorize(
             &self,
-            _principal: &VerifiedPrincipal,
+            _principal: &FakePrincipal,
             _request: &AuthorizationRequest,
             _approval: Option<&SignedOwnerApproval>,
             _request_id: &str,
             _correlation_id: &str,
             _now: u64,
-        ) -> Decision {
-            let reason = match self.code {
-                DecisionCode::Allow => DecisionReason::PolicySatisfied,
-                DecisionCode::Deny => DecisionReason::CapabilityNotGranted,
-                DecisionCode::RequireApproval => DecisionReason::HumanApprovalRequired,
-                DecisionCode::Escalate => DecisionReason::EmergencyStopActive,
-            };
-            Decision::new(self.code, reason, "test-policy")
+        ) -> GovernanceOutcome {
+            self.outcome
         }
     }
 
@@ -661,16 +681,13 @@ mod tests {
 
     #[test]
     fn denied_or_approval_required_requests_never_reach_a_model() {
-        for (code, expected) in [
-            (DecisionCode::Deny, RuntimeError::AuthorizationDenied),
-            (
-                DecisionCode::RequireApproval,
-                RuntimeError::ApprovalRequired,
-            ),
-            (DecisionCode::Escalate, RuntimeError::Escalated),
+        for (outcome, expected) in [
+            (GovernanceOutcome::Deny, RuntimeError::AuthorizationDenied),
+            (GovernanceOutcome::RequireApproval, RuntimeError::ApprovalRequired),
+            (GovernanceOutcome::Escalate, RuntimeError::Escalated),
         ] {
             let auth = TestAuthenticator;
-            let governance = TestGovernance { code };
+            let governance = TestGovernance { outcome };
             let audit = TestAudit::default();
             let runtime = CognitiveRuntime {
                 authenticator: &auth,

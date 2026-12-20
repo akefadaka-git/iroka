@@ -1,0 +1,14 @@
+[package]
+name = "iroka-cognitive"
+version = "0.1.0"
+description = "Provider-neutral cognitive orchestration outside the IROKA trusted Kernel"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+iroka-kernel = { path = "../iroka-kernel" }
+sha2 = "=0.10.9"
+
+[lints]
+workspace = true

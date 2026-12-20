@@ -1,7 +1,7 @@
 # IROKA Cognitive Runtime — implementation contract
 
 **Status:** A3 implementation slice; not a deployed HTTP service or production release.
-**Module:** `iroka-kernel::runtime`
+**Module:** `crates/iroka-cognitive`
 **Purpose:** Provide the first executable provider-neutral orchestration boundary while keeping all authorization decisions in the existing trusted Kernel.
 
 ## Request lifecycle
