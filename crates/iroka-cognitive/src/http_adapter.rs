@@ -1,4 +1,5 @@
 //! Concrete HTTP-to-runtime adapter. All trust decisions remain in CognitiveRuntime.
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
@@ -23,21 +24,45 @@ impl UnixClock for SystemUnixClock {
     }
 }
 
-/// Concrete backend that binds HTTP input to the authenticated, Kernel-governed runtime.
-/// Owner approvals are deliberately not accepted by this v1 public endpoint.
-pub struct RuntimeHttpBackend<'a, A, G, L, P, C> {
-    pub runtime: &'a CognitiveRuntime<'a, A, G, L>,
-    pub provider: &'a P,
-    pub clock: &'a C,
+/// Owned, shareable runtime dependencies suitable for Axum's 'static router state.
+/// Each request constructs a short-lived CognitiveRuntime borrowing these dependencies.
+pub struct RuntimeHttpBackend<A, G, L, P, C> {
+    authenticator: Arc<A>,
+    governance: Arc<G>,
+    audit: Arc<L>,
+    expected_audience: String,
+    provider: Arc<P>,
+    clock: Arc<C>,
 }
 
-impl<A, G, L, P, C> CognitiveHttpBackend for RuntimeHttpBackend<'_, A, G, L, P, C>
+impl<A, G, L, P, C> RuntimeHttpBackend<A, G, L, P, C> {
+    pub fn new(
+        authenticator: Arc<A>,
+        governance: Arc<G>,
+        audit: Arc<L>,
+        expected_audience: impl Into<String>,
+        provider: Arc<P>,
+        clock: Arc<C>,
+    ) -> Self {
+        Self {
+            authenticator,
+            governance,
+            audit,
+            expected_audience: expected_audience.into(),
+            provider,
+            clock,
+        }
+    }
+}
+
+impl<A, G, L, P, C> CognitiveHttpBackend for RuntimeHttpBackend<A, G, L, P, C>
 where
-    A: crate::PrincipalAuthenticator + Sync,
-    G: crate::GovernancePort<A::Principal> + Sync,
-    L: crate::RuntimeAudit + Sync,
-    P: ModelProvider + Send + Sync,
-    C: UnixClock,
+    A: crate::PrincipalAuthenticator + Send + Sync + 'static,
+    A::Principal: Send + Sync,
+    G: crate::GovernancePort<A::Principal> + Send + Sync + 'static,
+    L: crate::RuntimeAudit + Send + Sync + 'static,
+    P: ModelProvider + Send + Sync + 'static,
+    C: UnixClock + 'static,
 {
     fn assist(
         &self,
@@ -76,11 +101,17 @@ where
             expires_at: c.expires_at,
             consent_record_id: c.consent_record_id,
         });
+        let runtime = CognitiveRuntime {
+            authenticator: self.authenticator.as_ref(),
+            governance: self.governance.as_ref(),
+            audit: self.audit.as_ref(),
+            expected_audience: &self.expected_audience,
+        };
         let mut runtime_request = RuntimeRequest::new(
             request_id,
             correlation_id,
             bearer_credential,
-            self.runtime.expected_audience,
+            &self.expected_audience,
             request.capability,
             request.resource,
             risk,
@@ -89,9 +120,8 @@ where
             now,
         );
         runtime_request.consent = consent;
-        let result = self
-            .runtime
-            .run(&runtime_request, self.provider, None)
+        let result = runtime
+            .run(&runtime_request, self.provider.as_ref(), None)
             .map_err(map_runtime_error)?;
         Ok(AssistResponseV1 {
             api_version: "v1",
