@@ -46,8 +46,9 @@ where
         correlation_id: &str,
         request: AssistRequestV1,
     ) -> Result<AssistResponseV1, BackendError> {
-        if request.api_version != "v1" || request.provider_preference != "auto"
-            && request.provider_preference != self.provider.provider_id()
+        if request.api_version != "v1"
+            || (request.provider_preference != "auto"
+                && request.provider_preference != self.provider.provider_id())
         {
             return Err(BackendError::InvalidRequest);
         }
@@ -88,7 +89,9 @@ where
             now,
         );
         runtime_request.consent = consent;
-        let result = self.runtime.run(&runtime_request, self.provider, None)
+        let result = self
+            .runtime
+            .run(&runtime_request, self.provider, None)
             .map_err(map_runtime_error)?;
         Ok(AssistResponseV1 {
             api_version: "v1",
@@ -97,14 +100,18 @@ where
             provider_id: result.provider_id,
             model_id: result.model_id,
             content: result.content,
-            citations: result.citations.into_iter().map(|c| CitationV1 {
-                source_id: c.source_id,
-                locator: c.locator,
-                excerpt: c.excerpt,
-                verification: match c.verification {
-                    crate::CitationVerification::Unverified => "unverified",
-                },
-            }).collect(),
+            citations: result
+                .citations
+                .into_iter()
+                .map(|c| CitationV1 {
+                    source_id: c.source_id,
+                    locator: c.locator,
+                    excerpt: c.excerpt,
+                    verification: match c.verification {
+                        crate::CitationVerification::Unverified => "unverified",
+                    },
+                })
+                .collect(),
             origin: result.origin,
             requires_human_review: result.requires_human_review,
         })
@@ -115,12 +122,18 @@ fn map_runtime_error(error: RuntimeError) -> BackendError {
     match error {
         RuntimeError::MalformedRequest => BackendError::InvalidRequest,
         RuntimeError::InvalidCredential => BackendError::InvalidCredential,
-        RuntimeError::AuthorizationDenied | RuntimeError::Escalated => BackendError::GovernanceDenied,
+        RuntimeError::AuthorizationDenied | RuntimeError::Escalated => {
+            BackendError::GovernanceDenied
+        }
         RuntimeError::ApprovalRequired => BackendError::ApprovalRequired,
-        RuntimeError::ConsentRequired | RuntimeError::ProviderNotPermittedForClassification => BackendError::ConsentRequired,
+        RuntimeError::ConsentRequired | RuntimeError::ProviderNotPermittedForClassification => {
+            BackendError::ConsentRequired
+        }
         RuntimeError::OutputTooLarge => BackendError::TooLarge,
         RuntimeError::ProviderRateLimited => BackendError::RateLimited,
-        RuntimeError::ProviderTimeout | RuntimeError::ProviderUnavailable
-        | RuntimeError::InvalidProviderResponse | RuntimeError::AuditUnavailable => BackendError::Unavailable,
+        RuntimeError::ProviderTimeout
+        | RuntimeError::ProviderUnavailable
+        | RuntimeError::InvalidProviderResponse
+        | RuntimeError::AuditUnavailable => BackendError::Unavailable,
     }
 }
