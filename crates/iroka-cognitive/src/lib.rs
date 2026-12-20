@@ -596,10 +596,10 @@ mod tests {
         fn authenticate(
             &self,
             credential: &str,
-            _audience: &str,
+            audience: &str,
             _now: u64,
         ) -> Result<Self::Principal, RuntimeError> {
-            if credential != "valid" {
+            if credential != "valid" || audience != "iroka-app" {
                 return Err(RuntimeError::InvalidCredential);
             }
             Ok(FakePrincipal("principal:test".into()))
@@ -881,4 +881,79 @@ mod tests {
             "unauthenticated"
         );
     }
+
+    #[test]
+    fn rejects_a_request_bound_to_a_different_audience_before_authentication() {
+        let auth = TestAuthenticator;
+        let governance = TestGovernance {
+            outcome: GovernanceOutcome::Allow,
+        };
+        let audit = TestAudit::default();
+        let runtime = CognitiveRuntime {
+            authenticator: &auth,
+            governance: &governance,
+            audit: &audit,
+            expected_audience: "iroka-app",
+        };
+        let provider = TestProvider {
+            kind: ProviderKind::Local,
+            calls: std::cell::Cell::new(0),
+        };
+        let mut wrong_audience = request(DataClassification::Public);
+        wrong_audience.audience = "different-app".into();
+
+        assert_eq!(
+            runtime.run(&wrong_audience, &provider, None),
+            Err(RuntimeError::MalformedRequest)
+        );
+        assert_eq!(provider.calls.get(), 0);
+        assert_eq!(
+            audit.0.borrow().last().unwrap().principal_subject,
+            "unverified"
+        );
+    }
+
+    #[test]
+    fn passes_only_the_authenticated_principal_subject_to_kernel_authorization() {
+        struct CapturingGovernance(std::cell::RefCell<Option<String>>);
+        impl GovernancePort<FakePrincipal> for CapturingGovernance {
+            fn authorize(
+                &self,
+                principal: &FakePrincipal,
+                request: &AuthorizationRequest,
+                _approval: Option<&SignedOwnerApproval>,
+                _request_id: &str,
+                _correlation_id: &str,
+                _now: u64,
+            ) -> GovernanceOutcome {
+                assert_eq!(request.subject(), principal.subject());
+                *self.0.borrow_mut() = Some(request.subject().to_owned());
+                GovernanceOutcome::Allow
+            }
+        }
+
+        let auth = TestAuthenticator;
+        let governance = CapturingGovernance(std::cell::RefCell::new(None));
+        let audit = TestAudit::default();
+        let runtime = CognitiveRuntime {
+            authenticator: &auth,
+            governance: &governance,
+            audit: &audit,
+            expected_audience: "iroka-app",
+        };
+        let provider = TestProvider {
+            kind: ProviderKind::Local,
+            calls: std::cell::Cell::new(0),
+        };
+
+        assert!(runtime
+            .run(&request(DataClassification::Internal), &provider, None)
+            .is_ok());
+        assert_eq!(
+            governance.0.borrow().as_deref(),
+            Some("principal:test")
+        );
+        assert_eq!(provider.calls.get(), 1);
+    }
+
 }
