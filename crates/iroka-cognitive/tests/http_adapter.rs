@@ -1,14 +1,16 @@
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{
+    atomic::{AtomicU32, Ordering},
+    Arc,
+};
 
 use iroka_cognitive::{
     http::{AssistRequestV1, BackendError, CognitiveHttpBackend},
     http_adapter::{RuntimeHttpBackend, UnixClock},
-    CitationVerification, CognitiveRuntime, DataClassification, GovernanceOutcome, GovernancePort,
-    ModelProvider, ModelRequest, ModelResponse, PrincipalAuthenticator, PrincipalContext,
-    ProviderCitation, ProviderFailure, ProviderKind, RuntimeAudit, RuntimeAuditError,
-    RuntimeAuditEvent, RuntimeError,
+    CitationVerification, GovernanceOutcome, GovernancePort, ModelProvider, ModelRequest,
+    ModelResponse, PrincipalAuthenticator, PrincipalContext, ProviderCitation, ProviderFailure,
+    ProviderKind, RuntimeAudit, RuntimeAuditError, RuntimeAuditEvent, RuntimeError,
 };
-use iroka_kernel::{AuthorizationRequest, RiskLevel, SignedOwnerApproval};
+use iroka_kernel::{AuthorizationRequest, SignedOwnerApproval};
 
 struct Principal;
 impl PrincipalContext for Principal {
@@ -89,6 +91,25 @@ impl UnixClock for Clock {
     }
 }
 
+fn backend(
+    outcome: GovernanceOutcome,
+    kind: ProviderKind,
+) -> (RuntimeHttpBackend<Auth, Governance, Audit, Provider, Clock>, Arc<Provider>) {
+    let provider = Arc::new(Provider {
+        kind,
+        calls: AtomicU32::new(0),
+    });
+    let backend = RuntimeHttpBackend::new(
+        Arc::new(Auth),
+        Arc::new(Governance(outcome)),
+        Arc::new(Audit),
+        "iroka",
+        provider.clone(),
+        Arc::new(Clock),
+    );
+    (backend, provider)
+}
+
 fn request(classification: &str) -> AssistRequestV1 {
     AssistRequestV1 {
         api_version: "v1".into(),
@@ -104,25 +125,7 @@ fn request(classification: &str) -> AssistRequestV1 {
 
 #[test]
 fn concrete_adapter_returns_reviewable_draft_and_unverified_citations() {
-    let auth = Auth;
-    let governance = Governance(GovernanceOutcome::Allow);
-    let audit = Audit;
-    let runtime = CognitiveRuntime {
-        authenticator: &auth,
-        governance: &governance,
-        audit: &audit,
-        expected_audience: "iroka",
-    };
-    let provider = Provider {
-        kind: ProviderKind::Local,
-        calls: AtomicU32::new(0),
-    };
-    let clock = Clock;
-    let backend = RuntimeHttpBackend {
-        runtime: &runtime,
-        provider: &provider,
-        clock: &clock,
-    };
+    let (backend, provider) = backend(GovernanceOutcome::Allow, ProviderKind::Local);
     let response = backend
         .assist("valid", "req-1", "corr-1", request("internal"))
         .unwrap();
@@ -135,25 +138,7 @@ fn concrete_adapter_returns_reviewable_draft_and_unverified_citations() {
 
 #[test]
 fn concrete_adapter_rejects_invalid_credentials_before_provider_call() {
-    let auth = Auth;
-    let governance = Governance(GovernanceOutcome::Allow);
-    let audit = Audit;
-    let runtime = CognitiveRuntime {
-        authenticator: &auth,
-        governance: &governance,
-        audit: &audit,
-        expected_audience: "iroka",
-    };
-    let provider = Provider {
-        kind: ProviderKind::Local,
-        calls: AtomicU32::new(0),
-    };
-    let clock = Clock;
-    let backend = RuntimeHttpBackend {
-        runtime: &runtime,
-        provider: &provider,
-        clock: &clock,
-    };
+    let (backend, provider) = backend(GovernanceOutcome::Allow, ProviderKind::Local);
     assert!(matches!(
         backend.assist("bad", "req-2", "corr-2", request("public")),
         Err(BackendError::InvalidCredential)
@@ -163,25 +148,7 @@ fn concrete_adapter_rejects_invalid_credentials_before_provider_call() {
 
 #[test]
 fn concrete_adapter_blocks_external_provider_for_confidential_content() {
-    let auth = Auth;
-    let governance = Governance(GovernanceOutcome::Allow);
-    let audit = Audit;
-    let runtime = CognitiveRuntime {
-        authenticator: &auth,
-        governance: &governance,
-        audit: &audit,
-        expected_audience: "iroka",
-    };
-    let provider = Provider {
-        kind: ProviderKind::External,
-        calls: AtomicU32::new(0),
-    };
-    let clock = Clock;
-    let backend = RuntimeHttpBackend {
-        runtime: &runtime,
-        provider: &provider,
-        clock: &clock,
-    };
+    let (backend, provider) = backend(GovernanceOutcome::Allow, ProviderKind::External);
     assert!(matches!(
         backend.assist("valid", "req-3", "corr-3", request("confidential")),
         Err(BackendError::ConsentRequired)
@@ -191,25 +158,7 @@ fn concrete_adapter_blocks_external_provider_for_confidential_content() {
 
 #[test]
 fn concrete_adapter_preserves_kernel_denial_without_provider_execution() {
-    let auth = Auth;
-    let governance = Governance(GovernanceOutcome::Deny);
-    let audit = Audit;
-    let runtime = CognitiveRuntime {
-        authenticator: &auth,
-        governance: &governance,
-        audit: &audit,
-        expected_audience: "iroka",
-    };
-    let provider = Provider {
-        kind: ProviderKind::Local,
-        calls: AtomicU32::new(0),
-    };
-    let clock = Clock;
-    let backend = RuntimeHttpBackend {
-        runtime: &runtime,
-        provider: &provider,
-        clock: &clock,
-    };
+    let (backend, provider) = backend(GovernanceOutcome::Deny, ProviderKind::Local);
     assert!(matches!(
         backend.assist("valid", "req-4", "corr-4", request("public")),
         Err(BackendError::GovernanceDenied)
