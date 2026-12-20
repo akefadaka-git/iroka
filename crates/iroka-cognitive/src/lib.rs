@@ -304,6 +304,32 @@ pub enum RuntimeError {
 impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit>
     CognitiveRuntime<'_, A, G, L>
 {
+    fn append_audit_event<P: ModelProvider>(
+        &self,
+        request: &RuntimeRequest,
+        principal: &A::Principal,
+        provider: &P,
+        phase: RuntimeAuditPhase,
+        content_sha256: Option<String>,
+    ) -> Result<(), RuntimeError> {
+        self.audit
+            .append(&RuntimeAuditEvent {
+                request_id: request.request_id.clone(),
+                correlation_id: request.correlation_id.clone(),
+                principal_subject: principal.subject().to_owned(),
+                provider_id: provider.provider_id().to_owned(),
+                model_id: provider.model_id().to_owned(),
+                classification: request.classification,
+                phase,
+                content_sha256,
+                consent_record_id: request
+                    .consent
+                    .as_ref()
+                    .map(|consent| consent.consent_record_id.clone()),
+            })
+            .map_err(|_| RuntimeError::AuditUnavailable)
+    }
+
     pub fn run<P: ModelProvider>(
         &self,
         request: &RuntimeRequest,
@@ -369,7 +395,16 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
             });
         }
 
-        self.check_provider_permission(request, provider)?;
+        if let Err(error) = self.check_provider_permission(request, provider) {
+            self.append_audit_event(
+                request,
+                &principal,
+                provider,
+                RuntimeAuditPhase::RequestRejected,
+                None,
+            )?;
+            return Err(error);
+        }
 
         let consent_record_id = request
             .consent
@@ -429,9 +464,23 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
             || response.model_id != provider.model_id()
             || response.content.trim().is_empty()
         {
+            self.append_audit_event(
+                request,
+                &principal,
+                provider,
+                RuntimeAuditPhase::ProviderFailed,
+                None,
+            )?;
             return Err(RuntimeError::InvalidProviderResponse);
         }
         if response.content.len() > request.max_output_bytes.min(DEFAULT_MAX_OUTPUT_BYTES) {
+            self.append_audit_event(
+                request,
+                &principal,
+                provider,
+                RuntimeAuditPhase::ProviderFailed,
+                None,
+            )?;
             return Err(RuntimeError::OutputTooLarge);
         }
 
