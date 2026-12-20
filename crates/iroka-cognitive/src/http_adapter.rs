@@ -100,7 +100,7 @@ where
             audit: self.audit.as_ref(),
             expected_audience: &self.expected_audience,
         };
-        let mut runtime_request = RuntimeRequest::new(
+        let runtime_request = RuntimeRequest::new(
             request_id,
             correlation_id,
             bearer_credential,
