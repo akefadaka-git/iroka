@@ -1,6 +1,6 @@
 use std::{io, net::SocketAddr, sync::{Arc, Mutex}};
 
-use axum::{body::Body, http::StatusCode};
+use axum::http::StatusCode;
 use iroka_cognitive::http::{
     router, AssistRequestV1, AssistResponseV1, BackendError, CitationV1, CognitiveHttpBackend,
 };
