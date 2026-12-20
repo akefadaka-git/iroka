@@ -7,7 +7,7 @@ use std::{
 
 use axum::http::StatusCode;
 use iroka_cognitive::http::{
-    router, router_with_provider_limit, AssistRequestV1, AssistResponseV1, BackendError,
+    router_with_provider_limit, AssistRequestV1, AssistResponseV1, BackendError,
     CitationV1, CognitiveHttpBackend,
 };
 use tokio::{
