@@ -304,6 +304,27 @@ pub enum RuntimeError {
 impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit>
     CognitiveRuntime<'_, A, G, L>
 {
+    fn append_unverified_rejection<P: ModelProvider>(
+        &self,
+        request: &RuntimeRequest,
+        provider: &P,
+        principal_subject: &'static str,
+    ) -> Result<(), RuntimeError> {
+        self.audit
+            .append(&RuntimeAuditEvent {
+                request_id: request.request_id.clone(),
+                correlation_id: request.correlation_id.clone(),
+                principal_subject: principal_subject.to_owned(),
+                provider_id: provider.provider_id().to_owned(),
+                model_id: provider.model_id().to_owned(),
+                classification: request.classification,
+                phase: RuntimeAuditPhase::RequestRejected,
+                content_sha256: None,
+                consent_record_id: None,
+            })
+            .map_err(|_| RuntimeError::AuditUnavailable)
+    }
+
     fn append_audit_event<P: ModelProvider>(
         &self,
         request: &RuntimeRequest,
@@ -346,14 +367,21 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
             || provider.provider_id().trim().is_empty()
             || provider.model_id().trim().is_empty()
         {
+            self.append_unverified_rejection(request, provider, "unverified")?;
             return Err(RuntimeError::MalformedRequest);
         }
 
-        let principal = self.authenticator.authenticate(
+        let principal = match self.authenticator.authenticate(
             &request.bearer_credential,
             self.expected_audience,
             request.now,
-        )?;
+        ) {
+            Ok(principal) => principal,
+            Err(error) => {
+                self.append_unverified_rejection(request, provider, "unauthenticated")?;
+                return Err(error);
+            }
+        };
 
         let authorization = AuthorizationRequest::new(
             principal.subject(),
