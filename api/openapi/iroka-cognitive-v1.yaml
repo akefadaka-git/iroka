@@ -82,13 +82,48 @@ paths:
                         verification: { const: unverified }
                   origin: { const: IROKA_MODEL_DRAFT }
                   requires_human_review: { const: true }
-        '400': { description: Invalid request }
-        '401': { description: Invalid or expired credential }
-        '403': { description: Governance denial, missing approval, or classification policy denial }
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Invalid or expired credential
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: Governance denial, missing approval, or classification policy denial
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '413': { description: Request or output exceeds configured limit }
-        '429': { description: Provider concurrency limit or upstream rate limit }
-        '503': { description: Provider, audit store or service unavailable }
+        '429':
+          description: Provider concurrency limit or upstream rate limit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: Provider, audit store or service unavailable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
 components:
+  schemas:
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [api_version, error]
+      properties:
+        api_version: { const: v1 }
+        error:
+          type: object
+          additionalProperties: false
+          required: [code]
+          properties:
+            code:
+              type: string
+              enum: [INVALID_REQUEST, INVALID_CREDENTIAL, GOVERNANCE_DENIED, APPROVAL_REQUIRED, CONSENT_REQUIRED, CLASSIFICATION_POLICY_DENIED, REQUEST_TOO_LARGE, RATE_LIMITED, SERVICE_UNAVAILABLE]
   securitySchemes:
     bearerAuth:
       type: http
