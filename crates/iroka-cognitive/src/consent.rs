@@ -2,7 +2,7 @@
 //!
 //! This module is intentionally not wired into CognitiveRuntime or HTTP v1.
 //! External-provider execution remains disabled until verified trust configuration,
-//! a durable atomic replay store, and the provider registry are composed together.
+//! a durable atomic consent ledger, and the provider registry are composed together.
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
@@ -76,38 +76,28 @@ pub enum ConsentVerificationError {
     Expired,
     ExcessiveLifetime,
     Revoked,
-    RevocationUnavailable,
     Replay,
-    StoreUnavailable,
+    LedgerUnavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConsentStoreError {
+pub enum ConsentLedgerError {
+    Revoked,
     Replay,
     Unavailable,
 }
 
-/// Must read authoritative revocation state and fail closed on unavailable state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConsentRevocationError {
-    Unavailable,
-}
-
-pub trait ConsentRevocationChecker: Send + Sync {
-    fn consent_revoked(&self, consent_id: &str) -> Result<bool, ConsentRevocationError>;
-}
-
-/// Implementations must atomically claim (consent_id, nonce, request_id).
-/// A durable implementation must enforce a unique constraint/transaction so
-/// concurrent duplicate requests cannot both pass verification.
-pub trait ConsentReplayStore: Send + Sync {
-    fn claim_once(
+/// The implementation must atomically check revocation and claim the consent
+/// tuple in one durable transaction. This closes the revocation/replay TOCTOU
+/// window and prevents concurrent duplicate requests from both being accepted.
+pub trait ConsentLedger: Send + Sync {
+    fn claim_if_active_once(
         &self,
         consent_id: &str,
         nonce: &str,
         request_id: &str,
         now: u64,
-    ) -> Result<(), ConsentStoreError>;
+    ) -> Result<(), ConsentLedgerError>;
 }
 
 #[derive(Debug, Clone)]
@@ -120,19 +110,17 @@ struct ConsentKey {
 
 /// Trust keys are installed only by crate-internal composition after verifying
 /// the deployment's signed trust configuration. This constructor is not public.
-#[allow(dead_code)] // Deliberately staged; runtime wiring is prohibited until durable stores are composed.
-pub(crate) struct ProviderConsentVerifier<R, S> {
+#[allow(dead_code)] // Deliberately staged; external-provider execution remains disabled.
+pub(crate) struct ProviderConsentVerifier<L> {
     keys: Vec<ConsentKey>,
-    revocations: R,
-    replay_store: S,
+    ledger: L,
 }
 
-#[allow(dead_code)] // Deliberately staged; external-provider execution remains disabled.
-impl<R: ConsentRevocationChecker, S: ConsentReplayStore> ProviderConsentVerifier<R, S> {
+#[allow(dead_code)] // Deliberately staged; runtime wiring awaits durable ledger composition.
+impl<L: ConsentLedger> ProviderConsentVerifier<L> {
     pub(crate) fn new(
         trusted_keys: Vec<TrustedConsentKey>,
-        revocations: R,
-        replay_store: S,
+        ledger: L,
     ) -> Result<Self, ConsentVerificationError> {
         if trusted_keys.is_empty() {
             return Err(ConsentVerificationError::UnknownKey);
@@ -154,11 +142,7 @@ impl<R: ConsentRevocationChecker, S: ConsentReplayStore> ProviderConsentVerifier
                 not_after: trusted.not_after,
             });
         }
-        Ok(Self {
-            keys,
-            revocations,
-            replay_store,
-        })
+        Ok(Self { keys, ledger })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -226,18 +210,12 @@ impl<R: ConsentRevocationChecker, S: ConsentReplayStore> ProviderConsentVerifier
         key.key
             .verify(&payload.signing_bytes(), &signature)
             .map_err(|_| ConsentVerificationError::InvalidSignature)?;
-        if self
-            .revocations
-            .consent_revoked(&payload.consent_id)
-            .map_err(|_| ConsentVerificationError::RevocationUnavailable)?
-        {
-            return Err(ConsentVerificationError::Revoked);
-        }
-        self.replay_store
-            .claim_once(&payload.consent_id, &payload.nonce, request_id, now)
+        self.ledger
+            .claim_if_active_once(&payload.consent_id, &payload.nonce, request_id, now)
             .map_err(|error| match error {
-                ConsentStoreError::Replay => ConsentVerificationError::Replay,
-                ConsentStoreError::Unavailable => ConsentVerificationError::StoreUnavailable,
+                ConsentLedgerError::Revoked => ConsentVerificationError::Revoked,
+                ConsentLedgerError::Replay => ConsentVerificationError::Replay,
+                ConsentLedgerError::Unavailable => ConsentVerificationError::LedgerUnavailable,
             })?;
         Ok(VerifiedProviderConsent {
             consent_id: payload.consent_id.clone(),
@@ -284,44 +262,42 @@ mod tests {
     use std::{collections::HashSet, sync::Mutex};
 
     #[derive(Default)]
-    struct Revocations {
-        ids: HashSet<String>,
+    struct MemoryLedger {
+        revoked: HashSet<String>,
+        claims: Mutex<HashSet<(String, String, String)>>,
         unavailable: bool,
     }
-    impl ConsentRevocationChecker for Revocations {
-        fn consent_revoked(&self, id: &str) -> Result<bool, ConsentRevocationError> {
-            if self.unavailable { return Err(ConsentRevocationError::Unavailable); }
-            Ok(self.ids.contains(id))
-        }
-    }
 
-    #[derive(Default)]
-    struct ReplayStore(Mutex<HashSet<(String, String, String)>>);
-    impl ConsentReplayStore for ReplayStore {
-        fn claim_once(&self, id: &str, nonce: &str, request: &str, _: u64)
-            -> Result<(), ConsentStoreError>
-        {
-            let key = (id.to_owned(), nonce.to_owned(), request.to_owned());
-            if !self.0.lock().unwrap().insert(key) {
-                return Err(ConsentStoreError::Replay);
+    impl ConsentLedger for MemoryLedger {
+        fn claim_if_active_once(
+            &self, id: &str, nonce: &str, request: &str, _now: u64,
+        ) -> Result<(), ConsentLedgerError> {
+            if self.unavailable {
+                return Err(ConsentLedgerError::Unavailable);
+            }
+            if self.revoked.contains(id) {
+                return Err(ConsentLedgerError::Revoked);
+            }
+            let claim = (id.to_owned(), nonce.to_owned(), request.to_owned());
+            if !self.claims.lock().unwrap().insert(claim) {
+                return Err(ConsentLedgerError::Replay);
             }
             Ok(())
         }
     }
 
-    fn fixture() -> (SigningKey, ProviderConsentVerifier<Revocations, ReplayStore>) {
-        let signing = SigningKey::from_bytes(&[41u8; 32]);
-        let verifier = ProviderConsentVerifier::new(
+    fn verifier(signing: &SigningKey, ledger: MemoryLedger)
+        -> ProviderConsentVerifier<MemoryLedger>
+    {
+        ProviderConsentVerifier::new(
             vec![TrustedConsentKey {
                 key_id: "consent-key-1".into(),
                 public_key: signing.verifying_key().to_bytes(),
                 not_before: 900,
                 not_after: 5_000,
             }],
-            Revocations::default(),
-            ReplayStore::default(),
-        ).unwrap();
-        (signing, verifier)
+            ledger,
+        ).unwrap()
     }
 
     fn signed(signing: &SigningKey) -> SignedProviderConsent {
@@ -340,40 +316,53 @@ mod tests {
         SignedProviderConsent { payload, signature }
     }
 
-    fn verify(verifier: &ProviderConsentVerifier<Revocations, ReplayStore>,
-        signed: &SignedProviderConsent, request: &str) -> Result<VerifiedProviderConsent, ConsentVerificationError>
-    {
-        verifier.verify_and_claim(signed, "principal:1", "provider:trusted",
-            "study.exposition", "sermon:1", request, 1_200)
+    fn verify(
+        verifier: &ProviderConsentVerifier<MemoryLedger>,
+        grant: &SignedProviderConsent,
+        request: &str,
+    ) -> Result<VerifiedProviderConsent, ConsentVerificationError> {
+        verifier.verify_and_claim(
+            grant, "principal:1", "provider:trusted", "study.exposition",
+            "sermon:1", request, 1_200,
+        )
     }
 
     #[test]
     fn verifies_signature_and_exact_scope_before_returning_opaque_proof() {
-        let (signing, verifier) = fixture();
-        let result = verify(&verifier, &signed(&signing), "request:1").unwrap();
-        assert_eq!(result.principal_subject(), "principal:1");
-        assert_eq!(result.provider_id(), "provider:trusted");
-        assert_eq!(result.capability(), "study.exposition");
-        assert_eq!(result.resource(), "sermon:1");
-        assert_eq!(result.expires_at(), 2_000);
+        let signing = SigningKey::from_bytes(&[41u8; 32]);
+        let verifier = verifier(&signing, MemoryLedger::default());
+        let proof = verify(&verifier, &signed(&signing), "request:1").unwrap();
+        assert_eq!(proof.principal_subject(), "principal:1");
+        assert_eq!(proof.provider_id(), "provider:trusted");
+        assert_eq!(proof.capability(), "study.exposition");
+        assert_eq!(proof.resource(), "sermon:1");
+        assert_eq!(proof.expires_at(), 2_000);
     }
 
     #[test]
-    fn rejects_tampered_payload_and_scope_mismatch() {
-        let (signing, verifier) = fixture();
-        let mut altered = signed(&signing);
-        altered.payload.resource = "sermon:other".into();
-        assert_eq!(verify(&verifier, &altered, "request:1"),
-            Err(ConsentVerificationError::WrongResource));
-        let valid = signed(&signing);
-        assert_eq!(verifier.verify_and_claim(&valid, "principal:other",
-            "provider:trusted", "study.exposition", "sermon:1", "request:2", 1_200),
+    fn rejects_wrong_principal_provider_capability_and_resource() {
+        let signing = SigningKey::from_bytes(&[41u8; 32]);
+        let verifier = verifier(&signing, MemoryLedger::default());
+        let grant = signed(&signing);
+        assert_eq!(verifier.verify_and_claim(&grant, "principal:other",
+            "provider:trusted", "study.exposition", "sermon:1", "request:1", 1_200),
             Err(ConsentVerificationError::WrongPrincipal));
+        assert_eq!(verifier.verify_and_claim(&grant, "principal:1",
+            "provider:other", "study.exposition", "sermon:1", "request:2", 1_200),
+            Err(ConsentVerificationError::WrongProvider));
+        assert_eq!(verifier.verify_and_claim(&grant, "principal:1",
+            "provider:trusted", "study.other", "sermon:1", "request:3", 1_200),
+            Err(ConsentVerificationError::WrongCapability));
+        let mut other_resource = grant.clone();
+        other_resource.payload.resource = "sermon:other".into();
+        assert_eq!(verify(&verifier, &other_resource, "request:4"),
+            Err(ConsentVerificationError::WrongResource));
     }
 
     #[test]
     fn rejects_expired_consent_and_excessive_lifetime() {
-        let (signing, verifier) = fixture();
+        let signing = SigningKey::from_bytes(&[41u8; 32]);
+        let verifier = verifier(&signing, MemoryLedger::default());
         let mut expired = signed(&signing);
         expired.payload.expires_at = 1_199;
         assert_eq!(verify(&verifier, &expired, "request:1"),
@@ -385,31 +374,31 @@ mod tests {
     }
 
     #[test]
-    fn rejects_replay_and_revocation_store_failure() {
-        let (signing, verifier) = fixture();
+    fn rejects_replay_revocation_and_ledger_unavailability() {
+        let signing = SigningKey::from_bytes(&[41u8; 32]);
         let grant = signed(&signing);
+        let verifier = verifier(&signing, MemoryLedger::default());
         verify(&verifier, &grant, "request:1").unwrap();
         assert_eq!(verify(&verifier, &grant, "request:1"),
             Err(ConsentVerificationError::Replay));
-        let unavailable = ProviderConsentVerifier::new(
-            vec![TrustedConsentKey {
-                key_id: "consent-key-1".into(),
-                public_key: signing.verifying_key().to_bytes(),
-                not_before: 900, not_after: 5_000,
-            }],
-            Revocations { ids: HashSet::new(), unavailable: true },
-            ReplayStore::default(),
-        ).unwrap();
-        assert_eq!(verify(&unavailable, &grant, "request:2"),
-            Err(ConsentVerificationError::RevocationUnavailable));
+
+        let mut revoked = MemoryLedger::default();
+        revoked.revoked.insert("consent:1".into());
+        assert_eq!(verify(&verifier(&signing, revoked), &grant, "request:2"),
+            Err(ConsentVerificationError::Revoked));
+
+        let unavailable = MemoryLedger { unavailable: true, ..MemoryLedger::default() };
+        assert_eq!(verify(&verifier(&signing, unavailable), &grant, "request:3"),
+            Err(ConsentVerificationError::LedgerUnavailable));
     }
 
     #[test]
     fn rejects_unknown_key_and_invalid_signature() {
-        let (signing, verifier) = fixture();
-        let mut grant = signed(&signing);
-        grant.payload.key_id = "unknown-key".into();
-        assert_eq!(verify(&verifier, &grant, "request:1"),
+        let signing = SigningKey::from_bytes(&[41u8; 32]);
+        let verifier = verifier(&signing, MemoryLedger::default());
+        let mut unknown = signed(&signing);
+        unknown.payload.key_id = "unknown-key".into();
+        assert_eq!(verify(&verifier, &unknown, "request:1"),
             Err(ConsentVerificationError::UnknownKey));
         let mut tampered = signed(&signing);
         tampered.signature[0] ^= 0x80;
