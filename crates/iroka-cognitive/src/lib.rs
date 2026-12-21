@@ -301,6 +301,15 @@ pub enum RuntimeError {
     OutputTooLarge,
 }
 
+fn valid_runtime_text(value: &str, max_chars: usize, max_bytes: usize, allow_prompt_whitespace: bool) -> bool {
+    !value.trim().is_empty()
+        && value.chars().count() <= max_chars
+        && value.len() <= max_bytes
+        && !value.chars().any(|ch| {
+            ch.is_control() && !(allow_prompt_whitespace && matches!(ch, '\\n' | '\\r' | '\\t'))
+        })
+}
+
 impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit>
     CognitiveRuntime<'_, A, G, L>
 {
@@ -359,11 +368,10 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
     ) -> Result<RuntimeResult, RuntimeError> {
         if request.request_id.trim().is_empty()
             || request.correlation_id.trim().is_empty()
-            || request.capability.trim().is_empty()
-            || request.resource.trim().is_empty()
+            || !valid_runtime_text(&request.capability, 128, 512, false)
+            || !valid_runtime_text(&request.resource, 512, 2_048, false)
             || request.audience != self.expected_audience
-            || request.prompt.trim().is_empty()
-            || request.prompt.len() > MAX_PROMPT_BYTES
+            || !valid_runtime_text(&request.prompt, 8_192, 24 * 1_024, true)
             || provider.provider_id().trim().is_empty()
             || provider.model_id().trim().is_empty()
         {
@@ -561,19 +569,10 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                 ) {
                     return Err(RuntimeError::ProviderNotPermittedForClassification);
                 }
-                let consent = request
-                    .consent
-                    .as_ref()
-                    .ok_or(RuntimeError::ConsentRequired)?;
-                if consent.provider_id != provider.provider_id()
-                    || consent.capability != request.capability
-                    || consent.consent_record_id.trim().is_empty()
-                    || consent.granted_at > request.now
-                    || consent.expires_at <= request.now
-                {
-                    return Err(RuntimeError::ConsentRequired);
-                }
-                Ok(())
+                // ProviderConsent is request data, not a trusted attestation.
+                // External execution remains disabled until a verifier-backed
+                // consent authority and provider registry are wired into runtime.
+                Err(RuntimeError::ConsentRequired)
             }
         }
     }
@@ -759,8 +758,11 @@ mod tests {
             expires_at: 1_700_000_100,
             consent_record_id: "consent:1".into(),
         });
-        assert!(runtime.run(&allowed, &provider, None).is_ok());
-        assert_eq!(provider.calls.get(), 1);
+        assert_eq!(
+            runtime.run(&allowed, &provider, None),
+            Err(RuntimeError::ConsentRequired)
+        );
+        assert_eq!(provider.calls.get(), 0);
     }
 
     #[test]
@@ -911,6 +913,40 @@ mod tests {
             audit.0.borrow().last().unwrap().principal_subject,
             "unverified"
         );
+    }
+
+    #[test]
+    fn rejects_oversized_direct_runtime_capability_and_resource_inputs() {
+        let auth = TestAuthenticator;
+        let governance = TestGovernance {
+            outcome: GovernanceOutcome::Allow,
+        };
+        let audit = TestAudit::default();
+        let runtime = CognitiveRuntime {
+            authenticator: &auth,
+            governance: &governance,
+            audit: &audit,
+            expected_audience: "iroka-app",
+        };
+        let provider = TestProvider {
+            kind: ProviderKind::Local,
+            calls: std::cell::Cell::new(0),
+        };
+
+        let mut oversized_capability = request(DataClassification::Public);
+        oversized_capability.capability = "x".repeat(129);
+        assert_eq!(
+            runtime.run(&oversized_capability, &provider, None),
+            Err(RuntimeError::MalformedRequest)
+        );
+
+        let mut oversized_resource = request(DataClassification::Public);
+        oversized_resource.resource = "r".repeat(513);
+        assert_eq!(
+            runtime.run(&oversized_resource, &provider, None),
+            Err(RuntimeError::MalformedRequest)
+        );
+        assert_eq!(provider.calls.get(), 0);
     }
 
     #[test]
