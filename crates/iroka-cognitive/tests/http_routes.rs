@@ -194,8 +194,8 @@ async fn actual_route_rejects_missing_or_malformed_bearer_and_missing_ids() {
 async fn actual_route_normalizes_json_extractor_rejections_to_the_error_contract() {
     let (address, task, observed) = server(Ok(())).await;
     let unknown_field = valid_body().replace(
-        "\\"provider_preference\\":\\"local_only\\"",
-        "\\"provider_preference\\":\\"local_only\\",\\"unexpected\\":true",
+        "\"provider_preference\":\"local_only\"",
+        "\"provider_preference\":\"local_only\",\"unexpected\":true",
     );
 
     for (body, request_id) in [
@@ -213,7 +213,7 @@ async fn actual_route_normalizes_json_extractor_rejections_to_the_error_contract
         )
         .await;
         assert_eq!(status(&response), 400);
-        assert!(response.contains("\\"INVALID_REQUEST\\""));
+        assert!(response.contains("\"INVALID_REQUEST\""));
         assert!(response.contains("application/json"));
     }
 
@@ -264,7 +264,7 @@ async fn actual_route_enforces_the_json_request_body_limit() {
     )
     .await;
     assert_eq!(status(&response), 413);
-    assert!(response.contains("\\"REQUEST_TOO_LARGE\\""));
+    assert!(response.contains("\"REQUEST_TOO_LARGE\""));
     assert!(response.contains("application/json"));
     assert!(observed.lock().unwrap().is_empty());
     task.abort();
