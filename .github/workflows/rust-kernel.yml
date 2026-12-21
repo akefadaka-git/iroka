@@ -1,5 +1,7 @@
 name: Rust kernel verification
-# Run the full gate on every cognitive-runtime remediation commit.
+
+# One authoritative full validation per commit. PRs receive the push check;
+# they do not start a second copy of the same expensive job.
 
 on:
   push:
@@ -10,40 +12,62 @@ on:
       - "crates/**"
       - "api/openapi/iroka-cognitive-v1.yaml"
       - "scripts/validate_iroka_cognitive_openapi.rb"
-      - "docs/constitutional/IGACMS-A3-IMPLEMENTATION-RECORD.md"
-      - ".github/workflows/rust-kernel.yml"
-  pull_request:
-    branches: [main, architecture/igacms-a2-ci-base]
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/**"
-      - "api/openapi/iroka-cognitive-v1.yaml"
-      - "scripts/validate_iroka_cognitive_openapi.rb"
-      - "docs/architecture/G01-CREDENTIAL-VERIFICATION.md"
-      - "docs/architecture/G01-IDENTITY-CONTRACT.md"
-      - "docs/constitutional/IGACMS-A3-IMPLEMENTATION-RECORD.md"
-      - ".github/workflows/rust-kernel.yml"
   workflow_dispatch:
+    inputs:
+      target_sha:
+        description: "Exact 40-character commit SHA to validate on the selected branch"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+# A single shared group serializes this verification workflow across both
+# branches and both trigger types. A new run never cancels an active run.
 concurrency:
-  group: rust-kernel-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: rust-kernel-verification
+  cancel-in-progress: false
 
 jobs:
   verify:
     name: Format, compile, test and lint
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
-      - name: Checkout
+      - name: Checkout exact target revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.target_sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify exact SHA is the selected branch head
+        env:
+          TARGET_SHA: ${{ inputs.target_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::target_sha must be a full 40-character lowercase commit SHA"
+            exit 1
+          fi
+          case "$GITHUB_REF_NAME" in
+            feat/igacms-a3-implementation|feat/iroka-cognitive-runtime) ;;
+            *)
+              echo "::error::Select an approved verification branch, not '$GITHUB_REF_NAME'"
+              exit 1
+              ;;
+          esac
+          git fetch --no-tags origin "refs/heads/$GITHUB_REF_NAME:refs/remotes/origin/$GITHUB_REF_NAME"
+          branch_head="$(git rev-parse "refs/remotes/origin/$GITHUB_REF_NAME")"
+          checked_out="$(git rev-parse HEAD)"
+          if [[ "$checked_out" != "$TARGET_SHA" || "$branch_head" != "$TARGET_SHA" ]]; then
+            echo "::error::Requested SHA must match both the checkout and current selected branch head"
+            echo "requested=$TARGET_SHA"
+            echo "checkout=$checked_out"
+            echo "branch_head=$branch_head"
+            exit 1
+          fi
+          echo "Validated exact branch-head SHA: $TARGET_SHA"
 
       - name: Install stable Rust toolchain
         run: |
