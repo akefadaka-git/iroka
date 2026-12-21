@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(
             ProviderRegistry::new(vec![
                 registration(ProviderKind::External, DataClassification::Confidential)
-            )])
+            ])
             .err(),
             Some(ProviderRegistryError::InvalidRegistration)
         );
