@@ -28,7 +28,7 @@ error_codes = error_schema.dig("properties", "error", "properties", "code", "enu
 expected_codes = %w[INVALID_REQUEST INVALID_CREDENTIAL GOVERNANCE_DENIED APPROVAL_REQUIRED CONSENT_REQUIRED CLASSIFICATION_POLICY_DENIED REQUEST_TOO_LARGE RATE_LIMITED SERVICE_UNAVAILABLE]
 fail "Error code enum differs from HTTP runtime" unless error_codes.sort == expected_codes.sort
 
-%w[400 401 403 429 503].each do |status|
+%w[400 401 403 413 429 503].each do |status|
   response = assist.dig("responses", status) or fail "HTTP #{status} response is missing"
   ref = response.dig("content", "application/json", "schema", "$ref")
   fail "HTTP #{status} must use ErrorResponse" unless ref == "#/components/schemas/ErrorResponse"

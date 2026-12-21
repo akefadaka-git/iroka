@@ -191,6 +191,62 @@ async fn actual_route_rejects_missing_or_malformed_bearer_and_missing_ids() {
 }
 
 #[tokio::test]
+async fn actual_route_normalizes_json_extractor_rejections_to_the_error_contract() {
+    let (address, task, observed) = server(Ok(())).await;
+    let unknown_field = valid_body().replace(
+        "\\"provider_preference\\":\\"local_only\\"",
+        "\\"provider_preference\\":\\"local_only\\",\\"unexpected\\":true",
+    );
+
+    for (body, request_id) in [
+        ("{", "req-invalid-json"),
+        (unknown_field.as_str(), "req-unknown-field"),
+    ] {
+        let response = send(
+            address,
+            body,
+            &[
+                ("Authorization", "Bearer token"),
+                ("x-request-id", request_id),
+                ("x-correlation-id", "corr-invalid-json"),
+            ],
+        )
+        .await;
+        assert_eq!(status(&response), 400);
+        assert!(response.contains("\\"INVALID_REQUEST\\""));
+        assert!(response.contains("application/json"));
+    }
+
+    assert!(observed.lock().unwrap().is_empty());
+    task.abort();
+}
+
+#[tokio::test]
+async fn actual_route_accepts_case_insensitive_bearer_scheme() {
+    let (address, task, observed) = server(Ok(())).await;
+    let response = send(
+        address,
+        &valid_body(),
+        &[
+            ("Authorization", "bearer lowercase-token"),
+            ("x-request-id", "request-lowercase-bearer"),
+            ("x-correlation-id", "correlation-lowercase-bearer"),
+        ],
+    )
+    .await;
+    assert_eq!(status(&response), 200);
+    assert_eq!(
+        observed.lock().unwrap().as_slice(),
+        &[(
+            "lowercase-token".into(),
+            "request-lowercase-bearer".into(),
+            "correlation-lowercase-bearer".into()
+        )]
+    );
+    task.abort();
+}
+
+#[tokio::test]
 async fn actual_route_enforces_the_json_request_body_limit() {
     let (address, task, observed) = server(Ok(())).await;
     let body = format!(
@@ -208,6 +264,8 @@ async fn actual_route_enforces_the_json_request_body_limit() {
     )
     .await;
     assert_eq!(status(&response), 413);
+    assert!(response.contains("\\"REQUEST_TOO_LARGE\\""));
+    assert!(response.contains("application/json"));
     assert!(observed.lock().unwrap().is_empty());
     task.abort();
 }

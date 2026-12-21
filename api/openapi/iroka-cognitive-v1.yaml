@@ -97,7 +97,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '413': { description: Request or output exceeds configured limit }
+        '413':
+          description: Request or output exceeds configured limit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '429':
           description: Provider concurrency limit or upstream rate limit
           content:

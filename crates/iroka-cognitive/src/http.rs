@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::{DefaultBodyLimit, State},
+    extract::{rejection::JsonRejection, DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -94,14 +94,28 @@ async fn health() -> Json<HealthResponse> {
 async fn assist(
     State(state): State<HttpState>,
     headers: HeaderMap,
-    Json(request): Json<AssistRequestV1>,
+    request: Result<Json<AssistRequestV1>, JsonRejection>,
 ) -> Result<Json<AssistResponseV1>, HttpError> {
+    let Json(request) = request.map_err(|rejection| {
+        let error = if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            BackendError::TooLarge
+        } else {
+            BackendError::InvalidRequest
+        };
+        HttpError(error)
+    })?;
     validate_assist_request(&request).map_err(HttpError)?;
     let bearer = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|v| !v.trim().is_empty())
+        .and_then(|value| {
+            let (scheme, token) = value.split_once(' ')?;
+            (scheme.eq_ignore_ascii_case("Bearer")
+                && !token.is_empty()
+                && token.len() <= 8 * 1_024
+                && !token.chars().any(char::is_whitespace))
+            .then_some(token)
+        })
         .ok_or(HttpError(BackendError::InvalidCredential))?;
     let bearer = bearer.to_owned();
     let request_id = header_value(&headers, "x-request-id")?;
@@ -130,7 +144,12 @@ fn header_value(headers: &HeaderMap, name: &'static str) -> Result<String, HttpE
     headers
         .get(name)
         .and_then(|v| v.to_str().ok())
-        .filter(|v| !v.trim().is_empty() && v.len() <= 128)
+        .filter(|v| {
+            !v.trim().is_empty()
+                && v.trim() == *v
+                && v.len() <= 128
+                && !v.chars().any(char::is_control)
+        })
         .map(str::to_owned)
         .ok_or(HttpError(BackendError::InvalidRequest))
 }
