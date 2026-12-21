@@ -286,7 +286,7 @@ mod tests {
         }
     }
 
-    fn verifier(signing: &SigningKey, ledger: MemoryLedger)
+    fn make_verifier(signing: &SigningKey, ledger: MemoryLedger)
         -> ProviderConsentVerifier<MemoryLedger>
     {
         ProviderConsentVerifier::new(
@@ -330,7 +330,7 @@ mod tests {
     #[test]
     fn verifies_signature_and_exact_scope_before_returning_opaque_proof() {
         let signing = SigningKey::from_bytes(&[41u8; 32]);
-        let verifier = verifier(&signing, MemoryLedger::default());
+        let verifier = make_verifier(&signing, MemoryLedger::default());
         let proof = verify(&verifier, &signed(&signing), "request:1").unwrap();
         assert_eq!(proof.principal_subject(), "principal:1");
         assert_eq!(proof.provider_id(), "provider:trusted");
@@ -384,11 +384,11 @@ mod tests {
 
         let mut revoked = MemoryLedger::default();
         revoked.revoked.insert("consent:1".into());
-        assert_eq!(verify(&verifier(&signing, revoked), &grant, "request:2"),
+        assert_eq!(verify(&make_verifier(&signing, revoked), &grant, "request:2"),
             Err(ConsentVerificationError::Revoked));
 
         let unavailable = MemoryLedger { unavailable: true, ..MemoryLedger::default() };
-        assert_eq!(verify(&verifier(&signing, unavailable), &grant, "request:3"),
+        assert_eq!(verify(&make_verifier(&signing, unavailable), &grant, "request:3"),
             Err(ConsentVerificationError::LedgerUnavailable));
     }
 
