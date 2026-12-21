@@ -12,6 +12,7 @@ on:
       - "crates/**"
       - "api/openapi/iroka-cognitive-v1.yaml"
       - "scripts/validate_iroka_cognitive_openapi.rb"
+      - ".github/workflows/rust-kernel.yml"
   workflow_dispatch:
     inputs:
       target_sha:
