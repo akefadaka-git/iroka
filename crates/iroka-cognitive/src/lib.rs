@@ -5,6 +5,7 @@
 //! Network transports are supplied by deployment adapters implementing ModelProvider.
 
 pub mod consent;
+pub mod consent_ledger;
 pub mod http;
 pub mod http_adapter;
 pub mod provider_registry;
