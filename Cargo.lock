@@ -431,6 +431,7 @@ name = "iroka-cognitive"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "ed25519-dalek",
  "iroka-kernel",
  "serde",
  "serde_json",
