@@ -129,7 +129,9 @@ impl<L: ConsentLedger> ProviderConsentVerifier<L> {
         for trusted in trusted_keys {
             if !valid_field(&trusted.key_id)
                 || trusted.not_before >= trusted.not_after
-                || keys.iter().any(|key: &ConsentKey| key.key_id == trusted.key_id)
+                || keys
+                    .iter()
+                    .any(|key: &ConsentKey| key.key_id == trusted.key_id)
             {
                 return Err(ConsentVerificationError::Malformed);
             }
@@ -247,12 +249,24 @@ pub struct VerifiedProviderConsent {
 }
 
 impl VerifiedProviderConsent {
-    pub fn consent_id(&self) -> &str { &self.consent_id }
-    pub fn principal_subject(&self) -> &str { &self.principal_subject }
-    pub fn provider_id(&self) -> &str { &self.provider_id }
-    pub fn capability(&self) -> &str { &self.capability }
-    pub fn resource(&self) -> &str { &self.resource }
-    pub fn expires_at(&self) -> u64 { self.expires_at }
+    pub fn consent_id(&self) -> &str {
+        &self.consent_id
+    }
+    pub fn principal_subject(&self) -> &str {
+        &self.principal_subject
+    }
+    pub fn provider_id(&self) -> &str {
+        &self.provider_id
+    }
+    pub fn capability(&self) -> &str {
+        &self.capability
+    }
+    pub fn resource(&self) -> &str {
+        &self.resource
+    }
+    pub fn expires_at(&self) -> u64 {
+        self.expires_at
+    }
 }
 
 #[cfg(test)]
@@ -270,7 +284,11 @@ mod tests {
 
     impl ConsentLedger for MemoryLedger {
         fn claim_if_active_once(
-            &self, id: &str, nonce: &str, request: &str, _now: u64,
+            &self,
+            id: &str,
+            nonce: &str,
+            request: &str,
+            _now: u64,
         ) -> Result<(), ConsentLedgerError> {
             if self.unavailable {
                 return Err(ConsentLedgerError::Unavailable);
@@ -286,9 +304,10 @@ mod tests {
         }
     }
 
-    fn make_verifier(signing: &SigningKey, ledger: MemoryLedger)
-        -> ProviderConsentVerifier<MemoryLedger>
-    {
+    fn make_verifier(
+        signing: &SigningKey,
+        ledger: MemoryLedger,
+    ) -> ProviderConsentVerifier<MemoryLedger> {
         ProviderConsentVerifier::new(
             vec![TrustedConsentKey {
                 key_id: "consent-key-1".into(),
@@ -297,7 +316,8 @@ mod tests {
                 not_after: 5_000,
             }],
             ledger,
-        ).unwrap()
+        )
+        .unwrap()
     }
 
     fn signed(signing: &SigningKey) -> SignedProviderConsent {
@@ -322,8 +342,13 @@ mod tests {
         request: &str,
     ) -> Result<VerifiedProviderConsent, ConsentVerificationError> {
         verifier.verify_and_claim(
-            grant, "principal:1", "provider:trusted", "study.exposition",
-            "sermon:1", request, 1_200,
+            grant,
+            "principal:1",
+            "provider:trusted",
+            "study.exposition",
+            "sermon:1",
+            request,
+            1_200,
         )
     }
 
@@ -344,19 +369,48 @@ mod tests {
         let signing = SigningKey::from_bytes(&[41u8; 32]);
         let verifier = verifier(&signing, MemoryLedger::default());
         let grant = signed(&signing);
-        assert_eq!(verifier.verify_and_claim(&grant, "principal:other",
-            "provider:trusted", "study.exposition", "sermon:1", "request:1", 1_200),
-            Err(ConsentVerificationError::WrongPrincipal));
-        assert_eq!(verifier.verify_and_claim(&grant, "principal:1",
-            "provider:other", "study.exposition", "sermon:1", "request:2", 1_200),
-            Err(ConsentVerificationError::WrongProvider));
-        assert_eq!(verifier.verify_and_claim(&grant, "principal:1",
-            "provider:trusted", "study.other", "sermon:1", "request:3", 1_200),
-            Err(ConsentVerificationError::WrongCapability));
+        assert_eq!(
+            verifier.verify_and_claim(
+                &grant,
+                "principal:other",
+                "provider:trusted",
+                "study.exposition",
+                "sermon:1",
+                "request:1",
+                1_200
+            ),
+            Err(ConsentVerificationError::WrongPrincipal)
+        );
+        assert_eq!(
+            verifier.verify_and_claim(
+                &grant,
+                "principal:1",
+                "provider:other",
+                "study.exposition",
+                "sermon:1",
+                "request:2",
+                1_200
+            ),
+            Err(ConsentVerificationError::WrongProvider)
+        );
+        assert_eq!(
+            verifier.verify_and_claim(
+                &grant,
+                "principal:1",
+                "provider:trusted",
+                "study.other",
+                "sermon:1",
+                "request:3",
+                1_200
+            ),
+            Err(ConsentVerificationError::WrongCapability)
+        );
         let mut other_resource = grant.clone();
         other_resource.payload.resource = "sermon:other".into();
-        assert_eq!(verify(&verifier, &other_resource, "request:4"),
-            Err(ConsentVerificationError::WrongResource));
+        assert_eq!(
+            verify(&verifier, &other_resource, "request:4"),
+            Err(ConsentVerificationError::WrongResource)
+        );
     }
 
     #[test]
@@ -365,12 +419,16 @@ mod tests {
         let verifier = verifier(&signing, MemoryLedger::default());
         let mut expired = signed(&signing);
         expired.payload.expires_at = 1_199;
-        assert_eq!(verify(&verifier, &expired, "request:1"),
-            Err(ConsentVerificationError::Expired));
+        assert_eq!(
+            verify(&verifier, &expired, "request:1"),
+            Err(ConsentVerificationError::Expired)
+        );
         let mut long = signed(&signing);
         long.payload.expires_at = long.payload.issued_at + MAX_CONSENT_TTL_SECS + 1;
-        assert_eq!(verify(&verifier, &long, "request:2"),
-            Err(ConsentVerificationError::ExcessiveLifetime));
+        assert_eq!(
+            verify(&verifier, &long, "request:2"),
+            Err(ConsentVerificationError::ExcessiveLifetime)
+        );
     }
 
     #[test]
@@ -379,17 +437,26 @@ mod tests {
         let grant = signed(&signing);
         let verifier = verifier(&signing, MemoryLedger::default());
         verify(&verifier, &grant, "request:1").unwrap();
-        assert_eq!(verify(&verifier, &grant, "request:1"),
-            Err(ConsentVerificationError::Replay));
+        assert_eq!(
+            verify(&verifier, &grant, "request:1"),
+            Err(ConsentVerificationError::Replay)
+        );
 
         let mut revoked = MemoryLedger::default();
         revoked.revoked.insert("consent:1".into());
-        assert_eq!(verify(&make_verifier(&signing, revoked), &grant, "request:2"),
-            Err(ConsentVerificationError::Revoked));
+        assert_eq!(
+            verify(&make_verifier(&signing, revoked), &grant, "request:2"),
+            Err(ConsentVerificationError::Revoked)
+        );
 
-        let unavailable = MemoryLedger { unavailable: true, ..MemoryLedger::default() };
-        assert_eq!(verify(&make_verifier(&signing, unavailable), &grant, "request:3"),
-            Err(ConsentVerificationError::LedgerUnavailable));
+        let unavailable = MemoryLedger {
+            unavailable: true,
+            ..MemoryLedger::default()
+        };
+        assert_eq!(
+            verify(&make_verifier(&signing, unavailable), &grant, "request:3"),
+            Err(ConsentVerificationError::LedgerUnavailable)
+        );
     }
 
     #[test]
@@ -398,11 +465,15 @@ mod tests {
         let verifier = verifier(&signing, MemoryLedger::default());
         let mut unknown = signed(&signing);
         unknown.payload.key_id = "unknown-key".into();
-        assert_eq!(verify(&verifier, &unknown, "request:1"),
-            Err(ConsentVerificationError::UnknownKey));
+        assert_eq!(
+            verify(&verifier, &unknown, "request:1"),
+            Err(ConsentVerificationError::UnknownKey)
+        );
         let mut tampered = signed(&signing);
         tampered.signature[0] ^= 0x80;
-        assert_eq!(verify(&verifier, &tampered, "request:2"),
-            Err(ConsentVerificationError::InvalidSignature));
+        assert_eq!(
+            verify(&verifier, &tampered, "request:2"),
+            Err(ConsentVerificationError::InvalidSignature)
+        );
     }
 }
