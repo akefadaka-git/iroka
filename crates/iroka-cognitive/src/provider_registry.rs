@@ -28,11 +28,21 @@ pub struct ProviderRegistration {
 }
 
 impl ProviderRegistration {
-    pub fn provider_id(&self) -> &str { &self.provider_id }
-    pub fn kind(&self) -> ProviderKind { self.kind }
-    pub fn model_ids(&self) -> &[String] { &self.model_ids }
-    pub fn capabilities(&self) -> &[String] { &self.capabilities }
-    pub fn maximum_classification(&self) -> DataClassification { self.maximum_classification }
+    pub fn provider_id(&self) -> &str {
+        &self.provider_id
+    }
+    pub fn kind(&self) -> ProviderKind {
+        self.kind
+    }
+    pub fn model_ids(&self) -> &[String] {
+        &self.model_ids
+    }
+    pub fn capabilities(&self) -> &[String] {
+        &self.capabilities
+    }
+    pub fn maximum_classification(&self) -> DataClassification {
+        self.maximum_classification
+    }
 }
 
 /// Immutable registry snapshot. A production constructor must receive entries
@@ -54,8 +64,14 @@ impl ProviderRegistry {
             if !valid_field(&registration.provider_id)
                 || registration.model_ids.is_empty()
                 || registration.capabilities.is_empty()
-                || registration.model_ids.iter().any(|value| !valid_field(value))
-                || registration.capabilities.iter().any(|value| !valid_field(value))
+                || registration
+                    .model_ids
+                    .iter()
+                    .any(|value| !valid_field(value))
+                || registration
+                    .capabilities
+                    .iter()
+                    .any(|value| !valid_field(value))
                 || has_duplicates(&registration.model_ids)
                 || has_duplicates(&registration.capabilities)
                 || registrations[..index]
@@ -89,10 +105,18 @@ impl ProviderRegistry {
         if registration.kind != provider.kind() {
             return Err(ProviderRegistryError::ProviderIdentityMismatch);
         }
-        if !registration.model_ids.iter().any(|id| id == provider.model_id()) {
+        if !registration
+            .model_ids
+            .iter()
+            .any(|id| id == provider.model_id())
+        {
             return Err(ProviderRegistryError::ModelNotRegistered);
         }
-        if !registration.capabilities.iter().any(|item| item == capability) {
+        if !registration
+            .capabilities
+            .iter()
+            .any(|item| item == capability)
+        {
             return Err(ProviderRegistryError::CapabilityNotRegistered);
         }
         if classification_rank(classification)
@@ -105,15 +129,14 @@ impl ProviderRegistry {
 }
 
 fn valid_field(value: &str) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= 512
-        && !value.chars().any(char::is_control)
+    !value.trim().is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
 }
 
 fn has_duplicates(values: &[String]) -> bool {
-    values.iter().enumerate().any(|(index, value)| {
-        values[..index].iter().any(|previous| previous == value)
-    })
+    values
+        .iter()
+        .enumerate()
+        .any(|(index, value)| values[..index].iter().any(|previous| previous == value))
 }
 
 fn classification_rank(classification: DataClassification) -> u8 {
@@ -136,10 +159,19 @@ mod tests {
     }
 
     impl ModelProvider for TestProvider {
-        fn provider_id(&self) -> &str { self.id }
-        fn model_id(&self) -> &str { self.model }
-        fn kind(&self) -> ProviderKind { self.kind }
-        fn complete(&self, _: &crate::ModelRequest) -> Result<crate::ModelResponse, crate::ProviderFailure> {
+        fn provider_id(&self) -> &str {
+            self.id
+        }
+        fn model_id(&self) -> &str {
+            self.model
+        }
+        fn kind(&self) -> ProviderKind {
+            self.kind
+        }
+        fn complete(
+            &self,
+            _: &crate::ModelRequest,
+        ) -> Result<crate::ModelResponse, crate::ProviderFailure> {
             Err(crate::ProviderFailure::Unavailable)
         }
     }
@@ -156,42 +188,70 @@ mod tests {
 
     #[test]
     fn resolves_only_exact_registered_provider_model_and_capability() {
-        let registry = ProviderRegistry::new(vec![
-            registration(ProviderKind::Local, DataClassification::Confidential)
-        ]).unwrap();
+        let registry = ProviderRegistry::new(vec![registration(
+            ProviderKind::Local,
+            DataClassification::Confidential,
+        )])
+        .unwrap();
         let provider = TestProvider {
-            id: "provider:local", model: "model:1", kind: ProviderKind::Local
+            id: "provider:local",
+            model: "model:1",
+            kind: ProviderKind::Local,
         };
-        assert!(registry.resolve(&provider, "study.exposition", DataClassification::Internal).is_ok());
-        assert_eq!(registry.resolve(&provider, "study.other", DataClassification::Internal),
-            Err(ProviderRegistryError::CapabilityNotRegistered));
+        assert!(registry
+            .resolve(&provider, "study.exposition", DataClassification::Internal)
+            .is_ok());
+        assert_eq!(
+            registry.resolve(&provider, "study.other", DataClassification::Internal),
+            Err(ProviderRegistryError::CapabilityNotRegistered)
+        );
     }
 
     #[test]
     fn rejects_identity_model_and_classification_mismatches() {
-        let registry = ProviderRegistry::new(vec![
-            registration(ProviderKind::Local, DataClassification::Internal)
-        ]).unwrap();
+        let registry = ProviderRegistry::new(vec![registration(
+            ProviderKind::Local,
+            DataClassification::Internal,
+        )])
+        .unwrap();
         let unknown = TestProvider {
-            id: "provider:unknown", model: "model:1", kind: ProviderKind::Local
+            id: "provider:unknown",
+            model: "model:1",
+            kind: ProviderKind::Local,
         };
-        assert_eq!(registry.resolve(&unknown, "study.exposition", DataClassification::Public),
-            Err(ProviderRegistryError::UnknownProvider));
+        assert_eq!(
+            registry.resolve(&unknown, "study.exposition", DataClassification::Public),
+            Err(ProviderRegistryError::UnknownProvider)
+        );
         let wrong_kind = TestProvider {
-            id: "provider:local", model: "model:1", kind: ProviderKind::External
+            id: "provider:local",
+            model: "model:1",
+            kind: ProviderKind::External,
         };
-        assert_eq!(registry.resolve(&wrong_kind, "study.exposition", DataClassification::Public),
-            Err(ProviderRegistryError::ProviderIdentityMismatch));
+        assert_eq!(
+            registry.resolve(&wrong_kind, "study.exposition", DataClassification::Public),
+            Err(ProviderRegistryError::ProviderIdentityMismatch)
+        );
         let wrong_model = TestProvider {
-            id: "provider:local", model: "model:other", kind: ProviderKind::Local
+            id: "provider:local",
+            model: "model:other",
+            kind: ProviderKind::Local,
         };
-        assert_eq!(registry.resolve(&wrong_model, "study.exposition", DataClassification::Public),
-            Err(ProviderRegistryError::ModelNotRegistered));
+        assert_eq!(
+            registry.resolve(&wrong_model, "study.exposition", DataClassification::Public),
+            Err(ProviderRegistryError::ModelNotRegistered)
+        );
         let confidential = TestProvider {
             id: "provider:local", model: "model:1", kind: ProviderKind::Local
         };
-        assert_eq!(registry.resolve(&confidential, "study.exposition", DataClassification::Confidential),
-            Err(ProviderRegistryError::ClassificationNotPermitted));
+        assert_eq!(
+            registry.resolve(
+                &confidential,
+                "study.exposition",
+                DataClassification::Confidential
+            ),
+            Err(ProviderRegistryError::ClassificationNotPermitted)
+        );
     }
 
     #[test]
@@ -199,7 +259,8 @@ mod tests {
         assert_eq!(
             ProviderRegistry::new(vec![
                 registration(ProviderKind::External, DataClassification::Confidential)
-            ]).err(),
+            )])
+            .err(),
             Some(ProviderRegistryError::InvalidRegistration)
         );
     }
