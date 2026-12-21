@@ -1173,9 +1173,16 @@ mod tests {
     #[test]
     fn rejects_oversized_direct_runtime_identifiers_before_authentication() {
         let auth = TestAuthenticator;
-        let governance = TestGovernance { outcome: GovernanceOutcome::Allow };
+        let governance = TestGovernance {
+            outcome: GovernanceOutcome::Allow,
+        };
         let audit = TestAudit::default();
-        let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
+        let runtime = CognitiveRuntime {
+            authenticator: &auth,
+            governance: &governance,
+            audit: &audit,
+            expected_audience: "iroka-app",
+        };
         let provider = TestProvider {
             kind: ProviderKind::Local,
             calls: std::cell::Cell::new(0),
