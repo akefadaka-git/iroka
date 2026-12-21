@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 iroka-kernel = { path = "../iroka-kernel" }
+ed25519-dalek = { version = "=2.1.1", default-features = false, features = ["std"] }
 sha2 = "=0.10.9"
 axum = { version = "0.7", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
