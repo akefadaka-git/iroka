@@ -683,6 +683,36 @@ mod tests {
         }
     }
 
+    struct InvalidCitationProvider;
+    impl ModelProvider for InvalidCitationProvider {
+        fn provider_id(&self) -> &str { "invalid-citation-provider" }
+        fn model_id(&self) -> &str { "test-model" }
+        fn kind(&self) -> ProviderKind { ProviderKind::Local }
+        fn complete(&self, _request: &ModelRequest) -> Result<ModelResponse, ProviderFailure> {
+            Ok(ModelResponse {
+                provider_id: self.provider_id().into(),
+                model_id: self.model_id().into(),
+                content: "safe-sized draft".into(),
+                citations: vec![ProviderCitation {
+                    source_id: "source:1".into(),
+                    locator: "L".repeat(MAX_CITATION_LOCATOR_BYTES + 1),
+                    excerpt: None,
+                    verification: CitationVerification::Unverified,
+                }],
+            })
+        }
+    }
+
+    struct FailingProvider(ProviderFailure);
+    impl ModelProvider for FailingProvider {
+        fn provider_id(&self) -> &str { "failing-provider" }
+        fn model_id(&self) -> &str { "test-model" }
+        fn kind(&self) -> ProviderKind { ProviderKind::Local }
+        fn complete(&self, _request: &ModelRequest) -> Result<ModelResponse, ProviderFailure> {
+            Err(self.0)
+        }
+    }
+
     struct OversizedProvider;
     impl ModelProvider for OversizedProvider {
         fn provider_id(&self) -> &str {
@@ -843,6 +873,37 @@ mod tests {
                 Err(expected)
             );
             assert_eq!(provider.calls.get(), 0);
+        }
+    }
+
+    #[test]
+    fn rejects_oversized_provider_citation_fields_and_audits_failure() {
+        let auth = TestAuthenticator;
+        let governance = TestGovernance { outcome: GovernanceOutcome::Allow };
+        let audit = TestAudit::default();
+        let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
+        assert_eq!(runtime.run(&request(DataClassification::Public), &InvalidCitationProvider, None), Err(RuntimeError::InvalidProviderResponse));
+        assert_eq!(audit.0.borrow().last().unwrap().phase, RuntimeAuditPhase::ProviderFailed);
+    }
+
+    #[test]
+    fn maps_each_provider_failure_and_records_provider_failed_phase() {
+        let cases = [
+            (ProviderFailure::Timeout, RuntimeError::ProviderTimeout),
+            (ProviderFailure::Unavailable, RuntimeError::ProviderUnavailable),
+            (ProviderFailure::InvalidResponse, RuntimeError::InvalidProviderResponse),
+            (ProviderFailure::RateLimited, RuntimeError::ProviderRateLimited),
+        ];
+        for (failure, expected) in cases {
+            let auth = TestAuthenticator;
+            let governance = TestGovernance { outcome: GovernanceOutcome::Allow };
+            let audit = TestAudit::default();
+            let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
+            assert_eq!(runtime.run(&request(DataClassification::Internal), &FailingProvider(failure), None), Err(expected));
+            let events = audit.0.borrow();
+            assert_eq!(events.iter().map(|event| event.phase).collect::<Vec<_>>(), vec![RuntimeAuditPhase::RequestAccepted, RuntimeAuditPhase::ProviderFailed]);
+            assert_eq!(events[0].request_id, events[1].request_id);
+            assert_eq!(events[0].correlation_id, events[1].correlation_id);
         }
     }
 
