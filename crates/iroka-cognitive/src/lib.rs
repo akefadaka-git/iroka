@@ -653,6 +653,23 @@ mod tests {
         }
     }
 
+    struct FailingAudit {
+        calls: std::cell::Cell<usize>,
+        fail_on: usize,
+        events: std::cell::RefCell<Vec<RuntimeAuditEvent>>,
+    }
+    impl RuntimeAudit for FailingAudit {
+        fn append(&self, event: &RuntimeAuditEvent) -> Result<(), RuntimeAuditError> {
+            let call = self.calls.get() + 1;
+            self.calls.set(call);
+            if call == self.fail_on {
+                return Err(RuntimeAuditError::Unavailable);
+            }
+            self.events.borrow_mut().push(event.clone());
+            Ok(())
+        }
+    }
+
     struct TestProvider {
         kind: ProviderKind,
         calls: std::cell::Cell<u32>,
@@ -873,6 +890,24 @@ mod tests {
                 Err(expected)
             );
             assert_eq!(provider.calls.get(), 0);
+        }
+    }
+
+    #[test]
+    fn audit_failure_blocks_provider_or_suppresses_uncommitted_result() {
+        for (fail_on, expected_calls, expected_events) in [(1, 0, 0), (2, 1, 1)] {
+            let auth = TestAuthenticator;
+            let governance = TestGovernance { outcome: GovernanceOutcome::Allow };
+            let audit = FailingAudit {
+                calls: std::cell::Cell::new(0),
+                fail_on,
+                events: std::cell::RefCell::new(Vec::new()),
+            };
+            let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
+            let provider = TestProvider { kind: ProviderKind::Local, calls: std::cell::Cell::new(0) };
+            assert_eq!(runtime.run(&request(DataClassification::Public), &provider, None), Err(RuntimeError::AuditUnavailable));
+            assert_eq!(provider.calls.get(), expected_calls);
+            assert_eq!(audit.events.borrow().len(), expected_events);
         }
     }
 
