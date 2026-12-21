@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn rejects_expired_consent_and_excessive_lifetime() {
         let signing = SigningKey::from_bytes(&[41u8; 32]);
-        let verifier = verifier(&signing, MemoryLedger::default());
+        let verifier = make_verifier(&signing, MemoryLedger::default());
         let mut expired = signed(&signing);
         expired.payload.expires_at = 1_199;
         assert_eq!(
@@ -439,7 +439,7 @@ mod tests {
     fn rejects_replay_revocation_and_ledger_unavailability() {
         let signing = SigningKey::from_bytes(&[41u8; 32]);
         let grant = signed(&signing);
-        let verifier = verifier(&signing, MemoryLedger::default());
+        let verifier = make_verifier(&signing, MemoryLedger::default());
         verify(&verifier, &grant, "request:1").unwrap();
         assert_eq!(
             verify(&verifier, &grant, "request:1"),
@@ -466,7 +466,7 @@ mod tests {
     #[test]
     fn rejects_unknown_key_and_invalid_signature() {
         let signing = SigningKey::from_bytes(&[41u8; 32]);
-        let verifier = verifier(&signing, MemoryLedger::default());
+        let verifier = make_verifier(&signing, MemoryLedger::default());
         let mut unknown = signed(&signing);
         unknown.payload.key_id = "unknown-key".into();
         assert_eq!(
