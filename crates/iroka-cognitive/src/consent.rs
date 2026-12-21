@@ -87,8 +87,13 @@ pub enum ConsentStoreError {
 }
 
 /// Must read authoritative revocation state and fail closed on unavailable state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsentRevocationError {
+    Unavailable,
+}
+
 pub trait ConsentRevocationChecker: Send + Sync {
-    fn consent_revoked(&self, consent_id: &str) -> Result<bool, ()>;
+    fn consent_revoked(&self, consent_id: &str) -> Result<bool, ConsentRevocationError>;
 }
 
 /// Implementations must atomically claim (consent_id, nonce, request_id).
@@ -280,8 +285,8 @@ mod tests {
         unavailable: bool,
     }
     impl ConsentRevocationChecker for Revocations {
-        fn consent_revoked(&self, id: &str) -> Result<bool, ()> {
-            if self.unavailable { return Err(()); }
+        fn consent_revoked(&self, id: &str) -> Result<bool, ConsentRevocationError> {
+            if self.unavailable { return Err(ConsentRevocationError::Unavailable); }
             Ok(self.ids.contains(id))
         }
     }
