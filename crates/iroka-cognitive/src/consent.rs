@@ -82,6 +82,8 @@ pub enum ConsentVerificationError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsentLedgerError {
+    UnknownConsent,
+    Expired,
     Revoked,
     Replay,
     Unavailable,
@@ -215,6 +217,8 @@ impl<L: ConsentLedger> ProviderConsentVerifier<L> {
         self.ledger
             .claim_if_active_once(&payload.consent_id, &payload.nonce, request_id, now)
             .map_err(|error| match error {
+                ConsentLedgerError::UnknownConsent => ConsentVerificationError::LedgerUnavailable,
+                ConsentLedgerError::Expired => ConsentVerificationError::Expired,
                 ConsentLedgerError::Revoked => ConsentVerificationError::Revoked,
                 ConsentLedgerError::Replay => ConsentVerificationError::Replay,
                 ConsentLedgerError::Unavailable => ConsentVerificationError::LedgerUnavailable,
@@ -367,7 +371,7 @@ mod tests {
     #[test]
     fn rejects_wrong_principal_provider_capability_and_resource() {
         let signing = SigningKey::from_bytes(&[41u8; 32]);
-        let verifier = verifier(&signing, MemoryLedger::default());
+        let verifier = make_verifier(&signing, MemoryLedger::default());
         let grant = signed(&signing);
         assert_eq!(
             verifier.verify_and_claim(
