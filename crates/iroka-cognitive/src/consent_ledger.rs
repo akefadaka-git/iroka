@@ -28,6 +28,9 @@ impl SqliteConsentLedger {
 
     fn initialize(connection: Connection) -> Result<Self, ConsentLedgerError> {
         connection
+            .busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|_| ConsentLedgerError::Unavailable)?;
+        connection
             .execute_batch(
                 "PRAGMA foreign_keys = ON;
                  PRAGMA journal_mode = WAL;
@@ -281,6 +284,53 @@ mod tests {
             ledger.claim_if_active_once("consent:expired", "nonce", "request", 100),
             Err(ConsentLedgerError::Expired)
         );
+    }
+
+    #[test]
+    fn concurrent_connections_allow_only_one_claim_for_a_nonce() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let path = temporary_database_path();
+        let first = Arc::new(SqliteConsentLedger::open(&path).unwrap());
+        first
+            .register_issued_consent("consent:race", 2_000, 1_000)
+            .unwrap();
+        let second = Arc::new(SqliteConsentLedger::open(&path).unwrap());
+        let barrier = Arc::new(Barrier::new(2));
+
+        let left = {
+            let ledger = Arc::clone(&first);
+            let barrier = Arc::clone(&barrier);
+            thread::spawn(move || {
+                barrier.wait();
+                ledger.claim_if_active_once("consent:race", "nonce:race", "request:left", 1_200)
+            })
+        };
+        let right = {
+            let ledger = Arc::clone(&second);
+            let barrier = Arc::clone(&barrier);
+            thread::spawn(move || {
+                barrier.wait();
+                ledger.claim_if_active_once("consent:race", "nonce:race", "request:right", 1_200)
+            })
+        };
+
+        let results = [left.join().unwrap(), right.join().unwrap()];
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| **result == Err(ConsentLedgerError::Replay))
+                .count(),
+            1
+        );
+
+        drop(second);
+        drop(first);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
     }
 
     #[test]
