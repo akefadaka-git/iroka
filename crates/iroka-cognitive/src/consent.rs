@@ -207,7 +207,11 @@ impl<L: ConsentLedger> ProviderConsentVerifier<L> {
             .iter()
             .find(|key| key.key_id == payload.key_id)
             .ok_or(ConsentVerificationError::UnknownKey)?;
-        if now < key.not_before || now >= key.not_after {
+        if now < key.not_before
+            || now >= key.not_after
+            || payload.issued_at < key.not_before
+            || payload.issued_at >= key.not_after
+        {
             return Err(ConsentVerificationError::KeyOutsideValidity);
         }
         let signature = Signature::from_bytes(&signed.signature);
@@ -414,6 +418,20 @@ mod tests {
         assert_eq!(
             verify(&verifier, &other_resource, "request:4"),
             Err(ConsentVerificationError::WrongResource)
+        );
+    }
+
+    #[test]
+    fn rejects_consent_signed_before_trusted_key_becomes_valid() {
+        let signing = SigningKey::from_bytes(&[41u8; 32]);
+        let verifier = make_verifier(&signing, MemoryLedger::default());
+        let mut grant = signed(&signing);
+        grant.payload.issued_at = 800;
+        grant.signature = signing.sign(&grant.payload.signing_bytes()).to_bytes();
+
+        assert_eq!(
+            verify(&verifier, &grant, "request:before-key-validity"),
+            Err(ConsentVerificationError::KeyOutsideValidity)
         );
     }
 
