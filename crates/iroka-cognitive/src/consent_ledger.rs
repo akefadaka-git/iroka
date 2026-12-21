@@ -46,8 +46,8 @@ impl SqliteConsentLedger {
     }
 
     pub fn open_in_memory() -> Result<Self, ConsentLedgerError> {
-        let connection = Connection::open_in_memory()
-            .map_err(|_| ConsentLedgerError::Unavailable)?;
+        let connection =
+            Connection::open_in_memory().map_err(|_| ConsentLedgerError::Unavailable)?;
         Self::initialize(connection)
     }
 
@@ -96,10 +96,9 @@ impl SqliteConsentLedger {
         if !valid_identifier(consent_id) || expires_at <= registered_at {
             return Err(ConsentLedgerError::Unavailable);
         }
-        let expires_at = i64::try_from(expires_at)
-            .map_err(|_| ConsentLedgerError::Unavailable)?;
-        let registered_at = i64::try_from(registered_at)
-            .map_err(|_| ConsentLedgerError::Unavailable)?;
+        let expires_at = i64::try_from(expires_at).map_err(|_| ConsentLedgerError::Unavailable)?;
+        let registered_at =
+            i64::try_from(registered_at).map_err(|_| ConsentLedgerError::Unavailable)?;
         let connection = self
             .connection
             .lock()
@@ -121,8 +120,7 @@ impl SqliteConsentLedger {
         consent_id: &str,
         revoked_at: u64,
     ) -> Result<(), ConsentLedgerError> {
-        let revoked_at =
-            i64::try_from(revoked_at).map_err(|_| ConsentLedgerError::Unavailable)?;
+        let revoked_at = i64::try_from(revoked_at).map_err(|_| ConsentLedgerError::Unavailable)?;
         let mut connection = self
             .connection
             .lock()
@@ -218,9 +216,7 @@ impl ConsentLedger for SqliteConsentLedger {
 }
 
 fn valid_identifier(value: &str) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= 512
-        && !value.chars().any(char::is_control)
+    !value.trim().is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
 }
 
 fn map_insert_error(error: rusqlite::Error) -> ConsentLedgerError {
@@ -264,12 +260,7 @@ mod tests {
         {
             let ledger = SqliteConsentLedger::open(&path).unwrap();
             assert_eq!(
-                ledger.claim_if_active_once(
-                    "consent:durable",
-                    "nonce:one",
-                    "request:two",
-                    1_300
-                ),
+                ledger.claim_if_active_once("consent:durable", "nonce:one", "request:two", 1_300),
                 Err(ConsentLedgerError::Replay)
             );
             ledger.revoke_consent("consent:durable", 1_400).unwrap();
@@ -277,12 +268,7 @@ mod tests {
         {
             let ledger = SqliteConsentLedger::open(&path).unwrap();
             assert_eq!(
-                ledger.claim_if_active_once(
-                    "consent:durable",
-                    "nonce:two",
-                    "request:three",
-                    1_500
-                ),
+                ledger.claim_if_active_once("consent:durable", "nonce:two", "request:three", 1_500),
                 Err(ConsentLedgerError::Revoked)
             );
         }
