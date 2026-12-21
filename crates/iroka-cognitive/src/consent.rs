@@ -106,6 +106,7 @@ pub trait ConsentReplayStore: Send + Sync {
 
 #[derive(Debug, Clone)]
 struct ConsentKey {
+    key_id: String,
     key: VerifyingKey,
     not_before: u64,
     not_after: u64,
@@ -132,29 +133,21 @@ impl<R: ConsentRevocationChecker, S: ConsentReplayStore> ProviderConsentVerifier
         for trusted in trusted_keys {
             if !valid_field(&trusted.key_id)
                 || trusted.not_before >= trusted.not_after
-                || keys.iter().any(|key: &ConsentKey| {
-                    // Duplicate IDs are rejected rather than relying on ordering.
-                    let _ = key;
-                    false
-                })
+                || keys.iter().any(|key: &ConsentKey| key.key_id == trusted.key_id)
             {
                 return Err(ConsentVerificationError::Malformed);
             }
             let key = VerifyingKey::from_bytes(&trusted.public_key)
                 .map_err(|_| ConsentVerificationError::Malformed)?;
             keys.push(ConsentKey {
+                key_id: trusted.key_id,
                 key,
                 not_before: trusted.not_before,
                 not_after: trusted.not_after,
             });
         }
-        // Keep the IDs alongside the key records to make lookup exact.
         Ok(Self {
-            keys: keys
-                .into_iter()
-                .zip(trusted_keys_for_ids_placeholder())
-                .map(|(key, _)| key)
-                .collect(),
+            keys,
             revocations,
             replay_store,
         })
@@ -215,12 +208,11 @@ impl<R: ConsentRevocationChecker, S: ConsentReplayStore> ProviderConsentVerifier
         let key = self
             .keys
             .iter()
-            .find(|key| {
-                key.not_before <= now
-                    && now < key.not_after
-                    && payload.key_id == key_id_for_key(key, &self.keys, &payload.key_id)
-            })
+            .find(|key| key.key_id == payload.key_id)
             .ok_or(ConsentVerificationError::UnknownKey)?;
+        if now < key.not_before || now >= key.not_after {
+            return Err(ConsentVerificationError::KeyOutsideValidity);
+        }
         let signature = Signature::from_bytes(&signed.signature);
         key.key
             .verify(&payload.signing_bytes(), &signature)
@@ -255,8 +247,8 @@ fn valid_field(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
-/// Opaque proof that a signature, scope, validity, revocation and replay claim
-/// all passed. Fields are private so callers cannot manufacture verified consent.
+/// Opaque proof that signature, scope, validity, revocation and replay checks passed.
+/// Fields are private so callers cannot manufacture verified consent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedProviderConsent {
     consent_id: String,
@@ -274,4 +266,145 @@ impl VerifiedProviderConsent {
     pub fn capability(&self) -> &str { &self.capability }
     pub fn resource(&self) -> &str { &self.resource }
     pub fn expires_at(&self) -> u64 { self.expires_at }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::{collections::HashSet, sync::Mutex};
+
+    #[derive(Default)]
+    struct Revocations {
+        ids: HashSet<String>,
+        unavailable: bool,
+    }
+    impl ConsentRevocationChecker for Revocations {
+        fn consent_revoked(&self, id: &str) -> Result<bool, ()> {
+            if self.unavailable { return Err(()); }
+            Ok(self.ids.contains(id))
+        }
+    }
+
+    #[derive(Default)]
+    struct ReplayStore(Mutex<HashSet<(String, String, String)>>);
+    impl ConsentReplayStore for ReplayStore {
+        fn claim_once(&self, id: &str, nonce: &str, request: &str, _: u64)
+            -> Result<(), ConsentStoreError>
+        {
+            let key = (id.to_owned(), nonce.to_owned(), request.to_owned());
+            if !self.0.lock().unwrap().insert(key) {
+                return Err(ConsentStoreError::Replay);
+            }
+            Ok(())
+        }
+    }
+
+    fn fixture() -> (SigningKey, ProviderConsentVerifier<Revocations, ReplayStore>) {
+        let signing = SigningKey::from_bytes(&[41u8; 32]);
+        let verifier = ProviderConsentVerifier::new(
+            vec![TrustedConsentKey {
+                key_id: "consent-key-1".into(),
+                public_key: signing.verifying_key().to_bytes(),
+                not_before: 900,
+                not_after: 5_000,
+            }],
+            Revocations::default(),
+            ReplayStore::default(),
+        ).unwrap();
+        (signing, verifier)
+    }
+
+    fn signed(signing: &SigningKey) -> SignedProviderConsent {
+        let payload = ProviderConsentPayload {
+            consent_id: "consent:1".into(),
+            principal_subject: "principal:1".into(),
+            provider_id: "provider:trusted".into(),
+            capability: "study.exposition".into(),
+            resource: "sermon:1".into(),
+            issued_at: 1_000,
+            expires_at: 2_000,
+            nonce: "nonce:1".into(),
+            key_id: "consent-key-1".into(),
+        };
+        let signature = signing.sign(&payload.signing_bytes()).to_bytes();
+        SignedProviderConsent { payload, signature }
+    }
+
+    fn verify(verifier: &ProviderConsentVerifier<Revocations, ReplayStore>,
+        signed: &SignedProviderConsent, request: &str) -> Result<VerifiedProviderConsent, ConsentVerificationError>
+    {
+        verifier.verify_and_claim(signed, "principal:1", "provider:trusted",
+            "study.exposition", "sermon:1", request, 1_200)
+    }
+
+    #[test]
+    fn verifies_signature_and_exact_scope_before_returning_opaque_proof() {
+        let (signing, verifier) = fixture();
+        let result = verify(&verifier, &signed(&signing), "request:1").unwrap();
+        assert_eq!(result.principal_subject(), "principal:1");
+        assert_eq!(result.provider_id(), "provider:trusted");
+        assert_eq!(result.capability(), "study.exposition");
+        assert_eq!(result.resource(), "sermon:1");
+        assert_eq!(result.expires_at(), 2_000);
+    }
+
+    #[test]
+    fn rejects_tampered_payload_and_scope_mismatch() {
+        let (signing, verifier) = fixture();
+        let mut altered = signed(&signing);
+        altered.payload.resource = "sermon:other".into();
+        assert_eq!(verify(&verifier, &altered, "request:1"),
+            Err(ConsentVerificationError::WrongResource));
+        let valid = signed(&signing);
+        assert_eq!(verifier.verify_and_claim(&valid, "principal:other",
+            "provider:trusted", "study.exposition", "sermon:1", "request:2", 1_200),
+            Err(ConsentVerificationError::WrongPrincipal));
+    }
+
+    #[test]
+    fn rejects_expired_consent_and_excessive_lifetime() {
+        let (signing, verifier) = fixture();
+        let mut expired = signed(&signing);
+        expired.payload.expires_at = 1_199;
+        assert_eq!(verify(&verifier, &expired, "request:1"),
+            Err(ConsentVerificationError::Expired));
+        let mut long = signed(&signing);
+        long.payload.expires_at = long.payload.issued_at + MAX_CONSENT_TTL_SECS + 1;
+        assert_eq!(verify(&verifier, &long, "request:2"),
+            Err(ConsentVerificationError::ExcessiveLifetime));
+    }
+
+    #[test]
+    fn rejects_replay_and_revocation_store_failure() {
+        let (signing, verifier) = fixture();
+        let grant = signed(&signing);
+        verify(&verifier, &grant, "request:1").unwrap();
+        assert_eq!(verify(&verifier, &grant, "request:1"),
+            Err(ConsentVerificationError::Replay));
+        let unavailable = ProviderConsentVerifier::new(
+            vec![TrustedConsentKey {
+                key_id: "consent-key-1".into(),
+                public_key: signing.verifying_key().to_bytes(),
+                not_before: 900, not_after: 5_000,
+            }],
+            Revocations { ids: HashSet::new(), unavailable: true },
+            ReplayStore::default(),
+        ).unwrap();
+        assert_eq!(verify(&unavailable, &grant, "request:2"),
+            Err(ConsentVerificationError::RevocationUnavailable));
+    }
+
+    #[test]
+    fn rejects_unknown_key_and_invalid_signature() {
+        let (signing, verifier) = fixture();
+        let mut grant = signed(&signing);
+        grant.payload.key_id = "unknown-key".into();
+        assert_eq!(verify(&verifier, &grant, "request:1"),
+            Err(ConsentVerificationError::UnknownKey));
+        let mut tampered = signed(&signing);
+        tampered.signature[0] ^= 0x80;
+        assert_eq!(verify(&verifier, &tampered, "request:2"),
+            Err(ConsentVerificationError::InvalidSignature));
+    }
 }
