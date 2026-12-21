@@ -15,7 +15,6 @@ use iroka_kernel::{
     SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
 };
 
-const MAX_PROMPT_BYTES: usize = 32 * 1024;
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
