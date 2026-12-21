@@ -16,6 +16,11 @@ use iroka_kernel::{
 };
 
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 64 * 1024;
+const MAX_RUNTIME_ID_BYTES: usize = 128;
+const MAX_CITATIONS: usize = 32;
+const MAX_CITATION_SOURCE_BYTES: usize = 512;
+const MAX_CITATION_LOCATOR_BYTES: usize = 8 * 1_024;
+const MAX_CITATION_EXCERPT_BYTES: usize = 8 * 1_024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DataClassification {
@@ -305,7 +310,22 @@ fn valid_runtime_text(value: &str, max_chars: usize, max_bytes: usize, allow_pro
         && value.chars().count() <= max_chars
         && value.len() <= max_bytes
         && !value.chars().any(|ch| {
-            ch.is_control() && !(allow_prompt_whitespace && matches!(ch, '\\n' | '\\r' | '\\t'))
+            ch.is_control() && !(allow_prompt_whitespace && matches!(ch, '\n' | '\r' | '\t'))
+        })
+}
+
+fn bounded_audit_id(value: &str) -> String {
+    value.chars().take(MAX_RUNTIME_ID_BYTES).collect()
+}
+
+fn valid_provider_citations(citations: &[ProviderCitation]) -> bool {
+    citations.len() <= MAX_CITATIONS
+        && citations.iter().all(|citation| {
+            valid_runtime_text(&citation.source_id, MAX_CITATION_SOURCE_BYTES, MAX_CITATION_SOURCE_BYTES, false)
+                && valid_runtime_text(&citation.locator, MAX_CITATION_LOCATOR_BYTES, MAX_CITATION_LOCATOR_BYTES, false)
+                && citation.excerpt.as_ref().is_none_or(|excerpt| {
+                    valid_runtime_text(excerpt, MAX_CITATION_EXCERPT_BYTES, MAX_CITATION_EXCERPT_BYTES, true)
+                })
         })
 }
 
@@ -320,8 +340,8 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
     ) -> Result<(), RuntimeError> {
         self.audit
             .append(&RuntimeAuditEvent {
-                request_id: request.request_id.clone(),
-                correlation_id: request.correlation_id.clone(),
+                request_id: bounded_audit_id(&request.request_id),
+                correlation_id: bounded_audit_id(&request.correlation_id),
                 principal_subject: principal_subject.to_owned(),
                 provider_id: provider.provider_id().to_owned(),
                 model_id: provider.model_id().to_owned(),
@@ -365,14 +385,16 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
         provider: &P,
         approval: Option<&SignedOwnerApproval>,
     ) -> Result<RuntimeResult, RuntimeError> {
-        if request.request_id.trim().is_empty()
-            || request.correlation_id.trim().is_empty()
+        if !valid_runtime_text(&request.request_id, MAX_RUNTIME_ID_BYTES, MAX_RUNTIME_ID_BYTES, false)
+            || !valid_runtime_text(&request.correlation_id, MAX_RUNTIME_ID_BYTES, MAX_RUNTIME_ID_BYTES, false)
+            || !valid_runtime_text(provider.provider_id(), 128, 512, false)
+            || !valid_runtime_text(provider.model_id(), 128, 512, false)
+            || request.consent.as_ref().is_some_and(|consent| !valid_runtime_text(&consent.consent_record_id, MAX_RUNTIME_ID_BYTES, MAX_RUNTIME_ID_BYTES, false))
             || !valid_runtime_text(&request.capability, 128, 512, false)
             || !valid_runtime_text(&request.resource, 512, 2_048, false)
             || request.audience != self.expected_audience
             || !valid_runtime_text(&request.prompt, 8_192, 24 * 1_024, true)
-            || provider.provider_id().trim().is_empty()
-            || provider.model_id().trim().is_empty()
+
         {
             self.append_unverified_rejection(request, provider, "unverified")?;
             return Err(RuntimeError::MalformedRequest);
@@ -498,6 +520,7 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
         if response.provider_id != provider.provider_id()
             || response.model_id != provider.model_id()
             || response.content.trim().is_empty()
+            || !valid_provider_citations(&response.citations)
         {
             self.append_audit_event(
                 request,
@@ -946,6 +969,23 @@ mod tests {
             Err(RuntimeError::MalformedRequest)
         );
         assert_eq!(provider.calls.get(), 0);
+    }
+
+    #[test]
+    fn rejects_oversized_direct_runtime_identifiers_before_authentication() {
+        let auth = TestAuthenticator;
+        let governance = TestGovernance { outcome: GovernanceOutcome::Allow };
+        let audit = TestAudit::default();
+        let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
+        let provider = TestProvider { kind: ProviderKind::Local, calls: std::cell::Cell::new(0) };
+        for (request_id, correlation_id) in [("r".repeat(129), "corr".to_owned()), ("req".to_owned(), "c".repeat(129))] {
+            let mut req = request(DataClassification::Public);
+            req.request_id = request_id;
+            req.correlation_id = correlation_id;
+            assert_eq!(runtime.run(&req, &provider, None), Err(RuntimeError::MalformedRequest));
+        }
+        assert_eq!(provider.calls.get(), 0);
+        assert!(audit.0.borrow().iter().all(|event| event.request_id.len() <= MAX_RUNTIME_ID_BYTES && event.correlation_id.len() <= MAX_RUNTIME_ID_BYTES));
     }
 
     #[test]
