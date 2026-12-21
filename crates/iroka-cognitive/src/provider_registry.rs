@@ -242,7 +242,9 @@ mod tests {
             Err(ProviderRegistryError::ModelNotRegistered)
         );
         let confidential = TestProvider {
-            id: "provider:local", model: "model:1", kind: ProviderKind::Local
+            id: "provider:local",
+            model: "model:1",
+            kind: ProviderKind::Local,
         };
         assert_eq!(
             registry.resolve(
@@ -257,9 +259,10 @@ mod tests {
     #[test]
     fn refuses_external_registration_for_confidential_or_restricted_data() {
         assert_eq!(
-            ProviderRegistry::new(vec![
-                registration(ProviderKind::External, DataClassification::Confidential)
-            ])
+            ProviderRegistry::new(vec![registration(
+                ProviderKind::External,
+                DataClassification::Confidential
+            )])
             .err(),
             Some(ProviderRegistryError::InvalidRegistration)
         );
