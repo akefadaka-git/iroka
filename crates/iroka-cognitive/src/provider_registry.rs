@@ -37,10 +37,12 @@ impl ProviderRegistration {
 
 /// Immutable registry snapshot. A production constructor must receive entries
 /// only from authenticated, signed deployment configuration.
+#[allow(dead_code)] // Deliberately staged; provider routing remains local-only.
 pub(crate) struct ProviderRegistry {
     registrations: Vec<ProviderRegistration>,
 }
 
+#[allow(dead_code)] // Deliberately staged; provider routing remains local-only.
 impl ProviderRegistry {
     pub(crate) fn new(
         registrations: Vec<ProviderRegistration>,
