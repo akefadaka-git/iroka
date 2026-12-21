@@ -7,6 +7,7 @@
 pub mod consent;
 pub mod http;
 pub mod http_adapter;
+pub mod provider_registry;
 
 use sha2::{Digest, Sha256};
 
