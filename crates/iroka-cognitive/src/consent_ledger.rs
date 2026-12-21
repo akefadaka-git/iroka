@@ -4,6 +4,7 @@
 //! nonce only while the registered consent is active. Revocation checks and
 //! nonce claims execute in one IMMEDIATE transaction.
 
+use std::path::Path;
 use std::sync::Mutex;
 
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension, TransactionBehavior};
@@ -15,7 +16,31 @@ pub struct SqliteConsentLedger {
 }
 
 impl SqliteConsentLedger {
-    pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self, ConsentLedgerError> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, ConsentLedgerError> {
+        let path = path.as_ref();
+        #[cfg(unix)]
+        {
+            use std::fs::{symlink_metadata, OpenOptions};
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            match symlink_metadata(path) {
+                Ok(metadata) => {
+                    if metadata.file_type().is_symlink()
+                        || metadata.permissions().mode() & 0o077 != 0
+                    {
+                        return Err(ConsentLedgerError::Unavailable);
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(path)
+                        .map_err(|_| ConsentLedgerError::Unavailable)?;
+                }
+                Err(_) => return Err(ConsentLedgerError::Unavailable),
+            }
+        }
         let connection = Connection::open(path).map_err(|_| ConsentLedgerError::Unavailable)?;
         Self::initialize(connection)
     }
@@ -62,7 +87,7 @@ impl SqliteConsentLedger {
 
     /// Persist a consent when the trusted issuer creates it. Duplicate IDs are
     /// rejected; issuance must never silently overwrite an existing grant.
-    pub fn register_issued_consent(
+    pub(crate) fn register_issued_consent(
         &self,
         consent_id: &str,
         expires_at: u64,
@@ -91,7 +116,7 @@ impl SqliteConsentLedger {
 
     /// Revocation is durable and idempotent. A missing consent is not silently
     /// created by a revoke operation.
-    pub fn revoke_consent(
+    pub(crate) fn revoke_consent(
         &self,
         consent_id: &str,
         revoked_at: u64,
