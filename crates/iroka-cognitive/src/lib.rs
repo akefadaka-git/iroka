@@ -982,7 +982,11 @@ mod tests {
             expected_audience: "iroka-app",
         };
         assert_eq!(
-            runtime.run(&request(DataClassification::Public), &InvalidCitationProvider, None),
+            runtime.run(
+                &request(DataClassification::Public),
+                &InvalidCitationProvider,
+                None
+            ),
             Err(RuntimeError::InvalidProviderResponse)
         );
         assert_eq!(
@@ -1010,9 +1014,16 @@ mod tests {
         ];
         for (failure, expected) in cases {
             let auth = TestAuthenticator;
-            let governance = TestGovernance { outcome: GovernanceOutcome::Allow };
+            let governance = TestGovernance {
+                outcome: GovernanceOutcome::Allow,
+            };
             let audit = TestAudit::default();
-            let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
+            let runtime = CognitiveRuntime {
+                authenticator: &auth,
+                governance: &governance,
+                audit: &audit,
+                expected_audience: "iroka-app",
+            };
             assert_eq!(
                 runtime.run(
                     &request(DataClassification::Internal),
