@@ -38,7 +38,8 @@ impl ProviderConsentPayload {
             self.key_id.as_str(),
         ] {
             let field = field.as_bytes();
-            bytes.extend_from_slice(&(field.len() as u32).to_be_bytes());
+            let field_len = u64::try_from(field.len()).unwrap_or(u64::MAX);
+            bytes.extend_from_slice(&field_len.to_be_bytes());
             bytes.extend_from_slice(field);
         }
         bytes.extend_from_slice(&self.issued_at.to_be_bytes());
@@ -119,12 +120,14 @@ struct ConsentKey {
 
 /// Trust keys are installed only by crate-internal composition after verifying
 /// the deployment's signed trust configuration. This constructor is not public.
+#[allow(dead_code)] // Deliberately staged; runtime wiring is prohibited until durable stores are composed.
 pub(crate) struct ProviderConsentVerifier<R, S> {
     keys: Vec<ConsentKey>,
     revocations: R,
     replay_store: S,
 }
 
+#[allow(dead_code)] // Deliberately staged; external-provider execution remains disabled.
 impl<R: ConsentRevocationChecker, S: ConsentReplayStore> ProviderConsentVerifier<R, S> {
     pub(crate) fn new(
         trusted_keys: Vec<TrustedConsentKey>,
@@ -158,6 +161,7 @@ impl<R: ConsentRevocationChecker, S: ConsentReplayStore> ProviderConsentVerifier
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn verify_and_claim(
         &self,
         signed: &SignedProviderConsent,
