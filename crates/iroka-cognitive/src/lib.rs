@@ -305,7 +305,12 @@ pub enum RuntimeError {
     OutputTooLarge,
 }
 
-fn valid_runtime_text(value: &str, max_chars: usize, max_bytes: usize, allow_prompt_whitespace: bool) -> bool {
+fn valid_runtime_text(
+    value: &str,
+    max_chars: usize,
+    max_bytes: usize,
+    allow_prompt_whitespace: bool,
+) -> bool {
     !value.trim().is_empty()
         && value.chars().count() <= max_chars
         && value.len() <= max_bytes
@@ -321,11 +326,24 @@ fn bounded_audit_id(value: &str) -> String {
 fn valid_provider_citations(citations: &[ProviderCitation]) -> bool {
     citations.len() <= MAX_CITATIONS
         && citations.iter().all(|citation| {
-            valid_runtime_text(&citation.source_id, MAX_CITATION_SOURCE_BYTES, MAX_CITATION_SOURCE_BYTES, false)
-                && valid_runtime_text(&citation.locator, MAX_CITATION_LOCATOR_BYTES, MAX_CITATION_LOCATOR_BYTES, false)
-                && citation.excerpt.as_ref().is_none_or(|excerpt| {
-                    valid_runtime_text(excerpt, MAX_CITATION_EXCERPT_BYTES, MAX_CITATION_EXCERPT_BYTES, true)
-                })
+            valid_runtime_text(
+                &citation.source_id,
+                MAX_CITATION_SOURCE_BYTES,
+                MAX_CITATION_SOURCE_BYTES,
+                false,
+            ) && valid_runtime_text(
+                &citation.locator,
+                MAX_CITATION_LOCATOR_BYTES,
+                MAX_CITATION_LOCATOR_BYTES,
+                false,
+            ) && citation.excerpt.as_ref().is_none_or(|excerpt| {
+                valid_runtime_text(
+                    excerpt,
+                    MAX_CITATION_EXCERPT_BYTES,
+                    MAX_CITATION_EXCERPT_BYTES,
+                    true,
+                )
+            })
         })
 }
 
@@ -385,16 +403,30 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
         provider: &P,
         approval: Option<&SignedOwnerApproval>,
     ) -> Result<RuntimeResult, RuntimeError> {
-        if !valid_runtime_text(&request.request_id, MAX_RUNTIME_ID_BYTES, MAX_RUNTIME_ID_BYTES, false)
-            || !valid_runtime_text(&request.correlation_id, MAX_RUNTIME_ID_BYTES, MAX_RUNTIME_ID_BYTES, false)
-            || !valid_runtime_text(provider.provider_id(), 128, 512, false)
+        if !valid_runtime_text(
+            &request.request_id,
+            MAX_RUNTIME_ID_BYTES,
+            MAX_RUNTIME_ID_BYTES,
+            false,
+        ) || !valid_runtime_text(
+            &request.correlation_id,
+            MAX_RUNTIME_ID_BYTES,
+            MAX_RUNTIME_ID_BYTES,
+            false,
+        ) || !valid_runtime_text(provider.provider_id(), 128, 512, false)
             || !valid_runtime_text(provider.model_id(), 128, 512, false)
-            || request.consent.as_ref().is_some_and(|consent| !valid_runtime_text(&consent.consent_record_id, MAX_RUNTIME_ID_BYTES, MAX_RUNTIME_ID_BYTES, false))
+            || request.consent.as_ref().is_some_and(|consent| {
+                !valid_runtime_text(
+                    &consent.consent_record_id,
+                    MAX_RUNTIME_ID_BYTES,
+                    MAX_RUNTIME_ID_BYTES,
+                    false,
+                )
+            })
             || !valid_runtime_text(&request.capability, 128, 512, false)
             || !valid_runtime_text(&request.resource, 512, 2_048, false)
             || request.audience != self.expected_audience
             || !valid_runtime_text(&request.prompt, 8_192, 24 * 1_024, true)
-
         {
             self.append_unverified_rejection(request, provider, "unverified")?;
             return Err(RuntimeError::MalformedRequest);
@@ -702,9 +734,15 @@ mod tests {
 
     struct InvalidCitationProvider;
     impl ModelProvider for InvalidCitationProvider {
-        fn provider_id(&self) -> &str { "invalid-citation-provider" }
-        fn model_id(&self) -> &str { "test-model" }
-        fn kind(&self) -> ProviderKind { ProviderKind::Local }
+        fn provider_id(&self) -> &str {
+            "invalid-citation-provider"
+        }
+        fn model_id(&self) -> &str {
+            "test-model"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Local
+        }
         fn complete(&self, _request: &ModelRequest) -> Result<ModelResponse, ProviderFailure> {
             Ok(ModelResponse {
                 provider_id: self.provider_id().into(),
@@ -722,9 +760,15 @@ mod tests {
 
     struct FailingProvider(ProviderFailure);
     impl ModelProvider for FailingProvider {
-        fn provider_id(&self) -> &str { "failing-provider" }
-        fn model_id(&self) -> &str { "test-model" }
-        fn kind(&self) -> ProviderKind { ProviderKind::Local }
+        fn provider_id(&self) -> &str {
+            "failing-provider"
+        }
+        fn model_id(&self) -> &str {
+            "test-model"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Local
+        }
         fn complete(&self, _request: &ModelRequest) -> Result<ModelResponse, ProviderFailure> {
             Err(self.0)
         }
@@ -897,15 +941,28 @@ mod tests {
     fn audit_failure_blocks_provider_or_suppresses_uncommitted_result() {
         for (fail_on, expected_calls, expected_events) in [(1, 0, 0), (2, 1, 1)] {
             let auth = TestAuthenticator;
-            let governance = TestGovernance { outcome: GovernanceOutcome::Allow };
+            let governance = TestGovernance {
+                outcome: GovernanceOutcome::Allow,
+            };
             let audit = FailingAudit {
                 calls: std::cell::Cell::new(0),
                 fail_on,
                 events: std::cell::RefCell::new(Vec::new()),
             };
-            let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
-            let provider = TestProvider { kind: ProviderKind::Local, calls: std::cell::Cell::new(0) };
-            assert_eq!(runtime.run(&request(DataClassification::Public), &provider, None), Err(RuntimeError::AuditUnavailable));
+            let runtime = CognitiveRuntime {
+                authenticator: &auth,
+                governance: &governance,
+                audit: &audit,
+                expected_audience: "iroka-app",
+            };
+            let provider = TestProvider {
+                kind: ProviderKind::Local,
+                calls: std::cell::Cell::new(0),
+            };
+            assert_eq!(
+                runtime.run(&request(DataClassification::Public), &provider, None),
+                Err(RuntimeError::AuditUnavailable)
+            );
             assert_eq!(provider.calls.get(), expected_calls);
             assert_eq!(audit.events.borrow().len(), expected_events);
         }
@@ -914,29 +971,64 @@ mod tests {
     #[test]
     fn rejects_oversized_provider_citation_fields_and_audits_failure() {
         let auth = TestAuthenticator;
-        let governance = TestGovernance { outcome: GovernanceOutcome::Allow };
+        let governance = TestGovernance {
+            outcome: GovernanceOutcome::Allow,
+        };
         let audit = TestAudit::default();
-        let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
-        assert_eq!(runtime.run(&request(DataClassification::Public), &InvalidCitationProvider, None), Err(RuntimeError::InvalidProviderResponse));
-        assert_eq!(audit.0.borrow().last().unwrap().phase, RuntimeAuditPhase::ProviderFailed);
+        let runtime = CognitiveRuntime {
+            authenticator: &auth,
+            governance: &governance,
+            audit: &audit,
+            expected_audience: "iroka-app",
+        };
+        assert_eq!(
+            runtime.run(&request(DataClassification::Public), &InvalidCitationProvider, None),
+            Err(RuntimeError::InvalidProviderResponse)
+        );
+        assert_eq!(
+            audit.0.borrow().last().unwrap().phase,
+            RuntimeAuditPhase::ProviderFailed
+        );
     }
 
     #[test]
     fn maps_each_provider_failure_and_records_provider_failed_phase() {
         let cases = [
             (ProviderFailure::Timeout, RuntimeError::ProviderTimeout),
-            (ProviderFailure::Unavailable, RuntimeError::ProviderUnavailable),
-            (ProviderFailure::InvalidResponse, RuntimeError::InvalidProviderResponse),
-            (ProviderFailure::RateLimited, RuntimeError::ProviderRateLimited),
+            (
+                ProviderFailure::Unavailable,
+                RuntimeError::ProviderUnavailable,
+            ),
+            (
+                ProviderFailure::InvalidResponse,
+                RuntimeError::InvalidProviderResponse,
+            ),
+            (
+                ProviderFailure::RateLimited,
+                RuntimeError::ProviderRateLimited,
+            ),
         ];
         for (failure, expected) in cases {
             let auth = TestAuthenticator;
             let governance = TestGovernance { outcome: GovernanceOutcome::Allow };
             let audit = TestAudit::default();
             let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
-            assert_eq!(runtime.run(&request(DataClassification::Internal), &FailingProvider(failure), None), Err(expected));
+            assert_eq!(
+                runtime.run(
+                    &request(DataClassification::Internal),
+                    &FailingProvider(failure),
+                    None
+                ),
+                Err(expected)
+            );
             let events = audit.0.borrow();
-            assert_eq!(events.iter().map(|event| event.phase).collect::<Vec<_>>(), vec![RuntimeAuditPhase::RequestAccepted, RuntimeAuditPhase::ProviderFailed]);
+            assert_eq!(
+                events.iter().map(|event| event.phase).collect::<Vec<_>>(),
+                vec![
+                    RuntimeAuditPhase::RequestAccepted,
+                    RuntimeAuditPhase::ProviderFailed
+                ]
+            );
             assert_eq!(events[0].request_id, events[1].request_id);
             assert_eq!(events[0].correlation_id, events[1].correlation_id);
         }
@@ -1073,15 +1165,29 @@ mod tests {
         let governance = TestGovernance { outcome: GovernanceOutcome::Allow };
         let audit = TestAudit::default();
         let runtime = CognitiveRuntime { authenticator: &auth, governance: &governance, audit: &audit, expected_audience: "iroka-app" };
-        let provider = TestProvider { kind: ProviderKind::Local, calls: std::cell::Cell::new(0) };
-        for (request_id, correlation_id) in [("r".repeat(129), "corr".to_owned()), ("req".to_owned(), "c".repeat(129))] {
+        let provider = TestProvider {
+            kind: ProviderKind::Local,
+            calls: std::cell::Cell::new(0),
+        };
+        for (request_id, correlation_id) in [
+            ("r".repeat(129), "corr".to_owned()),
+            ("req".to_owned(), "c".repeat(129)),
+        ] {
             let mut req = request(DataClassification::Public);
             req.request_id = request_id;
             req.correlation_id = correlation_id;
-            assert_eq!(runtime.run(&req, &provider, None), Err(RuntimeError::MalformedRequest));
+            assert_eq!(
+                runtime.run(&req, &provider, None),
+                Err(RuntimeError::MalformedRequest)
+            );
         }
         assert_eq!(provider.calls.get(), 0);
-        assert!(audit.0.borrow().iter().all(|event| event.request_id.len() <= MAX_RUNTIME_ID_BYTES && event.correlation_id.len() <= MAX_RUNTIME_ID_BYTES));
+        assert!(audit
+            .0
+            .borrow()
+            .iter()
+            .all(|event| event.request_id.len() <= MAX_RUNTIME_ID_BYTES
+                && event.correlation_id.len() <= MAX_RUNTIME_ID_BYTES));
     }
 
     #[test]
