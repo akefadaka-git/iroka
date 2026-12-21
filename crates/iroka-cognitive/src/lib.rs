@@ -336,14 +336,15 @@ fn valid_provider_citations(citations: &[ProviderCitation]) -> bool {
                 MAX_CITATION_LOCATOR_BYTES,
                 MAX_CITATION_LOCATOR_BYTES,
                 false,
-            ) && citation.excerpt.as_ref().is_none_or(|excerpt| {
-                valid_runtime_text(
+            ) && match citation.excerpt.as_ref() {
+                Some(excerpt) => valid_runtime_text(
                     excerpt,
                     MAX_CITATION_EXCERPT_BYTES,
                     MAX_CITATION_EXCERPT_BYTES,
                     true,
-                )
-            })
+                ),
+                None => true,
+            }
         })
 }
 
