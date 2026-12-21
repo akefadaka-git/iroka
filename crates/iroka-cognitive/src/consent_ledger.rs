@@ -87,6 +87,10 @@ impl SqliteConsentLedger {
 
     /// Persist a consent when the trusted issuer creates it. Duplicate IDs are
     /// rejected; issuance must never silently overwrite an existing grant.
+    ///
+    /// This crate-internal issuance hook remains staged until trusted issuer
+    /// composition is wired into the runtime; it must not become public API.
+    #[allow(dead_code)]
     pub(crate) fn register_issued_consent(
         &self,
         consent_id: &str,
@@ -115,6 +119,10 @@ impl SqliteConsentLedger {
 
     /// Revocation is durable and idempotent. A missing consent is not silently
     /// created by a revoke operation.
+    ///
+    /// This crate-internal revocation hook remains staged until trusted issuer
+    /// composition is wired into the runtime; it must not become public API.
+    #[allow(dead_code)]
     pub(crate) fn revoke_consent(
         &self,
         consent_id: &str,
