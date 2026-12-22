@@ -1929,6 +1929,37 @@ mod tests {
     }
 
     #[test]
+    fn orphan_reconciliation_denial_is_atomically_recorded_in_g0_and_g11() {
+        let Some((coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        let mut client = coordinator.connect().unwrap();
+        append_lifecycle_event_atomic(
+            &mut client,
+            "orphan_reconciliation_denied",
+            "verified-but-unauthorized-operator",
+            "authorization denied for orphan permit: permit-denied-test",
+            0,
+        ).unwrap();
+        let lifecycle: i64 = client.query_one(
+            "SELECT COUNT(*) FROM iroka_g0_lifecycle_audit
+             WHERE event_type = 'orphan_reconciliation_denied'
+               AND actor_subject = 'verified-but-unauthorized-operator'",
+            &[],
+        ).unwrap().get(0);
+        let audit: i64 = client.query_one(
+            "SELECT COUNT(*) FROM iroka_g11_audit_events
+             WHERE capability = 'g0.stop.orphan_reconciliation_denied'
+               AND decision = 'ESCALATE'",
+            &[],
+        ).unwrap().get(0);
+        assert_eq!(lifecycle, 1);
+        assert_eq!(audit, 1);
+        assert_postgres_g11_chain_is_valid(&mut client);
+    }
+
+    #[test]
     fn orphan_reconciliation_is_guarded_and_actor_attributed() {
         let Some((coordinator, config)) = test_coordinator() else {
             eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
