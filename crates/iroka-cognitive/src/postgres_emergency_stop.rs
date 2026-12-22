@@ -590,6 +590,43 @@ mod tests {
     }
 
     #[test]
+    fn activation_and_drain_are_durably_audited_and_audit_rows_are_immutable() {
+        let Some((coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        deactivate_for_test(&config);
+        assert_eq!(
+            coordinator.activate_for_test("verified-test-owner", "operator initiated stop"),
+            Ok(1)
+        );
+
+        let mut client = config.connect(NoTls).unwrap();
+        let events = client
+            .query(
+                "SELECT event_type, actor_subject, fencing_generation
+                 FROM iroka_g0_lifecycle_audit ORDER BY occurred_at, event_id",
+                &[],
+            )
+            .unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].get::<_, String>(0), "activation_committed");
+        assert_eq!(events[0].get::<_, String>(1), "verified-test-owner");
+        assert_eq!(events[0].get::<_, i64>(2), 1);
+        assert_eq!(events[1].get::<_, String>(0), "drain_completed");
+
+        assert!(client
+            .execute(
+                "UPDATE iroka_g0_lifecycle_audit SET reason = 'tampered'",
+                &[],
+            )
+            .is_err());
+        assert!(client
+            .execute("DELETE FROM iroka_g0_lifecycle_audit", &[])
+            .is_err());
+    }
+
+    #[test]
     fn missing_schema_and_missing_singleton_row_fail_closed() {
         let Some((coordinator, config)) = test_coordinator() else {
             eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
@@ -781,7 +818,8 @@ mod tests {
             .batch_execute(&format!(
                 "GRANT USAGE ON SCHEMA {schema} TO {role};
              GRANT SELECT, UPDATE ON iroka_g0_emergency_stop TO {role};
-             GRANT SELECT, INSERT, DELETE ON iroka_g0_dispatch_permits TO {role};"
+             GRANT SELECT, INSERT, DELETE ON iroka_g0_dispatch_permits TO {role};
+             GRANT SELECT, INSERT ON iroka_g0_lifecycle_audit TO {role};"
             ))
             .unwrap();
 
