@@ -1116,13 +1116,13 @@ mod tests {
         let mut admin = config.connect(NoTls).unwrap();
         admin
             .batch_execute(
-                "CREATE FUNCTION reject_activation_g11() RETURNS trigger LANGUAGE plpgsql AS $
+                "CREATE FUNCTION reject_activation_g11() RETURNS trigger LANGUAGE plpgsql AS $iroka$
              BEGIN
                IF NEW.capability = 'g0.stop.activation_committed' THEN
                  RAISE EXCEPTION 'injected G11 persistence failure';
                END IF;
                RETURN NEW;
-             END $$;
+             END $iroka$;
              CREATE TRIGGER reject_activation_g11 BEFORE INSERT ON iroka_g11_audit_events
              FOR EACH ROW EXECUTE FUNCTION reject_activation_g11();",
             )
