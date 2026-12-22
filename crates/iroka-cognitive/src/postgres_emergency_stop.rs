@@ -22,13 +22,13 @@ use postgres_native_tls::MakeTlsConnector;
 use sha2::{Digest, Sha256};
 
 use crate::{EmergencyStopCoordinator, EmergencyStopError, ProviderDispatchPermit};
-#[cfg(test)]
-use iroka_kernel::SqliteAuditSink;
 use iroka_kernel::{
     authorize_authenticated_with_owner_approval, AuditError, AuditEvent, AuditSink,
     AuthorizationRequest, DecisionCode, DecisionReason, OwnerApprovalVerifier, Policy, RiskLevel,
     SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
 };
+#[cfg(test)]
+use iroka_kernel::SqliteAuditSink;
 
 const SCHEMA_VERSION: i32 = 1;
 const STATEMENT_TIMEOUT: &str = "SET statement_timeout = '5000ms'";
