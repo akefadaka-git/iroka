@@ -17,6 +17,7 @@ use postgres::{config::SslMode, Client, Config};
 use postgres_native_tls::MakeTlsConnector;
 
 use crate::{EmergencyStopCoordinator, EmergencyStopError, ProviderDispatchPermit};
+use iroka_kernel::VerifiedPrincipal;
 
 const SCHEMA_VERSION: i32 = 1;
 const STATEMENT_TIMEOUT: &str = "SET statement_timeout = '5000ms'";
@@ -88,10 +89,24 @@ impl PostgresEmergencyStop {
         Ok(client)
     }
 
-    /// Activate the durable stop. The state is committed before draining.
-    /// A timeout leaves the stop active and returns Unavailable; it never
-    /// reopens dispatch or claims that outstanding provider work has stopped.
-    pub fn activate(&self, actor: &str, reason: &str) -> Result<u64, EmergencyStopError> {
+    /// Activate the durable stop using an authenticated Kernel principal.
+    /// Actor attribution is derived from the verified principal, never caller text.
+    pub fn activate(
+        &self,
+        actor: &VerifiedPrincipal,
+        reason: &str,
+    ) -> Result<u64, EmergencyStopError> {
+        self.activate_as(actor.subject(), reason)
+    }
+
+    #[cfg(test)]
+    fn activate_for_test(&self, actor: &str, reason: &str) -> Result<u64, EmergencyStopError> {
+        self.activate_as(actor, reason)
+    }
+
+    /// The state transition and its immutable audit event commit atomically.
+    /// A timeout leaves the stop active and records that draining did not finish.
+    fn activate_as(&self, actor: &str, reason: &str) -> Result<u64, EmergencyStopError> {
         if !valid_audit_field(actor) || !valid_audit_field(reason) {
             return Err(EmergencyStopError::Unavailable);
         }
@@ -141,22 +156,51 @@ impl PostgresEmergencyStop {
                 .checked_add(1)
                 .ok_or(EmergencyStopError::Unavailable)?
         };
+        append_lifecycle_event(
+            &mut client,
+            if active { "activation_already_active" } else { "activation_committed" },
+            actor,
+            reason,
+            generation,
+        )?;
         client
             .batch_execute("COMMIT")
             .map_err(|_| EmergencyStopError::Unavailable)?;
 
         let deadline = Instant::now() + self.drain_timeout;
         loop {
+            if self.has_orphaned_permits(&mut client)? {
+                append_lifecycle_event(
+                    &mut client,
+                    "orphan_detected",
+                    actor,
+                    "orphaned dispatch permit detected during stop drain",
+                    next_generation as i64,
+                )?;
+                return Err(EmergencyStopError::Unavailable);
+            }
             let outstanding: i64 = client
                 .query_one("SELECT COUNT(*) FROM iroka_g0_dispatch_permits", &[])
                 .map_err(|_| EmergencyStopError::Unavailable)?
                 .get(0);
             if outstanding == 0 {
+                append_lifecycle_event(
+                    &mut client,
+                    "drain_completed",
+                    actor,
+                    "all admitted provider dispatch permits drained",
+                    next_generation as i64,
+                )?;
                 return Ok(next_generation as u64);
             }
             if Instant::now() >= deadline {
-                // The active state remains committed. Outstanding rows may
-                // represent a lost session and require explicit reconciliation.
+                append_lifecycle_event(
+                    &mut client,
+                    "drain_timed_out",
+                    actor,
+                    "stop remains committed; outstanding permits require reconciliation",
+                    next_generation as i64,
+                )?;
                 return Err(EmergencyStopError::Unavailable);
             }
             thread::sleep(Duration::from_millis(20));
@@ -226,7 +270,7 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
         let mut client = self.connect()?;
         let row = client
             .query_one(
-                "SELECT active, schema_version
+                "SELECT active, schema_version, fencing_generation
                  FROM iroka_g0_emergency_stop
                  WHERE singleton_key = TRUE",
                 &[],
@@ -238,6 +282,14 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             return Err(EmergencyStopError::Unavailable);
         }
         if !active && self.has_orphaned_permits(&mut client)? {
+            let generation: i64 = row.get(2);
+            append_lifecycle_event(
+                &mut client,
+                "orphan_detected",
+                "runtime",
+                "orphaned dispatch permit detected during stop-state read",
+                generation,
+            )?;
             return Err(EmergencyStopError::Unavailable);
         }
         Ok(active)
@@ -273,7 +325,16 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             return Err(EmergencyStopError::Active);
         }
         if self.has_orphaned_permits(&mut client)? {
-            let _ = client.batch_execute("ROLLBACK");
+            append_lifecycle_event(
+                &mut client,
+                "orphan_detected",
+                "runtime",
+                "orphaned dispatch permit detected during admission",
+                generation,
+            )?;
+            client
+                .batch_execute("COMMIT")
+                .map_err(|_| EmergencyStopError::Unavailable)?;
             return Err(EmergencyStopError::Unavailable);
         }
 
@@ -340,6 +401,32 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             permit_id,
         }))
     }
+}
+
+fn append_lifecycle_event(
+    client: &mut Client,
+    event_type: &str,
+    actor_subject: &str,
+    reason: &str,
+    fencing_generation: i64,
+) -> Result<(), EmergencyStopError> {
+    if !valid_audit_field(event_type)
+        || !valid_audit_field(actor_subject)
+        || !valid_audit_field(reason)
+        || fencing_generation < 0
+    {
+        return Err(EmergencyStopError::Unavailable);
+    }
+    let event_id = new_permit_id();
+    client
+        .execute(
+            "INSERT INTO iroka_g0_lifecycle_audit
+                (event_id, event_type, actor_subject, reason, fencing_generation)
+             VALUES ($1, $2, $3, $4, $5)",
+            &[&event_id, &event_type, &actor_subject, &reason, &fencing_generation],
+        )
+        .map_err(|_| EmergencyStopError::Unavailable)?;
+    Ok(())
 }
 
 fn valid_audit_field(value: &str) -> bool {
@@ -567,7 +654,7 @@ mod tests {
         deactivate_for_test(&config);
         assert_eq!(first.is_active(), Ok(false));
         assert_eq!(second.is_active(), Ok(false));
-        first.activate("test-owner", "restart persistence").unwrap();
+        first.activate_for_test("test-owner", "restart persistence").unwrap();
         let reconstructed = PostgresEmergencyStop::with_config(
             config,
             Duration::from_secs(2),
@@ -595,7 +682,7 @@ mod tests {
         let activation_coordinator = first.clone();
         let (done_tx, done_rx) = mpsc::channel();
         let activation = thread::spawn(move || {
-            let result = activation_coordinator.activate("test-owner", "concurrency test");
+            let result = activation_coordinator.activate_for_test("test-owner", "concurrency test");
             done_tx.send(result).unwrap();
         });
         assert!(done_rx.recv_timeout(Duration::from_millis(80)).is_err());
@@ -636,7 +723,7 @@ mod tests {
             Some(())
         );
         assert_eq!(
-            coordinator.activate("test-owner", "orphan record test"),
+            coordinator.activate_for_test("test-owner", "orphan record test"),
             Err(EmergencyStopError::Unavailable)
         );
         client
@@ -645,7 +732,7 @@ mod tests {
                 &[],
             )
             .unwrap();
-        assert_eq!(coordinator.activate("test-owner", "reconciled"), Ok(1));
+        assert_eq!(coordinator.activate_for_test("test-owner", "reconciled"), Ok(1));
         assert_eq!(coordinator.is_active(), Ok(true));
     }
 
@@ -717,7 +804,7 @@ mod tests {
         drop(permit);
         assert_eq!(runtime.is_active(), Ok(false));
         assert_eq!(
-            runtime.activate("restricted-runtime", "role acceptance"),
+            runtime.activate_for_test("restricted-runtime", "role acceptance"),
             Ok(1)
         );
         assert_eq!(runtime.is_active(), Ok(true));
@@ -760,7 +847,7 @@ mod tests {
             Some(())
         );
         assert_eq!(
-            coordinator.activate("test-owner", "backend-loss acceptance"),
+            coordinator.activate_for_test("test-owner", "backend-loss acceptance"),
             Err(EmergencyStopError::Unavailable)
         );
         let active: bool = admin
@@ -854,7 +941,7 @@ mod tests {
 
         deactivate_for_test(&config);
         assert_eq!(
-            coordinator.activate("restart-parent", "process restart acceptance"),
+            coordinator.activate_for_test("restart-parent", "process restart acceptance"),
             Ok(1)
         );
 
