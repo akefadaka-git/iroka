@@ -114,7 +114,9 @@ impl PostgresConnectionPool {
         max_size: usize,
         checkout_timeout: Duration,
     ) -> Result<Arc<Self>, EmergencyStopError> {
-        if connect_timeout.is_zero() || checkout_timeout.is_zero() || max_size == 0 {
+        // One slot is reserved for stop/control operations; dispatch work must
+        // never consume the entire pool.
+        if connect_timeout.is_zero() || checkout_timeout.is_zero() || max_size < 2 {
             return Err(EmergencyStopError::Unavailable);
         }
         Ok(Arc::new(Self {
@@ -184,12 +186,15 @@ impl PostgresConnectionPool {
                 }
                 drop(state);
                 return match self.create_connection() {
-                    Ok(client) => Ok(PooledClient {
+                    Ok(client) if Instant::now() < deadline => Ok(PooledClient {
                         client: Some(client),
                         pool: Arc::clone(self),
                         dispatch,
                     }),
-                    Err(error) => {
+                    result => {
+                        // A connection attempt that consumed the checkout budget
+                        // is not handed to a caller after its deadline.
+                        drop(result);
                         if let Ok(mut state) = self.state.lock() {
                             state.total = state.total.saturating_sub(1);
                             if dispatch {
@@ -197,7 +202,7 @@ impl PostgresConnectionPool {
                             }
                             self.available.notify_all();
                         }
-                        Err(error)
+                        Err(EmergencyStopError::Unavailable)
                     }
                 };
             }
@@ -1181,7 +1186,7 @@ mod tests {
                 config,
                 tls,
                 Duration::from_secs(2),
-                1,
+                2,
                 Duration::from_secs(2),
             )
             .unwrap(),
@@ -1228,6 +1233,71 @@ mod tests {
                 &[],
             )
             .expect("test stop deactivation");
+    }
+
+    #[test]
+    fn pool_rejects_a_single_slot_configuration_that_cannot_reserve_control_capacity() {
+        let mut config = Config::new();
+        config.host("127.0.0.1").port(1).user("unused");
+        assert!(PostgresConnectionPool::new(
+            config,
+            TlsConnector::builder().build().unwrap(),
+            Duration::from_secs(1),
+            1,
+            Duration::from_millis(50),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn pool_checkout_deadline_is_deterministic_without_postgres() {
+        let mut config = Config::new();
+        config.host("127.0.0.1").port(1).user("unused");
+        let pool = PostgresConnectionPool::new(
+            config,
+            TlsConnector::builder().build().unwrap(),
+            Duration::from_secs(1),
+            2,
+            Duration::from_millis(90),
+        )
+        .unwrap();
+        {
+            let mut state = pool.state.lock().unwrap();
+            state.total = 2;
+        }
+        let started = Instant::now();
+        assert!(pool.checkout(false).is_err());
+        let elapsed = started.elapsed();
+        assert!(elapsed >= Duration::from_millis(70));
+        assert!(elapsed < Duration::from_millis(500));
+        assert_eq!(pool.state.lock().unwrap().total, 2);
+    }
+
+    #[test]
+    fn dispatch_checkout_deadline_preserves_reserved_control_slot() {
+        let mut config = Config::new();
+        config.host("127.0.0.1").port(1).user("unused");
+        let pool = PostgresConnectionPool::new(
+            config,
+            TlsConnector::builder().build().unwrap(),
+            Duration::from_secs(1),
+            2,
+            Duration::from_millis(90),
+        )
+        .unwrap();
+        {
+            let mut state = pool.state.lock().unwrap();
+            state.total = 1;
+            state.dispatch_in_use = 1;
+        }
+        let started = Instant::now();
+        assert!(pool.checkout(true).is_err());
+        let elapsed = started.elapsed();
+        assert!(elapsed >= Duration::from_millis(70));
+        assert!(elapsed < Duration::from_millis(500));
+        let state = pool.state.lock().unwrap();
+        assert_eq!(state.total, 1);
+        assert_eq!(state.dispatch_in_use, 1);
     }
 
     #[test]
