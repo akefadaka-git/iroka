@@ -310,14 +310,14 @@ impl PostgresEmergencyStop {
             };
             if has_orphaned {
                 let reason = "orphaned dispatch permit detected during stop drain";
-                append_lifecycle_event(
+                append_lifecycle_event_atomic(
                     &mut client,
                     "orphan_detected",
                     actor,
                     reason,
                     next_generation as i64,
                 )?;
-                        return Err(EmergencyStopError::Unavailable);
+                return Err(EmergencyStopError::Unavailable);
             }
             let outstanding: i64 =
                 match client.query_one("SELECT COUNT(*) FROM iroka_g0_dispatch_permits", &[]) {
@@ -334,25 +334,25 @@ impl PostgresEmergencyStop {
             };
             if outstanding == 0 {
                 let reason = "all admitted provider dispatch permits drained";
-                append_lifecycle_event(
+                append_lifecycle_event_atomic(
                     &mut client,
                     "drain_completed",
                     actor,
                     reason,
                     next_generation,
                 )?;
-                        return Ok(next_generation as u64);
+                return Ok(next_generation as u64);
             }
             if Instant::now() >= deadline {
                 let reason = "stop remains committed; outstanding permits require reconciliation";
-                append_lifecycle_event(
+                append_lifecycle_event_atomic(
                     &mut client,
                     "drain_timed_out",
                     actor,
                     reason,
                     next_generation,
                 )?;
-                        return Err(EmergencyStopError::Unavailable);
+                return Err(EmergencyStopError::Unavailable);
             }
             thread::sleep(Duration::from_millis(20));
         }
@@ -474,14 +474,13 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             };
             if has_orphaned {
                 let reason = "orphaned dispatch permit detected during stop-state read";
-                append_lifecycle_event(
+                append_lifecycle_event_atomic(
                     &mut client,
                     "orphan_detected",
                     "runtime",
                     reason,
                     generation,
                 )?;
-                self.append_g11_event("orphan_detected", "runtime", reason, generation)?;
                 return Err(EmergencyStopError::Unavailable);
             }
         }
@@ -568,7 +567,6 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             client
                 .batch_execute("COMMIT")
                 .map_err(|_| EmergencyStopError::Unavailable)?;
-            self.append_g11_event("orphan_detected", "runtime", reason, generation)?;
             return Err(EmergencyStopError::Unavailable);
         }
 
@@ -654,6 +652,18 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             permit_id,
         }))
     }
+}
+
+fn append_lifecycle_event_atomic(
+    client: &mut Client,
+    event_type: &str,
+    actor_subject: &str,
+    reason: &str,
+    fencing_generation: i64,
+) -> Result<(), EmergencyStopError> {
+    client.batch_execute("BEGIN").map_err(|_| EmergencyStopError::Unavailable)?;
+    append_lifecycle_event(client, event_type, actor_subject, reason, fencing_generation)?;
+    client.batch_execute("COMMIT").map_err(|_| EmergencyStopError::Unavailable)
 }
 
 fn append_lifecycle_event(
@@ -960,6 +970,22 @@ mod tests {
         assert_eq!(events[0].get::<_, String>(1), "verified-test-owner");
         assert_eq!(events[0].get::<_, i64>(2), 1);
         assert_eq!(events[1].get::<_, String>(0), "drain_completed");
+        let g11_rows = client.query(
+            "SELECT previous_hash, event_hash FROM iroka_g11_audit_events ORDER BY sequence",
+            &[],
+        ).unwrap();
+        assert_eq!(g11_rows.len(), 3, "request, activation, and drain are persisted in PostgreSQL");
+        assert_eq!(g11_rows[0].get::<_, Vec<u8>>(0), vec![0_u8; 32]);
+        assert_eq!(
+            g11_rows[1].get::<_, Vec<u8>>(0),
+            g11_rows[0].get::<_, Vec<u8>>(1),
+            "each G11 event links to the preceding event hash"
+        );
+        assert!(client.execute(
+            "UPDATE iroka_g11_audit_events SET subject = 'tampered'", &[]
+        ).is_err());
+        assert!(client.execute("DELETE FROM iroka_g11_audit_events", &[]).is_err());
+        assert!(client.execute("TRUNCATE iroka_g11_audit_events", &[]).is_err());
 
         assert!(client
             .execute(
