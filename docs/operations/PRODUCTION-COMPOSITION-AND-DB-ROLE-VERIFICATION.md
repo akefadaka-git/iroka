@@ -30,7 +30,7 @@ Use distinct principals; substitute deployment-specific names consistently.
 | `iroka_g0_liveness_owner` | NOLOGIN | Owns only `iroka_g0_backend_identity_alive(integer,text)`; receives `pg_read_all_stats` for that narrow SECURITY DEFINER function | Application login or general DBA work |
 | `iroka_g0_runtime` | Yes | Application coordinator DML and EXECUTE on the liveness function only | DDL, audit mutation/deletion, broad monitoring, migration |
 
-The existing runbook grants membership in the liveness-owner role to the migration owner so the migration identity can transfer function ownership. Review the actual membership options and deployment policy: this membership must not be granted to the runtime principal. The migration principal is privileged and must be used only through the controlled migration channel.
+The existing runbook grants membership in the liveness-owner role to the migration owner so the migration identity can transfer function ownership. This membership has a privilege-inheritance consequence: if the migration owner inherits the liveness-owner role, it can also inherit `pg_read_all_stats`. For PostgreSQL 16, make the migration owner `NOINHERIT` (or grant the membership with `INHERIT FALSE` and `SET TRUE`) and explicitly `SET ROLE iroka_g0_liveness_owner` only for the ownership-transfer operation. Verify that the migration owner does not have effective `pg_read_all_stats` usage outside that controlled role switch. The membership must never be granted to the runtime principal. The migration principal is privileged and must be used only through the controlled migration channel.
 
 ### Required ownership invariants
 
@@ -126,6 +126,7 @@ WHERE member_role.rolname IN (
 ORDER BY member, granted_role;
 
 SELECT
+  pg_has_role('iroka_migration_owner', 'pg_read_all_stats', 'USAGE') AS migration_owner_effectively_has_read_all_stats,
   pg_has_role('iroka_g0_runtime', 'pg_read_all_stats', 'MEMBER') AS runtime_is_pg_read_all_stats_member,
   pg_has_role('iroka_g0_runtime', 'pg_monitor', 'MEMBER') AS runtime_is_pg_monitor_member,
   pg_has_role('iroka_g0_runtime', 'iroka_migration_owner', 'MEMBER') AS runtime_is_migration_member,
