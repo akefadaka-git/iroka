@@ -73,7 +73,7 @@ pub enum AuditError {
 
 /// Implementations must provide durable append semantics, integrity protection,
 /// access control and tamper evidence. Updating/deleting prior events is forbidden.
-pub trait AuditSink {
+pub trait AuditSink: Send + Sync {
     fn append(&self, event: &AuditEvent) -> Result<(), AuditError>;
 }
 
