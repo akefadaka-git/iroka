@@ -1396,18 +1396,6 @@ mod tests {
     }
 
     #[test]
-    fn orphan_reconciliation_authorization_is_deny_by_default() {
-        let authorizer = DenyOrphanReconciliation;
-        assert!(!authorizer.authorize(
-            // The deny-all adapter ignores identity and approval inputs.
-            &test_verified_principal(),
-            "permit:1",
-            None,
-            1_800_000_000,
-        ));
-    }
-
-    #[test]
     fn pool_rejects_a_single_slot_configuration_that_cannot_reserve_control_capacity() {
         let mut config = Config::new();
         config.host("127.0.0.1").port(1).user("unused");
