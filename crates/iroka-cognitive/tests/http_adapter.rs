@@ -6,7 +6,8 @@ use std::sync::{
 use iroka_cognitive::{
     http::{AssistRequestV1, BackendError, CognitiveHttpBackend},
     http_adapter::{RuntimeHttpBackend, UnixClock},
-    CitationVerification, GovernanceOutcome, GovernancePort, ModelProvider, ModelRequest,
+    CitationVerification, EmergencyStopError, GovernanceOutcome, GovernancePort, ModelProvider,
+    ModelRequest, ProviderDispatchPermit,
     ModelResponse, PrincipalAuthenticator, PrincipalContext, ProviderCitation, ProviderFailure,
     ProviderKind, RuntimeAudit, RuntimeAuditError, RuntimeAuditEvent, RuntimeError,
 };
@@ -35,8 +36,21 @@ impl PrincipalAuthenticator for Auth {
         }
     }
 }
+struct NoopDispatchPermit;
+impl ProviderDispatchPermit for NoopDispatchPermit {}
+
 struct Governance(GovernanceOutcome);
 impl GovernancePort<Principal> for Governance {
+    fn emergency_stop_active(&self) -> Result<bool, EmergencyStopError> {
+        Ok(false)
+    }
+
+    fn acquire_provider_dispatch_permit(
+        &self,
+    ) -> Result<Box<dyn ProviderDispatchPermit + '_>, EmergencyStopError> {
+        Ok(Box::new(NoopDispatchPermit))
+    }
+
     fn authorize(
         &self,
         _: &Principal,
