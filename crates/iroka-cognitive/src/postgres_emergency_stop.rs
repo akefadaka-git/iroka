@@ -22,9 +22,9 @@ use postgres_native_tls::MakeTlsConnector;
 use sha2::{Digest, Sha256};
 
 use crate::{EmergencyStopCoordinator, EmergencyStopError, ProviderDispatchPermit};
+use iroka_kernel::{AuditEvent, AuditSink, DecisionCode, VerifiedPrincipal};
 #[cfg(test)]
 use iroka_kernel::SqliteAuditSink;
-use iroka_kernel::{AuditEvent, AuditSink, DecisionCode, VerifiedPrincipal};
 
 const SCHEMA_VERSION: i32 = 1;
 const STATEMENT_TIMEOUT: &str = "SET statement_timeout = '5000ms'";
