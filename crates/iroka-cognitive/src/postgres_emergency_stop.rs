@@ -1257,6 +1257,7 @@ mod tests {
             .unwrap(),
             drain_timeout: Duration::from_secs(1),
             audit_sink: Arc::new(SqliteAuditSink::open_in_memory().unwrap()),
+            reconciliation_authorizer: Arc::new(DenyOrphanReconciliation),
         }
     }
 
