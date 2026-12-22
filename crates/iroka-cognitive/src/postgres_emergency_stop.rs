@@ -713,10 +713,12 @@ mod tests {
     use std::{
         env,
         io::{Read, Write},
-        sync::atomic::AtomicUsize,
         net::TcpListener,
         process::Command,
-        sync::mpsc,
+        sync::{
+            atomic::AtomicUsize,
+            mpsc,
+        },
         thread,
         time::Duration,
     };
@@ -986,12 +988,12 @@ mod tests {
             )
             .unwrap()
             .get(0);
-        assert!(active, "a committed stop must never be rolled back after G11 post-commit failure");
+        assert!(
+            active,
+            "a committed stop must never be rolled back after G11 post-commit failure"
+        );
         let event_type: String = admin
-            .query_one(
-                "SELECT event_type FROM iroka_g0_lifecycle_audit",
-                &[],
-            )
+            .query_one("SELECT event_type FROM iroka_g0_lifecycle_audit", &[])
             .unwrap()
             .get(0);
         assert_eq!(event_type, "activation_committed");
