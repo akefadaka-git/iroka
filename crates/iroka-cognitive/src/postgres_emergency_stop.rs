@@ -495,6 +495,92 @@ impl PostgresEmergencyStop {
         Ok(row.get(0))
     }
 
+    /// Reconcile one orphaned permit after proving that its recorded backend
+    /// identity is no longer present. The actor is taken from the verified
+    /// Kernel principal, and deletion plus G0/G11 audit commit atomically.
+    pub fn reconcile_orphaned_permit(
+        &self,
+        actor: &VerifiedPrincipal,
+        permit_id: &str,
+    ) -> Result<(), EmergencyStopError> {
+        self.reconcile_orphaned_permit_as(actor.subject(), permit_id)
+    }
+
+    #[cfg(test)]
+    fn reconcile_orphaned_permit_for_test(
+        &self,
+        actor_subject: &str,
+        permit_id: &str,
+    ) -> Result<(), EmergencyStopError> {
+        self.reconcile_orphaned_permit_as(actor_subject, permit_id)
+    }
+
+    fn reconcile_orphaned_permit_as(
+        &self,
+        actor_subject: &str,
+        permit_id: &str,
+    ) -> Result<(), EmergencyStopError> {
+        if !valid_audit_field(actor_subject)
+            || !valid_audit_field(permit_id)
+            || permit_id.len() > 256
+        {
+            return Err(EmergencyStopError::Unavailable);
+        }
+        let mut client = self.connect()?;
+        client.batch_execute("BEGIN").map_err(|_| EmergencyStopError::Unavailable)?;
+        let permit = client.query_opt(
+            "SELECT backend_pid, backend_start
+             FROM iroka_g0_dispatch_permits
+             WHERE permit_id = $1
+             FOR UPDATE",
+            &[&permit_id],
+        ).map_err(|_| EmergencyStopError::Unavailable)?;
+        let Some(permit) = permit else {
+            let _ = client.batch_execute("ROLLBACK");
+            return Err(EmergencyStopError::Unavailable);
+        };
+        let backend_pid: i32 = permit.get(0);
+        let backend_start: String = permit.get(1);
+
+        // Recheck backend identity under the permit row lock. A PID reused by
+        // another PostgreSQL session is not considered the original backend.
+        let backend_alive: bool = client.query_one(
+            "SELECT EXISTS (
+                SELECT 1 FROM pg_stat_activity
+                WHERE pid = $1 AND backend_start::text = $2
+             )",
+            &[&backend_pid, &backend_start],
+        ).map_err(|_| EmergencyStopError::Unavailable)?.get(0);
+        if backend_alive {
+            let _ = client.batch_execute("ROLLBACK");
+            return Err(EmergencyStopError::Unavailable);
+        }
+
+        let deleted = client.execute(
+            "DELETE FROM iroka_g0_dispatch_permits p
+             WHERE p.permit_id = $1
+               AND NOT EXISTS (
+                   SELECT 1 FROM pg_stat_activity a
+                   WHERE a.pid = p.backend_pid
+                     AND a.backend_start::text = p.backend_start
+               )",
+            &[&permit_id],
+        ).map_err(|_| EmergencyStopError::Unavailable)?;
+        if deleted != 1 {
+            let _ = client.batch_execute("ROLLBACK");
+            return Err(EmergencyStopError::Unavailable);
+        }
+
+        append_lifecycle_event(
+            &mut client,
+            "orphan_reconciled",
+            actor_subject,
+            &format!("verified orphan permit reconciled: {permit_id}"),
+            0,
+        )?;
+        client.batch_execute("COMMIT").map_err(|_| EmergencyStopError::Unavailable)
+    }
+
     fn cleanup_permit(&self, permit_id: &str) -> Result<(), EmergencyStopError> {
         let mut client = self.connect()?;
         client
@@ -1512,6 +1598,77 @@ mod tests {
             Ok(1)
         );
         assert_eq!(coordinator.is_active(), Ok(true));
+    }
+
+    #[test]
+    fn orphan_reconciliation_is_guarded_and_actor_attributed() {
+        let Some((coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        deactivate_for_test(&config);
+        let permit_id = "orphan-reconcile-acceptance";
+        let mut admin = config.connect(NoTls).unwrap();
+        admin.execute(
+            "INSERT INTO iroka_g0_dispatch_permits
+                (permit_id, fencing_generation, admitted_at, backend_pid, backend_start)
+             VALUES ($1, 0, clock_timestamp(), -1, 'definitely-not-a-live-backend')",
+            &[&permit_id],
+        ).unwrap();
+
+        assert_eq!(
+            coordinator.reconcile_orphaned_permit_for_test("verified-security-operator", permit_id),
+            Ok(())
+        );
+        let remaining: i64 = admin.query_one(
+            "SELECT COUNT(*) FROM iroka_g0_dispatch_permits WHERE permit_id = $1",
+            &[&permit_id],
+        ).unwrap().get(0);
+        assert_eq!(remaining, 0);
+        let actor: String = admin.query_one(
+            "SELECT actor_subject FROM iroka_g0_lifecycle_audit
+             WHERE event_type = 'orphan_reconciled' AND reason LIKE $1",
+            &[&format!("%{permit_id}")],
+        ).unwrap().get(0);
+        assert_eq!(actor, "verified-security-operator");
+        let g11_count: i64 = admin.query_one(
+            "SELECT COUNT(*) FROM iroka_g11_audit_events
+             WHERE capability = 'g0.stop.orphan_reconciled'",
+            &[],
+        ).unwrap().get(0);
+        assert_eq!(g11_count, 1);
+    }
+
+    #[test]
+    fn orphan_reconciliation_refuses_a_live_backend_and_unknown_permit() {
+        let Some((coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        deactivate_for_test(&config);
+        let permit = coordinator.acquire_dispatch_permit().unwrap();
+        let mut admin = config.connect(NoTls).unwrap();
+        let permit_id: String = admin.query_one(
+            "SELECT permit_id FROM iroka_g0_dispatch_permits ORDER BY admitted_at DESC LIMIT 1",
+            &[],
+        ).unwrap().get(0);
+        assert_eq!(
+            coordinator.reconcile_orphaned_permit_for_test("verified-operator", &permit_id),
+            Err(EmergencyStopError::Unavailable),
+            "a live backend must never be reconciled"
+        );
+        assert_eq!(
+            coordinator.reconcile_orphaned_permit_for_test("verified-operator", "missing-permit"),
+            Err(EmergencyStopError::Unavailable)
+        );
+        assert_eq!(
+            admin.query_one(
+                "SELECT COUNT(*) FROM iroka_g0_dispatch_permits WHERE permit_id = $1",
+                &[&permit_id],
+            ).unwrap().get::<_, i64>(0),
+            1
+        );
+        drop(permit);
     }
 
     #[test]
