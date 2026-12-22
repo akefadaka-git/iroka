@@ -78,8 +78,34 @@ pub(crate) mod production_sealed {
     pub trait Sealed {}
 }
 
+/// Only the PostgreSQL-backed production composition can implement this trait.
+///
+/// A custom backend cannot opt itself into the production listener:
+///
+/// ```compile_fail
+/// use iroka_cognitive::http::{
+///     AssistRequestV1, AssistResponseV1, BackendError, CognitiveHttpBackend,
+///     ProductionCognitiveHttpBackend,
+/// };
+///
+/// struct CustomBackend;
+///
+/// impl CognitiveHttpBackend for CustomBackend {
+///     fn assist(
+///         &self,
+///         _: &str,
+///         _: &str,
+///         _: &str,
+///         _: AssistRequestV1,
+///     ) -> Result<AssistResponseV1, BackendError> {
+///         unimplemented!()
+///     }
+/// }
+///
+/// impl ProductionCognitiveHttpBackend for CustomBackend {}
+/// ```
 #[allow(private_bounds)]
-pub trait ProductionCognitiveHttpBackend: CognitiveHttpBackend + production_sealed::Sealed {}
+pub trait ProductionCognitiveHttpBackend: CognitiveHttpBackend + production_sealed::Sealed {
 
 #[derive(Clone)]
 struct HttpState {
