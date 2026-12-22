@@ -85,7 +85,7 @@ The ordinary `from_database_url` constructor installs a deny-all reconciliation 
 - Does not trust caller-supplied role names or booleans.
 - Emits actor-attributed G0/G11 audit evidence for both allowed reconciliation and denied attempts.
 
-The coordinator itself rechecks backend PID plus backend-start identity under the permit-row lock and again in the guarded DELETE. The authorizer is a required trusted composition dependency; until it is supplied, the public reconciliation operation remains disabled. Test-only low-level helpers are compiled only for tests and are not production entry points.
+The coordinator itself rechecks backend PID plus backend-start identity under the permit-row lock and again in the guarded DELETE. The default constructor leaves reconciliation disabled. The trusted composition root must create `KernelOrphanReconciliationAuthorizer` with the approved genesis, Owner verifier, audit sink and a policy that both allows and requires approval for `g0.orphan.reconcile`, then inject it using `from_database_url_with_reconciliation_authorizer`. The signed approval must bind the exact actor and `g0:dispatch-permit:{permit_id}` resource. Approval is consumed before the database mutation; if the later database transaction fails, the approval remains consumed and a new approval is required. Test-only low-level helpers and the test principal factory are feature-gated and are not production entry points.
 
 ## Operational controls
 
