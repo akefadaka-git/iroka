@@ -18,6 +18,7 @@ use std::{
 use native_tls::TlsConnector;
 use postgres::{config::SslMode, Client, Config};
 use postgres_native_tls::MakeTlsConnector;
+use sha2::{Digest, Sha256};
 
 use crate::{
     EmergencyStopCoordinator, EmergencyStopError, PrincipalContext, ProviderDispatchPermit,
@@ -30,8 +31,11 @@ static NEXT_PERMIT: AtomicU64 = AtomicU64::new(1);
 
 /// Versioned SQL migration. Applying it repeatedly is safe; it never resets an
 /// existing stop state or deletes outstanding dispatch permits.
-pub const POSTGRES_EMERGENCY_STOP_MIGRATION: &str =
-    include_str!("../migrations/0001_g0_emergency_stop.sql");
+pub const POSTGRES_EMERGENCY_STOP_MIGRATION: &str = concat!(
+    include_str!("../migrations/0001_g0_emergency_stop.sql"),
+    "\n",
+    include_str!("../migrations/0002_g11_postgres_audit.sql")
+);
 
 #[derive(Clone)]
 pub struct PostgresEmergencyStop {
@@ -134,6 +138,10 @@ impl PostgresEmergencyStop {
             decision,
             occurred_at,
         );
+        let mut client = self.connect()?;
+        client.batch_execute("BEGIN").map_err(|_| EmergencyStopError::Unavailable)?;
+        persist_g11_event(&mut client, &event)?;
+        client.batch_execute("COMMIT").map_err(|_| EmergencyStopError::Unavailable)?;
         self.audit_sink
             .append(&event)
             .map_err(|_| EmergencyStopError::Unavailable)
@@ -319,8 +327,7 @@ impl PostgresEmergencyStop {
                     reason,
                     next_generation as i64,
                 )?;
-                self.append_g11_event("orphan_detected", actor, reason, next_generation)?;
-                return Err(EmergencyStopError::Unavailable);
+                        return Err(EmergencyStopError::Unavailable);
             }
             let outstanding: i64 =
                 match client.query_one("SELECT COUNT(*) FROM iroka_g0_dispatch_permits", &[]) {
@@ -344,8 +351,7 @@ impl PostgresEmergencyStop {
                     reason,
                     next_generation,
                 )?;
-                self.append_g11_event("drain_completed", actor, reason, next_generation)?;
-                return Ok(next_generation as u64);
+                        return Ok(next_generation as u64);
             }
             if Instant::now() >= deadline {
                 let reason = "stop remains committed; outstanding permits require reconciliation";
@@ -356,8 +362,7 @@ impl PostgresEmergencyStop {
                     reason,
                     next_generation,
                 )?;
-                self.append_g11_event("drain_timed_out", actor, reason, next_generation)?;
-                return Err(EmergencyStopError::Unavailable);
+                        return Err(EmergencyStopError::Unavailable);
             }
             thread::sleep(Duration::from_millis(20));
         }
@@ -690,6 +695,78 @@ fn append_lifecycle_event(
             ],
         )
         .map_err(|_| EmergencyStopError::Unavailable)?;
+    let capability = format!("g0.stop.{event_type}");
+    let resource = format!("generation:{fencing_generation};reason:{reason}");
+    let occurred_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| EmergencyStopError::Unavailable)?
+        .as_secs();
+    let decision = match event_type {
+        "activation_committed" | "activation_already_active" | "drain_completed" => DecisionCode::Allow,
+        _ => DecisionCode::Escalate,
+    };
+    let event = AuditEvent::new(
+        event_id.clone(), event_id, actor_subject, capability, resource,
+        "g0-schema-v1", decision, occurred_at,
+    );
+    persist_g11_event(client, &event)?;
+    Ok(())
+}
+
+
+fn decision_name(decision: DecisionCode) -> &'static str {
+    match decision {
+        DecisionCode::Allow => "ALLOW",
+        DecisionCode::Deny => "DENY",
+        DecisionCode::RequireApproval => "REQUIRE_APPROVAL",
+        DecisionCode::Escalate => "ESCALATE",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn g11_hash(
+    previous: &[u8], event_id: &str, correlation_id: &str, subject: &str,
+    capability: &str, resource: &str, policy_version: &str, decision: &str, occurred_at: i64,
+) -> [u8; 32] {
+    fn field(hash: &mut Sha256, bytes: &[u8]) {
+        hash.update((bytes.len() as u64).to_be_bytes());
+        hash.update(bytes);
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"IROKA:G11:AUDIT-EVENT:V1\\0");
+    for value in [
+        previous, event_id.as_bytes(), correlation_id.as_bytes(), subject.as_bytes(),
+        capability.as_bytes(), resource.as_bytes(), policy_version.as_bytes(),
+        decision.as_bytes(), occurred_at.to_be_bytes().as_slice(),
+    ] { field(&mut hash, value); }
+    hash.finalize().into()
+}
+
+fn persist_g11_event(client: &mut Client, event: &AuditEvent) -> Result<(), EmergencyStopError> {
+    let occurred_at = i64::try_from(event.occurred_at()).map_err(|_| EmergencyStopError::Unavailable)?;
+    let decision = decision_name(event.decision());
+    client.query_one("SELECT pg_advisory_xact_lock(1196573746, 11)", &[])
+        .map_err(|_| EmergencyStopError::Unavailable)?;
+    let previous: Option<Vec<u8>> = client.query_one(
+        "SELECT event_hash FROM iroka_g11_audit_events ORDER BY sequence DESC LIMIT 1", &[],
+    ).map_err(|_| EmergencyStopError::Unavailable)?.get(0);
+    let previous = previous.unwrap_or_else(|| vec![0; 32]);
+    if previous.len() != 32 { return Err(EmergencyStopError::Unavailable); }
+    let digest = g11_hash(
+        &previous, event.event_id(), event.correlation_id(), event.subject(),
+        event.capability(), event.resource(), event.policy_version(), decision, occurred_at,
+    );
+    client.execute(
+        "INSERT INTO iroka_g11_audit_events
+         (event_id, correlation_id, subject, capability, resource, policy_version,
+          decision, occurred_at, previous_hash, event_hash)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        &[
+            &event.event_id(), &event.correlation_id(), &event.subject(),
+            &event.capability(), &event.resource(), &event.policy_version(),
+            &decision, &occurred_at, &previous, &&digest[..],
+        ],
+    ).map_err(|_| EmergencyStopError::Unavailable)?;
     Ok(())
 }
 
