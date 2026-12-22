@@ -398,3 +398,10 @@ The specifications establish system, language, interoperability and measurable a
 
 **A3 remains blocked** until those decisions and dependencies are resolved, the conformance harness and reviewed oracles are available, the exact-SHA evidence is produced, and the Owner separately authorizes implementation.
 
+
+
+## 11. GitHub Actions stale/orphaned evidence handling
+
+The four historical workflow runs identified in the [GitHub Actions stale/orphaned run escalation record](assurance/GITHUB-ACTIONS-STALE-RUN-ESCALATION.md) are retained solely as immutable historical evidence for a GitHub Actions support escalation. Exclude them from routine progress summaries, readiness calculations, and current validation claims. Do not rerun, duplicate, or attempt to rehabilitate them. Their run IDs and exact SHAs remain in the escalation record, not in ordinary project status reports.
+
+A current A4 validation requires a separate, explicitly authorized run tied to the exact intended commit, with successful exact-checkout/branch-history verification and inspection of formatting, compilation, tests, OpenAPI validation, Clippy, logs, artifacts, and skipped steps. A historical successful run on a different SHA does not validate the current head; a run that fails before substantive checks is not a test result.
