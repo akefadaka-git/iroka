@@ -381,10 +381,28 @@ pub enum RuntimeAuditError {
 }
 
 pub struct CognitiveRuntime<'a, A, G, L> {
-    pub authenticator: &'a A,
-    pub governance: &'a G,
-    pub audit: &'a L,
-    pub expected_audience: &'a str,
+    authenticator: &'a A,
+    governance: &'a G,
+    audit: &'a L,
+    expected_audience: &'a str,
+}
+
+#[cfg(feature = "test-support")]
+impl<'a, A, G, L> CognitiveRuntime<'a, A, G, L> {
+    /// Generic runtime construction is exposed only to the explicit test-support feature.
+    pub fn new_for_test(
+        authenticator: &'a A,
+        governance: &'a G,
+        audit: &'a L,
+        expected_audience: &'a str,
+    ) -> Self {
+        Self {
+            authenticator,
+            governance,
+            audit,
+            expected_audience,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
