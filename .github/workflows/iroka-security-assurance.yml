@@ -1,0 +1,223 @@
+name: IROKA exact-SHA security assurance
+
+on:
+  push:
+    branches: [security/iroka-exact-sha-assurance]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "api/**"
+      - "scripts/**"
+      - "deny.toml"
+      - ".github/workflows/iroka-security-assurance.yml"
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: "Full 40-character commit SHA to scan (must be in this branch history)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: iroka-security-assurance
+  cancel-in-progress: false
+
+jobs:
+  security:
+    name: Exact-SHA security assurance
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      REPORT_DIR: reports
+    steps:
+      - name: Checkout workflow revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve and verify exact target SHA
+        id: target
+        env:
+          INPUT_TARGET_SHA: ${{ inputs.target_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="$INPUT_TARGET_SHA"
+          if [[ -z "$target" && "$GITHUB_EVENT_NAME" == "push" ]]; then
+            message="$(git log -1 --format=%B)"
+            count="$(grep -c '^validate-security-sha:' <<< "$message" || true)"
+            if [[ "$count" -ne 1 ]]; then
+              echo "::error::Push commit must contain exactly one validate-security-sha marker"
+              exit 1
+            fi
+            target="$(sed -nE 's/^validate-security-sha:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<< "$message")"
+          fi
+          if [[ ! "$target" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::target_sha must be a full lowercase 40-character SHA"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_NAME" != "security/iroka-exact-sha-assurance" ]]; then
+            echo "::error::Security assurance is restricted to its dedicated branch"
+            exit 1
+          fi
+          git fetch --no-tags origin "refs/heads/$GITHUB_REF_NAME:refs/remotes/origin/$GITHUB_REF_NAME"
+          git checkout --detach "$target"
+          checked_out="$(git rev-parse HEAD)"
+          branch_head="$(git rev-parse "refs/remotes/origin/$GITHUB_REF_NAME")"
+          if [[ "$checked_out" != "$target" ]]; then
+            echo "::error::Checked-out SHA differs from requested target"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$target" "refs/remotes/origin/$GITHUB_REF_NAME"; then
+            echo "::error::Target SHA is not in the selected branch history"
+            exit 1
+          fi
+          echo "sha=$target" >> "$GITHUB_OUTPUT"
+          echo "branch_head=$branch_head" >> "$GITHUB_OUTPUT"
+          echo "Validated exact security target: $target"
+          echo "Security branch head: $branch_head"
+
+      - name: Prepare independent evidence directory
+        run: mkdir -p "$REPORT_DIR/sbom" "$REPORT_DIR/codeql"
+
+      - name: Record toolchain and provenance
+        env:
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+          BRANCH_HEAD: ${{ steps.target.outputs.branch_head }}
+        run: |
+          {
+            echo "IROKA exact-SHA security assurance"
+            echo "target_sha=$TARGET_SHA"
+            echo "workflow_sha=$GITHUB_SHA"
+            echo "branch=$GITHUB_REF_NAME"
+            echo "branch_head=$BRANCH_HEAD"
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            echo "run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "utc_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "runner_image=$ImageOS/$ImageVersion"
+            echo "rustc=$(rustc --version 2>/dev/null || echo not-installed-yet)"
+            echo "cargo=$(cargo --version 2>/dev/null || echo not-installed-yet)"
+          } > "$REPORT_DIR/provenance.txt"
+
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version | tee "$REPORT_DIR/rust-toolchain.txt"
+          cargo --version | tee -a "$REPORT_DIR/rust-toolchain.txt"
+
+      - name: Initialize CodeQL for Rust
+        uses: github/codeql-action/init@v3
+        with:
+          languages: rust
+          build-mode: autobuild
+
+      - name: Run CodeQL source analysis
+        id: codeql
+        uses: github/codeql-action/analyze@v3
+        continue-on-error: true
+        with:
+          category: "/language:rust"
+          output: reports/codeql
+
+      - name: Install cargo-audit and audit locked dependencies
+        id: audit
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install cargo-audit --locked
+          cargo audit --locked --json > "$REPORT_DIR/cargo-audit.json"
+
+      - name: Scan repository and history for exposed secrets
+        id: gitleaks
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install github.com/zricethezav/gitleaks/v8@v8.24.2
+          "$(go env GOPATH)/bin/gitleaks" version > "$REPORT_DIR/gitleaks-version.txt"
+          "$(go env GOPATH)/bin/gitleaks" detect --source . --report-format json --report-path "$REPORT_DIR/gitleaks-redacted.json" --redact --exit-code 1
+
+      - name: Generate CycloneDX SBOM and locked dependency metadata
+        id: sbom
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo metadata --locked --format-version 1 > "$REPORT_DIR/cargo-metadata.json"
+          cargo install cargo-cyclonedx --locked
+          cargo cyclonedx --format json --all
+          find . -type f -name 'bom.json' -not -path './target/*' -print -exec cp --parents {} "$REPORT_DIR/sbom/" \;
+          if ! find "$REPORT_DIR/sbom" -type f -name 'bom.json' -print -quit | grep -q .; then
+            echo "::error::No CycloneDX BOM was generated"
+            exit 1
+          fi
+
+      - name: Build security gate summary and manifest
+        if: always()
+        env:
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+          CODEQL_OUTCOME: ${{ steps.codeql.outcome }}
+          AUDIT_OUTCOME: ${{ steps.audit.outcome }}
+          GITLEAKS_OUTCOME: ${{ steps.gitleaks.outcome }}
+          SBOM_OUTCOME: ${{ steps.sbom.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "# IROKA security assurance result"
+            echo
+            echo "- Target SHA: `$TARGET_SHA`"
+            echo "- Workflow SHA: `$GITHUB_SHA`"
+            echo "- Run: [$GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+            echo "- Branch: `$GITHUB_REF_NAME`"
+            echo
+            echo "| Control | Outcome |"
+            echo "|---|---|"
+            echo "| CodeQL Rust SAST | $CODEQL_OUTCOME |"
+            echo "| cargo-audit | $AUDIT_OUTCOME |"
+            echo "| Gitleaks | $GITLEAKS_OUTCOME |"
+            echo "| CycloneDX SBOM + Cargo metadata | $SBOM_OUTCOME |"
+          } > "$REPORT_DIR/SECURITY-RESULT.md"
+          {
+            echo "target_sha=$TARGET_SHA"
+            echo "workflow_sha=$GITHUB_SHA"
+            echo "branch=$GITHUB_REF_NAME"
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            echo "codeql_outcome=$CODEQL_OUTCOME"
+            echo "cargo_audit_outcome=$AUDIT_OUTCOME"
+            echo "gitleaks_outcome=$GITLEAKS_OUTCOME"
+            echo "sbom_outcome=$SBOM_OUTCOME"
+          } > "$REPORT_DIR/security-manifest.txt"
+          cat "$REPORT_DIR/SECURITY-RESULT.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Enforce security gate
+        if: always()
+        env:
+          CODEQL_OUTCOME: ${{ steps.codeql.outcome }}
+          AUDIT_OUTCOME: ${{ steps.audit.outcome }}
+          GITLEAKS_OUTCOME: ${{ steps.gitleaks.outcome }}
+          SBOM_OUTCOME: ${{ steps.sbom.outcome }}
+        run: |
+          if [[ "$CODEQL_OUTCOME" != "success" || "$AUDIT_OUTCOME" != "success" || "$GITLEAKS_OUTCOME" != "success" || "$SBOM_OUTCOME" != "success" ]]; then
+            echo "::error::Security assurance incomplete or one or more blocking findings were reported"
+            exit 1
+          fi
+
+      - name: Upload independent security evidence bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iroka-security-assurance-${{ github.run_id }}-${{ steps.target.outputs.sha }}
+          path: reports/
+          if-no-files-found: error
+          retention-days: 90
