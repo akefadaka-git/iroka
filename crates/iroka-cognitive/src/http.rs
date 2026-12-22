@@ -253,6 +253,15 @@ fn router_with_provider_limit(
         })
 }
 
+/// Unsealed router access is available only to explicitly opted-in test builds.
+#[cfg(feature = "test-support")]
+pub fn test_router_with_provider_limit(
+    backend: Arc<dyn CognitiveHttpBackend>,
+    max_concurrent_calls: usize,
+) -> Router {
+    router_with_provider_limit(backend, max_concurrent_calls)
+}
+
 /// Serve on a caller-provided listener after deployment has installed its trust,
 /// policy, provider and durable audit configuration.
 pub async fn serve<B>(
