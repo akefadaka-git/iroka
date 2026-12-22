@@ -48,6 +48,7 @@ pub struct PostgresEmergencyStop {
 struct PoolState {
     idle: Vec<Client>,
     total: usize,
+    dispatch_in_use: usize,
 }
 
 /// A small bounded pool with a strict checkout deadline. Connections are
@@ -65,6 +66,7 @@ struct PostgresConnectionPool {
 struct PooledClient {
     client: Option<Client>,
     pool: Arc<PostgresConnectionPool>,
+    dispatch: bool,
 }
 
 impl Deref for PooledClient {
@@ -90,6 +92,9 @@ impl Drop for PooledClient {
         let Ok(mut state) = self.pool.state.lock() else {
             return;
         };
+        if self.dispatch {
+            state.dispatch_in_use = state.dispatch_in_use.saturating_sub(1);
+        }
         if reusable {
             state.idle.push(client);
         } else {
@@ -116,7 +121,7 @@ impl PostgresConnectionPool {
             connect_timeout,
             max_size,
             checkout_timeout,
-            state: Mutex::new(PoolState { idle: Vec::new(), total: 0 }),
+            state: Mutex::new(PoolState { idle: Vec::new(), total: 0, dispatch_in_use: 0 }),
             available: Condvar::new(),
         }))
     }
@@ -134,22 +139,36 @@ impl PostgresConnectionPool {
         Ok(client)
     }
 
-    fn checkout(self: &Arc<Self>) -> Result<PooledClient, EmergencyStopError> {
+    fn checkout(self: &Arc<Self>, dispatch: bool) -> Result<PooledClient, EmergencyStopError> {
         let deadline = Instant::now() + self.checkout_timeout;
         loop {
             let mut state = self.state.lock().map_err(|_| EmergencyStopError::Unavailable)?;
+            if dispatch && state.dispatch_in_use >= self.max_size.saturating_sub(1) {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() { return Err(EmergencyStopError::Unavailable); }
+                let (next_state, timeout) = self.available.wait_timeout(state, remaining)
+                    .map_err(|_| EmergencyStopError::Unavailable)?;
+                state = next_state;
+                if timeout.timed_out() && state.dispatch_in_use >= self.max_size.saturating_sub(1) {
+                    return Err(EmergencyStopError::Unavailable);
+                }
+                continue;
+            }
             if let Some(client) = state.idle.pop() {
-                return Ok(PooledClient { client: Some(client), pool: Arc::clone(self) });
+                if dispatch { state.dispatch_in_use += 1; }
+                return Ok(PooledClient { client: Some(client), pool: Arc::clone(self), dispatch });
             }
             if state.total < self.max_size {
                 state.total += 1;
+                if dispatch { state.dispatch_in_use += 1; }
                 drop(state);
                 return match self.create_connection() {
-                    Ok(client) => Ok(PooledClient { client: Some(client), pool: Arc::clone(self) }),
+                    Ok(client) => Ok(PooledClient { client: Some(client), pool: Arc::clone(self), dispatch }),
                     Err(error) => {
                         if let Ok(mut state) = self.state.lock() {
                             state.total = state.total.saturating_sub(1);
-                            self.available.notify_one();
+                            if dispatch { state.dispatch_in_use = state.dispatch_in_use.saturating_sub(1); }
+                            self.available.notify_all();
                         }
                         Err(error)
                     }
@@ -291,7 +310,11 @@ impl PostgresEmergencyStop {
     }
 
     fn connect(&self) -> Result<PooledClient, EmergencyStopError> {
-        self.pool.checkout()
+        self.pool.checkout(false)
+    }
+
+    fn connect_dispatch(&self) -> Result<PooledClient, EmergencyStopError> {
+        self.pool.checkout(true)
     }
 
     /// Activate the durable stop using an authenticated Kernel principal.
@@ -696,7 +719,7 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
     fn acquire_dispatch_permit(
         &self,
     ) -> Result<Box<dyn ProviderDispatchPermit + '_>, EmergencyStopError> {
-        let mut client = match self.connect() {
+        let mut client = match self.connect_dispatch() {
             Ok(client) => client,
             Err(_) => {
                 let _ = self.append_g11_event(
@@ -1186,14 +1209,14 @@ mod tests {
             1,
             Duration::from_millis(120),
         ).unwrap();
-        let first = pool.checkout().unwrap();
+        let first = pool.checkout(false).unwrap();
         let started = Instant::now();
-        assert!(pool.checkout().is_err(), "a full pool must fail closed at its checkout deadline");
+        assert!(pool.checkout(false).is_err(), "a full pool must fail closed at its checkout deadline");
         let elapsed = started.elapsed();
         assert!(elapsed >= Duration::from_millis(100), "checkout must wait for the configured bound");
         assert!(elapsed < Duration::from_millis(700), "checkout must not exceed a bounded scheduling allowance");
         drop(first);
-        assert!(pool.checkout().is_ok(), "a released slot must become reusable");
+        assert!(pool.checkout(false).is_ok(), "a released slot must become reusable");
     }
 
     #[test]
@@ -1218,6 +1241,29 @@ mod tests {
         drop(first);
         drop(second);
         assert_eq!(pool.state.lock().unwrap().idle.len(), 2);
+    }
+
+    #[test]
+    fn bounded_pool_reserves_a_connection_for_stop_control_operations() {
+        let Some((_fixture, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        let pool = PostgresConnectionPool::new(
+            config,
+            TlsConnector::builder().build().unwrap(),
+            Duration::from_secs(2),
+            2,
+            Duration::from_millis(150),
+        ).unwrap();
+        let dispatch = pool.checkout(true).unwrap();
+        assert_eq!(pool.state.lock().unwrap().dispatch_in_use, 1);
+        let control = pool.checkout(false).expect("reserved control slot must remain available");
+        assert_eq!(pool.state.lock().unwrap().total, 2);
+        assert!(pool.checkout(false).is_err(), "the hard pool maximum must still apply");
+        drop(dispatch);
+        drop(control);
+        assert_eq!(pool.state.lock().unwrap().dispatch_in_use, 0);
     }
 
     #[test]
