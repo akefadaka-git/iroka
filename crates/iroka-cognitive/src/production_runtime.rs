@@ -72,6 +72,31 @@ pub struct ProductionRuntimeComposition<G> {
     governance: Arc<PostgresGovernance<G>>,
 }
 
+
+impl<A, G, L, P, C> crate::http::production_sealed::Sealed
+    for RuntimeHttpBackend<A, PostgresGovernance<G>, L, P, C>
+where
+    A: PrincipalAuthenticator + Send + Sync + 'static,
+    A::Principal: Send + Sync,
+    G: GovernancePort<A::Principal> + Send + Sync + 'static,
+    L: RuntimeAudit + Send + Sync + 'static,
+    P: ModelProvider + Send + Sync + 'static,
+    C: UnixClock + 'static,
+{
+}
+
+impl<A, G, L, P, C> crate::http::ProductionCognitiveHttpBackend
+    for RuntimeHttpBackend<A, PostgresGovernance<G>, L, P, C>
+where
+    A: PrincipalAuthenticator + Send + Sync + 'static,
+    A::Principal: Send + Sync,
+    G: GovernancePort<A::Principal> + Send + Sync + 'static,
+    L: RuntimeAudit + Send + Sync + 'static,
+    P: ModelProvider + Send + Sync + 'static,
+    C: UnixClock + 'static,
+{
+}
+
 impl<G> ProductionRuntimeComposition<G> {
     pub fn new(inner_governance: G, emergency_stop: PostgresEmergencyStop) -> Self {
         Self {
