@@ -7,7 +7,7 @@ use std::{
 
 use axum::http::StatusCode;
 use iroka_cognitive::http::{
-    router_with_provider_limit, AssistRequestV1, AssistResponseV1, BackendError, CitationV1,
+    test_router_with_provider_limit, AssistRequestV1, AssistResponseV1, BackendError, CitationV1,
     CognitiveHttpBackend,
 };
 use tokio::{
@@ -84,7 +84,7 @@ async fn server_with_limit(
         observed: observed.clone(),
         delay,
     };
-    let app = router_with_provider_limit(Arc::new(backend), limit);
+    let app = test_router_with_provider_limit(Arc::new(backend), limit);
     let task = tokio::spawn(async move { axum::serve(listener, app).await });
     (address, task, observed)
 }
