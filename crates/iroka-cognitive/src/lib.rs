@@ -204,18 +204,22 @@ pub trait EmergencyStopCoordinator: Send + Sync {
     ) -> Result<Box<dyn ProviderDispatchPermit + '_>, EmergencyStopError>;
 }
 
-/// Development/test-only, process-local coordinator. Production composition must
-/// inject a durable shared coordinator implementing EmergencyStopCoordinator.
+/// Process-local coordinator used only by in-crate tests. It is not compiled
+/// into production builds; production must inject a durable shared coordinator.
+#[cfg(test)]
 pub struct AtomicEmergencyStop {
     active: RwLock<bool>,
 }
 
+#[cfg(test)]
 struct AtomicDispatchPermit<'a> {
     _guard: RwLockReadGuard<'a, bool>,
 }
 
+#[cfg(test)]
 impl ProviderDispatchPermit for AtomicDispatchPermit<'_> {}
 
+#[cfg(test)]
 impl EmergencyStopCoordinator for AtomicEmergencyStop {
     fn is_active(&self) -> Result<bool, EmergencyStopError> {
         self.active
@@ -258,6 +262,7 @@ pub trait GovernancePort<P: PrincipalContext> {
     ) -> GovernanceOutcome;
 }
 
+#[cfg(test)]
 impl AtomicEmergencyStop {
     pub fn new(active: bool) -> Self {
         Self {
