@@ -25,3 +25,38 @@ CREATE TABLE IF NOT EXISTS iroka_g0_dispatch_permits (
 
 CREATE INDEX IF NOT EXISTS iroka_g0_dispatch_permits_generation_idx
     ON iroka_g0_dispatch_permits (fencing_generation);
+
+-- Lifecycle audit is append-only. State changes and their activation event are
+-- written in the same transaction. Runtime roles receive INSERT/SELECT only.
+CREATE TABLE IF NOT EXISTS iroka_g0_lifecycle_audit (
+    event_id TEXT PRIMARY KEY,
+    event_type TEXT NOT NULL CHECK (event_type IN (
+        'activation_committed',
+        'activation_already_active',
+        'drain_completed',
+        'drain_timed_out',
+        'orphan_detected'
+    )),
+    actor_subject TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    fencing_generation BIGINT NOT NULL CHECK (fencing_generation >= 0),
+    occurred_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+
+CREATE OR REPLACE FUNCTION iroka_g0_reject_lifecycle_audit_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+BEGIN
+    RAISE EXCEPTION 'IROKA lifecycle audit is append-only';
+END;
+$;
+
+DROP TRIGGER IF EXISTS iroka_g0_lifecycle_audit_immutable
+    ON iroka_g0_lifecycle_audit;
+CREATE TRIGGER iroka_g0_lifecycle_audit_immutable
+    BEFORE UPDATE OR DELETE ON iroka_g0_lifecycle_audit
+    FOR EACH ROW EXECUTE FUNCTION iroka_g0_reject_lifecycle_audit_mutation();
+
+REVOKE UPDATE, DELETE, TRUNCATE ON iroka_g0_lifecycle_audit FROM PUBLIC;
+
