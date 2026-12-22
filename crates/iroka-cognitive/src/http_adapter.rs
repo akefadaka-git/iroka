@@ -64,7 +64,14 @@ impl<A, G, L, P, C> RuntimeHttpBackend<A, G, L, P, C> {
         provider: Arc<P>,
         clock: Arc<C>,
     ) -> Self {
-        Self::new(authenticator, governance, audit, expected_audience, provider, clock)
+        Self::new(
+            authenticator,
+            governance,
+            audit,
+            expected_audience,
+            provider,
+            clock,
+        )
     }
 }
 
