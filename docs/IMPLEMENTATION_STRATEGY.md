@@ -400,7 +400,7 @@ The specifications establish system, language, interoperability and measurable a
 
 
 
-## 11. GitHub Actions stale/orphaned evidence handling
+## 17. GitHub Actions stale/orphaned evidence handling
 
 The four historical workflow runs identified in the [GitHub Actions stale/orphaned run escalation record](assurance/GITHUB-ACTIONS-STALE-RUN-ESCALATION.md) are retained solely as immutable historical evidence for a GitHub Actions support escalation. Exclude them from routine progress summaries, readiness calculations, and current validation claims. Do not rerun, duplicate, or attempt to rehabilitate them. Their run IDs and exact SHAs remain in the escalation record, not in ordinary project status reports.
 
