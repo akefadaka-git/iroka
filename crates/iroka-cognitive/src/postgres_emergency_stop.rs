@@ -744,15 +744,25 @@ mod tests {
 
     #[test]
     fn activation_and_drain_are_durably_audited_and_audit_rows_are_immutable() {
-        let Some((coordinator, config)) = test_coordinator() else {
+        let Some((_fixture_coordinator, config)) = test_coordinator() else {
             eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
             return;
         };
         deactivate_for_test(&config);
+        let g11_audit = Arc::new(SqliteAuditSink::open_in_memory().unwrap());
+        let coordinator = PostgresEmergencyStop::with_audit_sink(
+            config.clone(),
+            Duration::from_secs(2),
+            Duration::from_millis(500),
+            g11_audit.clone(),
+        )
+        .unwrap();
         assert_eq!(
             coordinator.activate_for_test("verified-test-owner", "operator initiated stop"),
             Ok(1)
         );
+        assert_eq!(g11_audit.head().unwrap().0, 3);
+        assert_eq!(g11_audit.verify_integrity(), Ok(()));
 
         let mut client = config.connect(NoTls).unwrap();
         let events = client
@@ -995,10 +1005,12 @@ mod tests {
         let mut config = Config::new();
         config.host("127.0.0.1").port(1).user("invalid");
         config.ssl_mode(SslMode::Disable);
-        let coordinator = PostgresEmergencyStop::with_config(
+        let g11_audit = Arc::new(SqliteAuditSink::open_in_memory().unwrap());
+        let coordinator = PostgresEmergencyStop::with_audit_sink(
             config,
             Duration::from_millis(100),
             Duration::from_millis(100),
+            g11_audit.clone(),
         )
         .unwrap();
         assert_eq!(
@@ -1009,6 +1021,7 @@ mod tests {
             coordinator.acquire_dispatch_permit().err().map(|_| ()),
             Some(())
         );
+        assert_eq!(g11_audit.head().unwrap().0, 2);
     }
 
     #[test]
