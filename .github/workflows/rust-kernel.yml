@@ -71,7 +71,20 @@ jobs:
           if [[ -z "$TARGET_SHA" && "$GITHUB_EVENT_NAME" == "push" ]]; then
             case "$GITHUB_REF_NAME" in
               ci/exact-sha-ancestry-guard)
-                TARGET_SHA="$(git log -1 --format=%B | sed -n 's/^validate-sha:[[:space:]]*//p' | head -n 1)"
+                COMMIT_MESSAGE="$(git log -1 --format=%B)"
+                marker_count="$(grep -c '^validate-sha:' <<< "$COMMIT_MESSAGE" || true)"
+                if [[ "$marker_count" -gt 1 ]]; then
+                  echo "::error::Commit message must contain at most one validate-sha marker"
+                  exit 1
+                elif [[ "$marker_count" -eq 1 ]]; then
+                  TARGET_SHA="$(sed -nE 's/^validate-sha:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<< "$COMMIT_MESSAGE")"
+                  if [[ -z "$TARGET_SHA" ]]; then
+                    echo "::error::Malformed validate-sha marker; expected exactly 40 lowercase hexadecimal characters"
+                    exit 1
+                  fi
+                else
+                  TARGET_SHA="$GITHUB_SHA"
+                fi
                 ;;
               feat/igacms-a3-implementation|feat/iroka-cognitive-runtime)
                 TARGET_SHA="$GITHUB_SHA"
