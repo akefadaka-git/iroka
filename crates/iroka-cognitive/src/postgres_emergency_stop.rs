@@ -42,11 +42,28 @@ pub const POSTGRES_EMERGENCY_STOP_MIGRATION: &str = concat!(
     include_str!("../migrations/0004_g0_backend_liveness_function.sql")
 );
 
+/// Authorization boundary for destructive orphan-permit reconciliation.
+/// Production implementations must evaluate the dedicated G0 reconciliation
+/// capability through the trusted Kernel and require the configured approval
+/// policy. Authentication alone is not authorization.
+pub trait OrphanReconciliationAuthorizer: Send + Sync {
+    fn authorize(&self, actor: &VerifiedPrincipal, permit_id: &str) -> bool;
+}
+
+struct DenyOrphanReconciliation;
+
+impl OrphanReconciliationAuthorizer for DenyOrphanReconciliation {
+    fn authorize(&self, _actor: &VerifiedPrincipal, _permit_id: &str) -> bool {
+        false
+    }
+}
+
 #[derive(Clone)]
 pub struct PostgresEmergencyStop {
     pool: Arc<PostgresConnectionPool>,
     drain_timeout: Duration,
     audit_sink: Arc<dyn AuditSink + Send + Sync>,
+    reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
 }
 
 struct PoolState {
@@ -246,6 +263,32 @@ impl PostgresEmergencyStop {
         Self::with_audit_sink(config, connect_timeout, drain_timeout, audit_sink)
     }
 
+    /// Construct the coordinator with an explicit trusted Kernel-backed
+    /// authorization adapter for orphan reconciliation. The ordinary
+    /// constructor remains deny-by-default.
+    pub fn from_database_url_with_reconciliation_authorizer(
+        database_url: &str,
+        audit_sink: Arc<dyn AuditSink + Send + Sync>,
+        reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
+        connect_timeout: Duration,
+        drain_timeout: Duration,
+    ) -> Result<Self, EmergencyStopError> {
+        if connect_timeout.is_zero() || drain_timeout.is_zero() {
+            return Err(EmergencyStopError::Unavailable);
+        }
+        let mut config =
+            Config::from_str(database_url).map_err(|_| EmergencyStopError::Unavailable)?;
+        config.ssl_mode(SslMode::Require);
+        config.connect_timeout(connect_timeout);
+        Self::with_audit_sink_and_authorizer(
+            config,
+            connect_timeout,
+            drain_timeout,
+            audit_sink,
+            reconciliation_authorizer,
+        )
+    }
+
     #[cfg(test)]
     fn with_config(
         config: Config,
@@ -264,6 +307,22 @@ impl PostgresEmergencyStop {
         drain_timeout: Duration,
         audit_sink: Arc<dyn AuditSink + Send + Sync>,
     ) -> Result<Self, EmergencyStopError> {
+        Self::with_audit_sink_and_authorizer(
+            config,
+            connect_timeout,
+            drain_timeout,
+            audit_sink,
+            Arc::new(DenyOrphanReconciliation),
+        )
+    }
+
+    fn with_audit_sink_and_authorizer(
+        config: Config,
+        connect_timeout: Duration,
+        drain_timeout: Duration,
+        audit_sink: Arc<dyn AuditSink + Send + Sync>,
+        reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
+    ) -> Result<Self, EmergencyStopError> {
         if connect_timeout.is_zero() || drain_timeout.is_zero() {
             return Err(EmergencyStopError::Unavailable);
         }
@@ -275,6 +334,7 @@ impl PostgresEmergencyStop {
             pool,
             drain_timeout,
             audit_sink,
+            reconciliation_authorizer,
         })
     }
 
@@ -556,6 +616,9 @@ impl PostgresEmergencyStop {
         actor: &VerifiedPrincipal,
         permit_id: &str,
     ) -> Result<(), EmergencyStopError> {
+        if !self.reconciliation_authorizer.authorize(actor, permit_id) {
+            return Err(EmergencyStopError::Unavailable);
+        }
         self.reconcile_orphaned_permit_as(actor.subject(), permit_id)
     }
 
