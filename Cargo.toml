@@ -5,7 +5,7 @@ members = ["crates/iroka-kernel", "crates/iroka-cognitive"]
 [workspace.package]
 edition = "2021"
 license = "LicenseRef-Proprietary"
-rust-version = "1.75"
+rust-version = "1.89"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
