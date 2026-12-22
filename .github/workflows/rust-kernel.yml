@@ -5,7 +5,7 @@ name: Rust kernel verification
 
 on:
   push:
-    branches: [feat/igacms-a3-implementation, feat/iroka-cognitive-runtime]
+    branches: [feat/igacms-a3-implementation, feat/iroka-cognitive-runtime, ci/iroka-lockfile-exact-validation]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
