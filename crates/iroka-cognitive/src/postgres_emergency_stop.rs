@@ -618,7 +618,10 @@ impl PostgresEmergencyStop {
         actor: &VerifiedPrincipal,
         permit_id: &str,
     ) -> Result<(), EmergencyStopError> {
-        if !self.reconciliation_authorizer.authorize(actor.subject(), permit_id) {
+        if !self
+            .reconciliation_authorizer
+            .authorize(actor.subject(), permit_id)
+        {
             let mut client = self.connect()?;
             append_lifecycle_event_atomic(
                 &mut client,
@@ -1505,12 +1508,14 @@ mod tests {
     }
 
     fn assert_postgres_g11_chain_is_valid(client: &mut Client) {
-        let rows = client.query(
-            "SELECT event_id, correlation_id, subject, capability, resource,
+        let rows = client
+            .query(
+                "SELECT event_id, correlation_id, subject, capability, resource,
                     policy_version, decision, occurred_at, previous_hash, event_hash
              FROM iroka_g11_audit_events ORDER BY sequence",
-            &[],
-        ).unwrap();
+                &[],
+            )
+            .unwrap();
         let mut previous = vec![0_u8; 32];
         for row in rows {
             let event_id: String = row.get(0);
@@ -1523,7 +1528,10 @@ mod tests {
             let occurred_at: i64 = row.get(7);
             let stored_previous: Vec<u8> = row.get(8);
             let stored_hash: Vec<u8> = row.get(9);
-            assert_eq!(stored_previous, previous, "previous-hash link must be continuous");
+            assert_eq!(
+                stored_previous, previous,
+                "previous-hash link must be continuous"
+            );
             let expected = g11_hash(
                 &previous,
                 &event_id,
@@ -1535,7 +1543,10 @@ mod tests {
                 &decision,
                 occurred_at,
             );
-            assert_eq!(stored_hash, expected, "event hash must cover every persisted field");
+            assert_eq!(
+                stored_hash, expected,
+                "event hash must cover every persisted field"
+            );
             previous = stored_hash;
         }
     }
@@ -1650,18 +1661,30 @@ mod tests {
             .unwrap()
             .get(0);
         assert!(!active, "G11 audit failure must prevent stop activation");
-        let requested: i64 = admin.query_one(
-            "SELECT COUNT(*) FROM iroka_g11_audit_events
+        let requested: i64 = admin
+            .query_one(
+                "SELECT COUNT(*) FROM iroka_g11_audit_events
              WHERE capability = 'g0.stop.activation_requested'",
-            &[],
-        ).unwrap().get(0);
-        let committed: i64 = admin.query_one(
-            "SELECT COUNT(*) FROM iroka_g11_audit_events
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        let committed: i64 = admin
+            .query_one(
+                "SELECT COUNT(*) FROM iroka_g11_audit_events
              WHERE capability = 'g0.stop.activation_committed'",
-            &[],
-        ).unwrap().get(0);
-        assert_eq!(requested, 1, "PostgreSQL retains the durable request-intent event");
-        assert_eq!(committed, 0, "no activation event may exist when the secondary sink fails");
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(
+            requested, 1,
+            "PostgreSQL retains the durable request-intent event"
+        );
+        assert_eq!(
+            committed, 0,
+            "no activation event may exist when the secondary sink fails"
+        );
     }
 
     #[test]
@@ -1672,21 +1695,30 @@ mod tests {
         };
         deactivate_for_test(&config);
         let mut admin = config.connect(NoTls).unwrap();
-        admin.batch_execute("DROP TABLE iroka_g11_audit_events").unwrap();
+        admin
+            .batch_execute("DROP TABLE iroka_g11_audit_events")
+            .unwrap();
         let coordinator = PostgresEmergencyStop::with_config(
             config.clone(),
             Duration::from_secs(2),
             Duration::from_millis(500),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(
             coordinator.activate_for_test("test-owner", "G11 table unavailable"),
             Err(EmergencyStopError::Unavailable)
         );
-        let active: bool = admin.query_one(
-            "SELECT active FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE",
-            &[],
-        ).unwrap().get(0);
-        assert!(!active, "missing G11 persistence must prevent G0 activation");
+        let active: bool = admin
+            .query_one(
+                "SELECT active FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        assert!(
+            !active,
+            "missing G11 persistence must prevent G0 activation"
+        );
     }
 
     #[test]
@@ -1942,19 +1974,26 @@ mod tests {
             "verified-but-unauthorized-operator",
             "authorization denied for orphan permit: permit-denied-test",
             0,
-        ).unwrap();
-        let lifecycle: i64 = client.query_one(
-            "SELECT COUNT(*) FROM iroka_g0_lifecycle_audit
+        )
+        .unwrap();
+        let lifecycle: i64 = client
+            .query_one(
+                "SELECT COUNT(*) FROM iroka_g0_lifecycle_audit
              WHERE event_type = 'orphan_reconciliation_denied'
                AND actor_subject = 'verified-but-unauthorized-operator'",
-            &[],
-        ).unwrap().get(0);
-        let audit: i64 = client.query_one(
-            "SELECT COUNT(*) FROM iroka_g11_audit_events
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        let audit: i64 = client
+            .query_one(
+                "SELECT COUNT(*) FROM iroka_g11_audit_events
              WHERE capability = 'g0.stop.orphan_reconciliation_denied'
                AND decision = 'ESCALATE'",
-            &[],
-        ).unwrap().get(0);
+                &[],
+            )
+            .unwrap()
+            .get(0);
         assert_eq!(lifecycle, 1);
         assert_eq!(audit, 1);
         assert_postgres_g11_chain_is_valid(&mut client);
@@ -2125,26 +2164,38 @@ mod tests {
             .unwrap();
         let backend_pid: i32 = backend.get(0);
         let backend_start: String = backend.get(1);
-        admin.execute(
-            "INSERT INTO iroka_g0_dispatch_permits
+        admin
+            .execute(
+                "INSERT INTO iroka_g0_dispatch_permits
                 (permit_id, fencing_generation, admitted_at, backend_pid, backend_start)
              VALUES ('live-admin-backend-probe', 0, clock_timestamp(), $1, $2)",
-            &[&backend_pid, &backend_start],
-        ).unwrap();
+                &[&backend_pid, &backend_start],
+            )
+            .unwrap();
         assert_eq!(
             runtime.is_active(),
             Ok(false),
             "restricted role must not misclassify another live backend as orphaned"
         );
-        admin.execute(
-            "DELETE FROM iroka_g0_dispatch_permits WHERE permit_id = 'live-admin-backend-probe'",
-            &[],
-        ).unwrap();
-        let has_stats_role: bool = runtime.connect().unwrap().query_one(
-            "SELECT pg_has_role(current_user, 'pg_read_all_stats', 'MEMBER')",
-            &[],
-        ).unwrap().get(0);
-        assert!(!has_stats_role, "runtime role must not receive broad pg_read_all_stats");
+        admin
+            .execute(
+                "DELETE FROM iroka_g0_dispatch_permits WHERE permit_id = 'live-admin-backend-probe'",
+                &[],
+            )
+            .unwrap();
+        let has_stats_role: bool = runtime
+            .connect()
+            .unwrap()
+            .query_one(
+                "SELECT pg_has_role(current_user, 'pg_read_all_stats', 'MEMBER')",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        assert!(
+            !has_stats_role,
+            "runtime role must not receive broad pg_read_all_stats"
+        );
 
         let permit = runtime
             .acquire_dispatch_permit()
