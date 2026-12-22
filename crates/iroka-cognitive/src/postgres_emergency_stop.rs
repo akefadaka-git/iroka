@@ -1914,7 +1914,8 @@ mod tests {
              GRANT SELECT, INSERT, DELETE ON iroka_g0_dispatch_permits TO {role};
              GRANT SELECT, INSERT ON iroka_g0_lifecycle_audit TO {role};
              GRANT SELECT, INSERT ON iroka_g11_audit_events TO {role};
-             GRANT USAGE, SELECT ON SEQUENCE iroka_g11_audit_events_sequence_seq TO {role};"
+             GRANT USAGE, SELECT ON SEQUENCE iroka_g11_audit_events_sequence_seq TO {role};
+             GRANT EXECUTE ON FUNCTION iroka_g0_backend_identity_alive(INTEGER, TEXT) TO {role};"
             ))
             .unwrap();
 
@@ -1931,6 +1932,35 @@ mod tests {
         .unwrap();
 
         deactivate_for_test(&config);
+
+        // The runtime role must see the exact liveness result through the
+        // SECURITY DEFINER function without joining pg_read_all_stats.
+        let backend = admin
+            .query_one("SELECT pg_backend_pid(), backend_start::text FROM pg_stat_activity WHERE pid = pg_backend_pid()", &[])
+            .unwrap();
+        let backend_pid: i32 = backend.get(0);
+        let backend_start: String = backend.get(1);
+        admin.execute(
+            "INSERT INTO iroka_g0_dispatch_permits
+                (permit_id, fencing_generation, admitted_at, backend_pid, backend_start)
+             VALUES ('live-admin-backend-probe', 0, clock_timestamp(), $1, $2)",
+            &[&backend_pid, &backend_start],
+        ).unwrap();
+        assert_eq!(
+            runtime.is_active(),
+            Ok(false),
+            "restricted role must not misclassify another live backend as orphaned"
+        );
+        admin.execute(
+            "DELETE FROM iroka_g0_dispatch_permits WHERE permit_id = 'live-admin-backend-probe'",
+            &[],
+        ).unwrap();
+        let has_stats_role: bool = runtime.connect().unwrap().query_one(
+            "SELECT pg_has_role(current_user, 'pg_read_all_stats', 'MEMBER')",
+            &[],
+        ).unwrap().get(0);
+        assert!(!has_stats_role, "runtime role must not receive broad pg_read_all_stats");
+
         let permit = runtime
             .acquire_dispatch_permit()
             .expect("least-privilege role admits dispatch");
