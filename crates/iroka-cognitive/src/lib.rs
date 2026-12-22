@@ -1427,7 +1427,9 @@ mod tests {
     #[test]
     fn direct_runtime_unicode_resource_limits_match_openapi_code_points_and_byte_budget() {
         let auth = TestAuthenticator;
-        let governance = TestGovernance { outcome: GovernanceOutcome::Allow };
+        let governance = TestGovernance {
+            outcome: GovernanceOutcome::Allow,
+        };
         let audit = TestAudit::default();
         let runtime = CognitiveRuntime {
             authenticator: &auth,
@@ -1457,7 +1459,11 @@ mod tests {
             runtime.run(&prompt_byte_overflow, &provider, None),
             Err(RuntimeError::MalformedRequest)
         );
-        assert_eq!(provider.calls.get(), 1, "only the accepted Amharic request may reach the provider");
+        assert_eq!(
+            provider.calls.get(),
+            1,
+            "only the accepted Amharic request may reach the provider"
+        );
     }
 
     #[test]
