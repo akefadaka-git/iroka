@@ -198,7 +198,9 @@ FROM pg_catalog.pg_proc AS p
 JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
 WHERE n.nspname = 'app_schema'
   AND p.proname = 'iroka_g0_backend_identity_alive'
-  AND pg_get_function_identity_arguments(p.oid) = 'p_backend_pid integer, p_backend_start text';
+  AND p.pronargs = 2
+  AND p.proargtypes[0] = 'integer'::regtype
+  AND p.proargtypes[1] = 'text'::regtype;
 ```
 
 Expected: exactly one intended function; owner is `iroka_g0_liveness_owner`; `security_definer = true`; function settings include `search_path=pg_catalog`; runtime EXECUTE is true; PUBLIC EXECUTE is false. Confirm the liveness owner is the only principal with the intended broad statistics visibility.
