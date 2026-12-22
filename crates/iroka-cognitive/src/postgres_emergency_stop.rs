@@ -33,7 +33,9 @@ static NEXT_PERMIT: AtomicU64 = AtomicU64::new(1);
 pub const POSTGRES_EMERGENCY_STOP_MIGRATION: &str = concat!(
     include_str!("../migrations/0001_g0_emergency_stop.sql"),
     "\n",
-    include_str!("../migrations/0002_g11_postgres_audit.sql")
+    include_str!("../migrations/0002_g11_postgres_audit.sql"),
+    "\n",
+    include_str!("../migrations/0003_g0_orphan_reconciliation.sql")
 );
 
 #[derive(Clone)]
