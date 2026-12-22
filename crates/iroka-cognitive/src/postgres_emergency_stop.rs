@@ -740,5 +740,4 @@ mod tests {
             "the CI PostgreSQL service has no TLS endpoint; production constructor must fail closed rather than downgrade"
         );
     }
-
 }
