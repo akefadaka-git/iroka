@@ -35,7 +35,7 @@ pub struct RuntimeHttpBackend<A, G, L, P, C> {
 }
 
 impl<A, G, L, P, C> RuntimeHttpBackend<A, G, L, P, C> {
-    pub fn new(
+    pub(crate) fn new(
         authenticator: Arc<A>,
         governance: Arc<G>,
         audit: Arc<L>,
