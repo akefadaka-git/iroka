@@ -733,7 +733,7 @@ mod tests {
         time::Duration,
     };
 
-    use iroka_kernel::{AuditError, SqliteAuditSink};
+    use iroka_kernel::AuditError;
     use native_tls::{Certificate, Identity, TlsAcceptor};
 
     static NEXT_SCHEMA: AtomicU64 = AtomicU64::new(1);
