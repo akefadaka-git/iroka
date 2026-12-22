@@ -359,12 +359,7 @@ fn new_permit_id() -> String {
 mod tests {
     use super::*;
     use postgres::NoTls;
-    use std::{
-        env,
-        sync::mpsc,
-        thread,
-        time::Duration,
-    };
+    use std::{env, sync::mpsc, thread, time::Duration};
 
     static NEXT_SCHEMA: AtomicU64 = AtomicU64::new(1);
 
