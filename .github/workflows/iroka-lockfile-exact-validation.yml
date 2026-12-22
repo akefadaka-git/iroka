@@ -1,0 +1,69 @@
+name: IROKA exact-target lockfile workspace validation
+
+on:
+  push:
+    branches: [ci/iroka-lockfile-exact-validation]
+    paths:
+      - ".github/lockfile-validation.request"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iroka-exact-target-lockfile-validation
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Validate regenerated lockfile against original target
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TARGET_SHA: bc229e1caf63470eb46b1d61575f84b76d868fb3
+      LOCKFILE_BRANCH: ci/iroka-lockfile-exact-validation
+    steps:
+      - name: Checkout original target source revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: bc229e1caf63470eb46b1d61575f84b76d868fb3
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify exact source SHA and overlay only regenerated lockfile
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          git fetch --no-tags origin "refs/heads/$LOCKFILE_BRANCH:refs/remotes/origin/$LOCKFILE_BRANCH"
+          git show "refs/remotes/origin/$LOCKFILE_BRANCH:Cargo.lock" > Cargo.lock
+          test -s Cargo.lock
+          git diff --check
+          changed="$(git status --porcelain)"
+          test "$changed" = " M Cargo.lock"
+          git diff --exit-code -- Cargo.toml crates/*/Cargo.toml
+          echo "Source SHA: $(git rev-parse HEAD)"
+          sha256sum Cargo.lock
+
+      - name: Install stable Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Compile all workspace targets with regenerated lockfile
+        run: cargo check --workspace --all-targets --locked
+
+      - name: Verify production feature set
+        run: cargo check --workspace --all-targets --no-default-features --locked
+
+      - name: Run workspace unit and contract tests
+        run: cargo test --workspace --all-targets --locked
+
+      - name: Validate OpenAPI schema
+        run: ruby scripts/validate_iroka_cognitive_openapi.rb
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -A clippy::pedantic
