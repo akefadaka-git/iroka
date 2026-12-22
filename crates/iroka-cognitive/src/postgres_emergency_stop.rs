@@ -22,7 +22,7 @@ use postgres_native_tls::MakeTlsConnector;
 use crate::{
     EmergencyStopCoordinator, EmergencyStopError, PrincipalContext, ProviderDispatchPermit,
 };
-use iroka_kernel::{AuditEvent, AuditSink, DecisionCode, SqliteAuditSink, VerifiedPrincipal};
+use iroka_kernel::{AuditError, AuditEvent, AuditSink, DecisionCode, SqliteAuditSink, VerifiedPrincipal};
 
 const SCHEMA_VERSION: i32 = 1;
 const STATEMENT_TIMEOUT: &str = "SET statement_timeout = '5000ms'";
@@ -777,6 +777,44 @@ mod tests {
         assert!(client
             .execute("DELETE FROM iroka_g0_lifecycle_audit", &[])
             .is_err());
+    }
+
+    struct FailingG11Audit;
+
+    impl AuditSink for FailingG11Audit {
+        fn append(&self, _event: &AuditEvent) -> Result<(), AuditError> {
+            Err(AuditError::Unavailable)
+        }
+    }
+
+    #[test]
+    fn g11_audit_failure_prevents_stop_activation() {
+        let Some((_coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        deactivate_for_test(&config);
+        let coordinator = PostgresEmergencyStop::with_audit_sink(
+            config.clone(),
+            Duration::from_secs(2),
+            Duration::from_millis(500),
+            Arc::new(FailingG11Audit),
+        )
+        .unwrap();
+
+        assert_eq!(
+            coordinator.activate_for_test("test-owner", "G11 audit unavailable"),
+            Err(EmergencyStopError::Unavailable)
+        );
+        let mut admin = config.connect(NoTls).unwrap();
+        let active: bool = admin
+            .query_one(
+                "SELECT active FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        assert!(!active, "G11 audit failure must prevent stop activation");
     }
 
     #[test]
