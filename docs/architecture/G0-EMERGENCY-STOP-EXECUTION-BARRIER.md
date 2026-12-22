@@ -1,6 +1,6 @@
 # G0 — Emergency-Stop Execution Barrier
 
-Status: owner-authorized design; PostgreSQL selected as production authority; implementation pending
+Status: PostgreSQL adapter, migration, production composition and CI integration tests implemented; G0 audit and operational acceptance remain blocked
 Scope: `feat/iroka-cognitive-runtime`, PR #150 only
 Baseline reviewed: `e270e122f9636ccf90cbd62223df77066c74043d`
 Datastore decision: [G0 Production Datastore Decision](G0-PRODUCTION-DATASTORE-DECISION.md)
@@ -12,9 +12,9 @@ Make emergency stop a mandatory, fail-closed execution barrier. A stop activatio
 ## Existing defects
 
 - `AtomicEmergencyStop` is process-local and cannot coordinate multiple runtime instances.
-- The selected production authority had not previously been implemented.
+- The PostgreSQL coordinator is implemented; its direct G11 audit integration and operator reconciliation controls remain incomplete.
 - Runtime checks the stop flag before dispatch, but a stop can be activated between the final check and `provider.complete()`; permit acquisition must close this race.
-- No production implementation yet defines database outage, restart, or uncertain in-flight behavior.
+- The adapter fails closed on database outage and preserves orphaned permits after backend loss; explicit operator reconciliation and uncertain-outcome audit evidence remain incomplete.
 
 ## Required contract
 
@@ -55,4 +55,4 @@ Use **drain-before-success**. A successful activation is not acknowledged until 
 
 ## Readiness
 
-The design and datastore selection do not establish production readiness. G0 remains blocked until the concrete PostgreSQL adapter, migrations, runtime composition, operational controls, and all acceptance evidence above are complete. PR #150 remains draft.
+The PostgreSQL adapter, migration, mandatory production composition and PostgreSQL 16 CI integration suite are implemented. Exact-SHA validation passed on `15ab6219a83db6020e742b9b1aa728d10b321c39` (run [#50993586106](https://github.com/akefadaka-git/iroka/actions/runs/50993586106)): 139 tests passed, including 45 PostgreSQL coordinator tests; zero ignored. G0 remains blocked on direct G11 audit integration for stop lifecycle events, safe audited orphan reconciliation, positive/negative TLS verification tests, production migration/credential/restore runbooks, operational monitoring, and full end-to-end uncertain-outcome acceptance. PR #150 remains draft.
