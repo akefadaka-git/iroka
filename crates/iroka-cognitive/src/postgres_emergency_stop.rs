@@ -633,6 +633,32 @@ mod tests {
     }
 
     #[test]
+    fn lifecycle_audit_unavailable_rolls_back_stop_activation() {
+        let Some((coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        deactivate_for_test(&config);
+        let mut admin = config.connect(NoTls).unwrap();
+        admin
+            .batch_execute("DROP TABLE iroka_g0_lifecycle_audit")
+            .unwrap();
+
+        assert_eq!(
+            coordinator.activate_for_test("test-owner", "audit store unavailable"),
+            Err(EmergencyStopError::Unavailable)
+        );
+        let active: bool = admin
+            .query_one(
+                "SELECT active FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        assert!(!active, "activation must roll back when lifecycle audit cannot persist");
+    }
+
+    #[test]
     fn missing_schema_and_missing_singleton_row_fail_closed() {
         let Some((coordinator, config)) = test_coordinator() else {
             eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
