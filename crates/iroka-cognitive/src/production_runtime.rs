@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use crate::{
     http_adapter::{RuntimeHttpBackend, UnixClock},
-    EmergencyStopCoordinator, EmergencyStopError, GovernanceOutcome, GovernancePort,
-    ModelProvider, PrincipalAuthenticator, PrincipalContext, ProviderDispatchPermit, RuntimeAudit,
+    EmergencyStopCoordinator, EmergencyStopError, GovernanceOutcome, GovernancePort, ModelProvider,
+    PrincipalAuthenticator, PrincipalContext, ProviderDispatchPermit, RuntimeAudit,
 };
 use iroka_kernel::{AuthorizationRequest, SignedOwnerApproval};
 
@@ -20,7 +20,10 @@ pub struct PostgresGovernance<G> {
 
 impl<G> PostgresGovernance<G> {
     pub fn new(inner: G, emergency_stop: PostgresEmergencyStop) -> Self {
-        Self { inner, emergency_stop: Arc::new(emergency_stop) }
+        Self {
+            inner,
+            emergency_stop: Arc::new(emergency_stop),
+        }
     }
 
     pub fn coordinator(&self) -> &PostgresEmergencyStop {
@@ -52,7 +55,14 @@ where
         correlation_id: &str,
         now: u64,
     ) -> GovernanceOutcome {
-        self.inner.authorize(principal, request, approval, request_id, correlation_id, now)
+        self.inner.authorize(
+            principal,
+            request,
+            approval,
+            request_id,
+            correlation_id,
+            now,
+        )
     }
 }
 
