@@ -527,9 +527,14 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
                 return Err(EmergencyStopError::Unavailable);
             }
         };
-        client
-            .batch_execute("BEGIN")
-            .map_err(|_| EmergencyStopError::Unavailable)?;
+        if client.batch_execute("BEGIN").is_err() {
+            self.record_coordinator_unavailable(
+                "runtime",
+                "could not begin dispatch admission transaction",
+                0,
+            );
+            return Err(EmergencyStopError::Unavailable);
+        }
         let state = client.query_one(
             "SELECT active, schema_version, fencing_generation
              FROM iroka_g0_emergency_stop
@@ -541,11 +546,21 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             Ok(row) => (row.get(0), row.get(1), row.get(2)),
             Err(_) => {
                 let _ = client.batch_execute("ROLLBACK");
+                self.record_coordinator_unavailable(
+                    "runtime",
+                    "could not read stop state during dispatch admission",
+                    0,
+                );
                 return Err(EmergencyStopError::Unavailable);
             }
         };
         if schema_version != SCHEMA_VERSION || generation < 0 {
             let _ = client.batch_execute("ROLLBACK");
+            self.record_coordinator_unavailable(
+                "runtime",
+                "incompatible stop state during dispatch admission",
+                generation,
+            );
             return Err(EmergencyStopError::Unavailable);
         }
         if active {
@@ -581,14 +596,23 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             return Err(EmergencyStopError::Unavailable);
         }
 
-        let backend = client
-            .query_one(
-                "SELECT pid, backend_start::text
-                 FROM pg_stat_activity
-                 WHERE pid = pg_backend_pid()",
-                &[],
-            )
-            .map_err(|_| EmergencyStopError::Unavailable)?;
+        let backend = match client.query_one(
+            "SELECT pid, backend_start::text
+             FROM pg_stat_activity
+             WHERE pid = pg_backend_pid()",
+            &[],
+        ) {
+            Ok(row) => row,
+            Err(_) => {
+                let _ = client.batch_execute("ROLLBACK");
+                self.record_coordinator_unavailable(
+                    "runtime",
+                    "runtime database role cannot inspect its own backend identity",
+                    generation,
+                );
+                return Err(EmergencyStopError::Unavailable);
+            }
+        };
         let backend_pid: i32 = backend.get(0);
         let backend_start: String = backend.get(1);
         let permit_id = new_permit_id();
@@ -602,11 +626,21 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             .is_err()
         {
             let _ = client.batch_execute("ROLLBACK");
+            self.record_coordinator_unavailable(
+                "runtime",
+                "could not persist dispatch permit",
+                generation,
+            );
             return Err(EmergencyStopError::Unavailable);
         }
-        client
-            .batch_execute("COMMIT")
-            .map_err(|_| EmergencyStopError::Unavailable)?;
+        if client.batch_execute("COMMIT").is_err() {
+            self.record_coordinator_unavailable(
+                "runtime",
+                "dispatch permit commit outcome unavailable",
+                generation,
+            );
+            return Err(EmergencyStopError::Unavailable);
+        }
 
         // Reacquire and retain the shared state lock for the provider's full
         // invocation. The durable permit row was committed first so a lost
