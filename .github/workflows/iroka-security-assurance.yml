@@ -117,7 +117,7 @@ jobs:
         uses: github/codeql-action/init@v3
         with:
           languages: rust
-          build-mode: autobuild
+          build-mode: none
 
       - name: Run CodeQL source analysis
         id: codeql
@@ -175,10 +175,10 @@ jobs:
           {
             echo "# IROKA security assurance result"
             echo
-            echo "- Target SHA: `$TARGET_SHA`"
-            echo "- Workflow SHA: `$GITHUB_SHA`"
+            echo "- Target SHA: ${TARGET_SHA}"
+            echo "- Workflow SHA: ${GITHUB_SHA}"
             echo "- Run: [$GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
-            echo "- Branch: `$GITHUB_REF_NAME`"
+            echo "- Branch: ${GITHUB_REF_NAME}"
             echo
             echo "| Control | Outcome |"
             echo "|---|---|"
