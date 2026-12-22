@@ -405,3 +405,16 @@ The specifications establish system, language, interoperability and measurable a
 The four historical workflow runs identified in the [GitHub Actions stale/orphaned run escalation record](assurance/GITHUB-ACTIONS-STALE-RUN-ESCALATION.md) are retained solely as immutable historical evidence for a GitHub Actions support escalation. Exclude them from routine progress summaries, readiness calculations, and current validation claims. Do not rerun, duplicate, or attempt to rehabilitate them. Their run IDs and exact SHAs remain in the escalation record, not in ordinary project status reports.
 
 A current A4 validation requires a separate, explicitly authorized run tied to the exact intended commit, with successful exact-checkout/branch-history verification and inspection of formatting, compilation, tests, OpenAPI validation, Clippy, logs, artifacts, and skipped steps. A historical successful run on a different SHA does not validate the current head; a run that fails before substantive checks is not a test result.
+
+
+## 18. PostgreSQL G0/G11 operational remediation track
+
+The active implementation is isolated to draft PR [#150](https://github.com/akefadaka-git/iroka/pull/150). The following code increments have been prepared on `feat/iroka-cognitive-runtime`:
+
+1. **Bounded connection pool:** hard maximum of eight connections in the production composition, finite checkout deadline, connection reuse, and discard on failed transaction reset. Dispatch checkouts are capped below the pool maximum so at least one connection remains available for stop/control operations. Tests cover exhaustion timeout, hard-cap enforcement, slot reuse, and reserved control capacity.
+2. **Guarded orphan reconciliation:** reconciliation is explicit and takes a verified Kernel principal. It locks the permit record, checks the exact PID plus backend-start identity, repeats the liveness predicate in the guarded DELETE, and commits the deletion with actor-attributed G0 lifecycle and G11 audit records. Tests cover successful actor-attributed reconciliation, live-backend refusal, and unknown-permit refusal.
+3. **Positive TLS verification:** a test-only CA and a server certificate with a `localhost` SAN exercise a trusted-CA and matching-hostname handshake. Existing untrusted-certificate and trusted-wrong-hostname negative tests remain in place.
+
+**Verification status: implementation only / A4 outstanding.** These changes have not yet passed formatting, compilation, PostgreSQL integration tests, or Clippy. The positive TLS probe deliberately closes after completing the TLS handshake without implementing PostgreSQL's wire protocol; its acceptance assertion is the successful TLS handshake, while the client connection is expected to fail at the subsequent PostgreSQL protocol stage. No production CA or private key is introduced; the test identity is test-only.
+
+Before starting any new validation workflow, inventory all queued and running repository workflows with their run IDs, URLs, states, and exact SHAs. Do not start a second run while one is active. The historical stale/orphaned workflow evidence remains intentionally omitted from routine reporting and is preserved only in the dedicated support-escalation record. PR #150 remains draft; no merge, release, deployment, or production migration execution is authorized.
