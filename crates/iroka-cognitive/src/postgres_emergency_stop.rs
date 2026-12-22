@@ -1424,6 +1424,42 @@ mod tests {
         assert_eq!(preserved_generation, 0);
     }
 
+    fn assert_postgres_g11_chain_is_valid(client: &mut Client) {
+        let rows = client.query(
+            "SELECT event_id, correlation_id, subject, capability, resource,
+                    policy_version, decision, occurred_at, previous_hash, event_hash
+             FROM iroka_g11_audit_events ORDER BY sequence",
+            &[],
+        ).unwrap();
+        let mut previous = vec![0_u8; 32];
+        for row in rows {
+            let event_id: String = row.get(0);
+            let correlation_id: String = row.get(1);
+            let subject: String = row.get(2);
+            let capability: String = row.get(3);
+            let resource: String = row.get(4);
+            let policy_version: String = row.get(5);
+            let decision: String = row.get(6);
+            let occurred_at: i64 = row.get(7);
+            let stored_previous: Vec<u8> = row.get(8);
+            let stored_hash: Vec<u8> = row.get(9);
+            assert_eq!(stored_previous, previous, "previous-hash link must be continuous");
+            let expected = g11_hash(
+                &previous,
+                &event_id,
+                &correlation_id,
+                &subject,
+                &capability,
+                &resource,
+                &policy_version,
+                &decision,
+                occurred_at,
+            );
+            assert_eq!(stored_hash, expected, "event hash must cover every persisted field");
+            previous = stored_hash;
+        }
+    }
+
     #[test]
     fn activation_and_drain_are_durably_audited_and_audit_rows_are_immutable() {
         let Some((_fixture_coordinator, config)) = test_coordinator() else {
@@ -1476,6 +1512,7 @@ mod tests {
             g11_rows[0].get::<_, Vec<u8>>(1),
             "each G11 event links to the preceding event hash"
         );
+        assert_postgres_g11_chain_is_valid(&mut client);
         assert!(client
             .execute(
                 "UPDATE iroka_g11_audit_events SET subject = 'tampered'",
