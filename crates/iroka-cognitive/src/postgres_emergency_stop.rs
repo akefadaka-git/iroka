@@ -173,7 +173,20 @@ impl PostgresEmergencyStop {
             return Err(EmergencyStopError::Unavailable);
         }
 
-        let mut client = self.connect()?;
+        // The G11 request record is durable before any state transition.
+        self.append_g11_event("activation_requested", actor, reason, 0)?;
+        let mut client = match self.connect() {
+            Ok(client) => client,
+            Err(_) => {
+                let _ = self.append_g11_event(
+                    "coordinator_unavailable",
+                    actor,
+                    "database connection unavailable during stop activation",
+                    0,
+                );
+                return Err(EmergencyStopError::Unavailable);
+            }
+        };
         client
             .batch_execute("BEGIN")
             .map_err(|_| EmergencyStopError::Unavailable)?;
@@ -232,16 +245,33 @@ impl PostgresEmergencyStop {
         client
             .batch_execute("COMMIT")
             .map_err(|_| EmergencyStopError::Unavailable)?;
+        self.append_g11_event(
+            if active {
+                "activation_already_active"
+            } else {
+                "activation_committed"
+            },
+            actor,
+            reason,
+            next_generation,
+        )?;
 
         let deadline = Instant::now() + self.drain_timeout;
         loop {
             if self.has_orphaned_permits(&mut client)? {
+                let reason = "orphaned dispatch permit detected during stop drain";
                 append_lifecycle_event(
                     &mut client,
                     "orphan_detected",
                     actor,
-                    "orphaned dispatch permit detected during stop drain",
+                    reason,
                     next_generation as i64,
+                )?;
+                self.append_g11_event(
+                    "orphan_detected",
+                    actor,
+                    reason,
+                    next_generation,
                 )?;
                 return Err(EmergencyStopError::Unavailable);
             }
@@ -250,22 +280,37 @@ impl PostgresEmergencyStop {
                 .map_err(|_| EmergencyStopError::Unavailable)?
                 .get(0);
             if outstanding == 0 {
+                let reason = "all admitted provider dispatch permits drained";
                 append_lifecycle_event(
                     &mut client,
                     "drain_completed",
                     actor,
-                    "all admitted provider dispatch permits drained",
-                    next_generation as i64,
+                    reason,
+                    next_generation,
+                )?;
+                self.append_g11_event(
+                    "drain_completed",
+                    actor,
+                    reason,
+                    next_generation,
                 )?;
                 return Ok(next_generation as u64);
             }
             if Instant::now() >= deadline {
+                let reason =
+                    "stop remains committed; outstanding permits require reconciliation";
                 append_lifecycle_event(
                     &mut client,
                     "drain_timed_out",
                     actor,
-                    "stop remains committed; outstanding permits require reconciliation",
-                    next_generation as i64,
+                    reason,
+                    next_generation,
+                )?;
+                self.append_g11_event(
+                    "drain_timed_out",
+                    actor,
+                    reason,
+                    next_generation,
                 )?;
                 return Err(EmergencyStopError::Unavailable);
             }
