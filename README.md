@@ -106,6 +106,11 @@ No stage is considered complete solely because code exists or a workflow passes.
 
 See [Implementation Strategy](docs/IMPLEMENTATION_STRATEGY.md) for the phased plan, dependency order, controls and exit criteria.
 
+
+## GitHub Actions evidence handling
+
+Four historical workflow runs have been classified as stale/orphaned and are excluded from routine progress and readiness reporting. They must not be rerun, duplicated, or treated as current-head validation. Their original run identifiers, exact commit SHAs, outcomes, and support-escalation rationale are preserved in [GitHub Actions stale/orphaned run escalation record](docs/assurance/GITHUB-ACTIONS-STALE-RUN-ESCALATION.md). Current verification status must be established only from a newly authorized, exact-SHA validation whose checkout and branch-head evidence match the intended commit; the preserved runs are not substitutes for that evidence.
+
 ## Repository and contribution status
 
 This repository is the new IROKA ZERO destination. Historical IROKA repositories and branches are retained as separate reference material and are not implicitly merged or overwritten.
