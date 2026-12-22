@@ -1,0 +1,69 @@
+name: IROKA dependency lock refresh
+
+on:
+  push:
+    branches: [security/iroka-exact-sha-assurance]
+    paths:
+      - ".github/workflows/iroka-dependency-lock-refresh.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: iroka-dependency-lock-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout security branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: security/iroka-exact-sha-assurance
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Install Rust 1.89
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.89.0 --profile minimal
+          rustup default 1.89.0
+          rustc --version
+          cargo --version
+
+      - name: Resolve patched dependency graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo update -p rusqlite --precise 0.41.0
+          cargo update -p ed25519-dalek --precise 3.0.0
+          cargo update -p curve25519-dalek --precise 5.1.0
+          cargo tree -i libsqlite3-sys
+          cargo tree -i curve25519-dalek
+          ! grep -A2 '^name = "libsqlite3-sys"' Cargo.lock | grep -q 'version = "0.38'
+          ! grep -A2 '^name = "curve25519-dalek"' Cargo.lock | grep -q 'version = "4.'
+
+      - name: Validate lockfile and compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo check --workspace --all-targets --locked
+          cargo test --workspace --locked
+
+      - name: Commit refreshed lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          if git diff --cached --quiet; then
+            echo "Cargo.lock already matches the patched manifests"
+            exit 0
+          fi
+          git commit -m "fix(deps): refresh lockfile for patched dependency graph"
+          git push origin HEAD:refs/heads/security/iroka-exact-sha-assurance
