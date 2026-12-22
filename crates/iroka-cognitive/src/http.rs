@@ -72,6 +72,17 @@ pub trait CognitiveHttpBackend: Send + Sync + 'static {
     ) -> Result<AssistResponseV1, BackendError>;
 }
 
+// Sealed marker: only the PostgreSQL-backed production composition can be served
+// by the public listener entry point. Unit tests may still exercise the private router.
+pub(crate) mod production_sealed {
+    pub trait Sealed {}
+}
+
+pub trait ProductionCognitiveHttpBackend:
+    CognitiveHttpBackend + production_sealed::Sealed
+{
+}
+
 #[derive(Clone)]
 struct HttpState {
     backend: Arc<dyn CognitiveHttpBackend>,
@@ -221,14 +232,14 @@ impl IntoResponse for HttpError {
 
 /// Build the v1 router. TLS termination and credential/key provisioning belong to
 /// the deployment host; do not expose this listener publicly without HTTPS.
-pub fn router(backend: Arc<dyn CognitiveHttpBackend>) -> Router {
+fn router(backend: Arc<dyn CognitiveHttpBackend>) -> Router {
     router_with_provider_limit(backend, MAX_CONCURRENT_PROVIDER_CALLS)
 }
 
 /// Construct the router with an explicit provider concurrency ceiling.
 /// A zero limit is normalized to one so the service never becomes permanently
 /// unavailable through a misconfigured semaphore.
-pub fn router_with_provider_limit(
+fn router_with_provider_limit(
     backend: Arc<dyn CognitiveHttpBackend>,
     max_concurrent_calls: usize,
 ) -> Router {
@@ -244,10 +255,14 @@ pub fn router_with_provider_limit(
 
 /// Serve on a caller-provided listener after deployment has installed its trust,
 /// policy, provider and durable audit configuration.
-pub async fn serve(
+pub async fn serve<B>(
     listener: TcpListener,
-    backend: Arc<dyn CognitiveHttpBackend>,
-) -> std::io::Result<()> {
+    backend: Arc<B>,
+) -> std::io::Result<()>
+where
+    B: ProductionCognitiveHttpBackend,
+{
+    let backend: Arc<dyn CognitiveHttpBackend> = backend;
     axum::serve(listener, router(backend)).await
 }
 
