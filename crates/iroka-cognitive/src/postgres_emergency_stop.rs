@@ -21,9 +21,7 @@ use postgres::{config::SslMode, Client, Config};
 use postgres_native_tls::MakeTlsConnector;
 use sha2::{Digest, Sha256};
 
-use crate::{
-    EmergencyStopCoordinator, EmergencyStopError, ProviderDispatchPermit,
-};
+use crate::{EmergencyStopCoordinator, EmergencyStopError, ProviderDispatchPermit};
 use iroka_kernel::{AuditEvent, AuditSink, DecisionCode, SqliteAuditSink, VerifiedPrincipal};
 
 const SCHEMA_VERSION: i32 = 1;
