@@ -78,6 +78,7 @@ pub(crate) mod production_sealed {
     pub trait Sealed {}
 }
 
+#[allow(private_bounds)]
 pub trait ProductionCognitiveHttpBackend:
     CognitiveHttpBackend + production_sealed::Sealed
 {
