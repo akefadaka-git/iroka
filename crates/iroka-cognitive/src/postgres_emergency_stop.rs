@@ -713,6 +713,7 @@ mod tests {
     use std::{
         env,
         io::{Read, Write},
+        sync::atomic::AtomicUsize,
         net::TcpListener,
         process::Command,
         sync::mpsc,
@@ -938,6 +939,63 @@ mod tests {
             .unwrap()
             .get(0);
         assert!(!active, "G11 audit failure must prevent stop activation");
+    }
+
+    struct FailSecondG11Audit {
+        inner: SqliteAuditSink,
+        attempts: AtomicUsize,
+    }
+
+    impl AuditSink for FailSecondG11Audit {
+        fn append(&self, event: &AuditEvent) -> Result<(), AuditError> {
+            if self.attempts.fetch_add(1, Ordering::SeqCst) == 1 {
+                return Err(AuditError::Unavailable);
+            }
+            self.inner.append(event)
+        }
+    }
+
+    #[test]
+    fn g11_commit_audit_failure_keeps_stop_committed_and_g0_evidence() {
+        let Some((_fixture_coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        deactivate_for_test(&config);
+        let g11_audit = Arc::new(FailSecondG11Audit {
+            inner: SqliteAuditSink::open_in_memory().unwrap(),
+            attempts: AtomicUsize::new(0),
+        });
+        let coordinator = PostgresEmergencyStop::with_audit_sink(
+            config.clone(),
+            Duration::from_secs(2),
+            Duration::from_millis(500),
+            g11_audit.clone(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            coordinator.activate_for_test("test-owner", "G11 commit append failure"),
+            Err(EmergencyStopError::Unavailable)
+        );
+        let mut admin = config.connect(NoTls).unwrap();
+        let active: bool = admin
+            .query_one(
+                "SELECT active FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        assert!(active, "a committed stop must never be rolled back after G11 post-commit failure");
+        let event_type: String = admin
+            .query_one(
+                "SELECT event_type FROM iroka_g0_lifecycle_audit",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(event_type, "activation_committed");
+        assert_eq!(g11_audit.inner.head().unwrap().0, 1);
     }
 
     #[test]
