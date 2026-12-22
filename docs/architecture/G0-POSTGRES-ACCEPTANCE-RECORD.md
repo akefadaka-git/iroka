@@ -32,7 +32,7 @@ The immediately preceding run #50991241351 failed only at `cargo fmt --all -- --
 
 ## Open audit and operational acceptance gates
 
-1. **G0-to-G11 lifecycle audit:** the new G0 PostgreSQL lifecycle ledger records activation, drain outcomes, and orphan detection, and fails closed if the activation event cannot be committed. It is not yet bridged into the G11 hash-chained `AuditSink`; coordinator outages that prevent database access can only be surfaced as `Unavailable`, not durably recorded in that unavailable store. Reconciliation/recovery events also remain pending until a privileged recovery workflow exists.
+1. **G0-to-G11 lifecycle audit:** the new G0 PostgreSQL lifecycle ledger records activation, drain outcomes, and orphan detection, and fails closed if the activation event cannot be committed. The coordinator now also requires a thread-safe G11 `AuditSink` for production construction and appends activation-requested/committed, drain, orphan-detected, and coordinator-unavailable events to its hash-chained ledger. A failed G11 request append prevents activation; the immutable G0 PostgreSQL record is committed atomically with the state transition. External anchoring/checkpoint operations and reconciliation/recovery events remain pending until the corresponding privileged workflow exists.
 2. **Safe orphan reconciliation:** production code intentionally leaves orphan permit records fail-closed. There is no audited operator reconciliation API/runbook. Existing tests remove orphan rows directly using an administrative test connection; that is test cleanup, not an acceptable production procedure.
 3. **TLS verification evidence:** the current production-constructor test proves failure rather than plaintext downgrade when the CI PostgreSQL service lacks TLS. Add positive trusted-CA/hostname success and untrusted-CA/hostname-mismatch rejection tests using a controlled TLS PostgreSQL fixture.
 4. **Timeout and pool-exhaustion evidence:** add bounded connect/query/drain timeout tests and prove exhausted connection capacity rejects admission without fallback.
@@ -42,7 +42,7 @@ The immediately preceding run #50991241351 failed only at `cargo fmt --all -- --
 
 ## Current source remediation review
 
-- The production listener path is sealed to the PostgreSQL-backed composition. Generic router/runtime test access requires the explicit `test-support` feature; the workflow checks production library builds with `--no-default-features`.
+- The production listener path is sealed to the PostgreSQL-backed composition. Generic router/runtime test access requires the explicit `test-support` feature; the workflow checks production library builds with `--no-default-features`. `PostgresEmergencyStop::from_database_url` requires an explicit G11 `AuditSink`.
 - New lifecycle-audit and activation-attribution code has not yet been validated by CI. Do not treat the prior successful run as evidence for these new commits.
 - Source-level review must be completed before requesting a new CI run. No new workflow run has been requested for this remediation.
 
@@ -54,7 +54,7 @@ The immediately preceding run #50991241351 failed only at `cargo fmt --all -- --
 
 ## Next execution sequence
 
-1. Bridge the G0 lifecycle ledger into the durable G11 hash-chained audit mechanism, including explicit coordinator-unavailable and future recovery/reconciliation events.
+1. Implement independently authorized orphan reconciliation and any future stop re-enable workflow, with G0 and G11 audit events; complete G11 checkpoint anchoring and recovery verification.
 2. Add a guarded, actor/reason-attributed orphan reconciliation procedure with independent evidence that the recorded backend is gone.
 3. Add TLS positive/negative and timeout/pool-exhaustion integration fixtures.
 4. Publish the production operator/migration/restore runbook.
