@@ -52,7 +52,7 @@ Apply only through a separately approved migration operation. The repository cur
 | 4 | `0004_g0_backend_liveness_function.sql` | Fixed-search-path SECURITY DEFINER backend PID/start identity check |
 | 5 | `0005_g0_reconciliation_denials.sql` | Adds `orphan_reconciliation_denied` lifecycle event |
 
-Important initial-state property: migration 0001 inserts the G0 singleton with `active = TRUE` and fencing generation zero, using `ON CONFLICT DO NOTHING`. First installation therefore starts stopped. Reapplication must not reset an existing state or delete outstanding permits. Do not treat migration completion as authorization to resume dispatch.
+Important migration-safety property: migration 0001 inserts the G0 singleton with `active = TRUE` and fencing generation zero, using `ON CONFLICT DO NOTHING`; it does not reset an existing state or delete outstanding permits. However, migration 0002 creates the G11 table without `IF NOT EXISTS`, so the five-file SQL bundle is **not safe to replay blindly**. Use a deployment migration ledger and inspect the target schema before execution; never rerun the combined bundle simply because a deployment step was interrupted. First installation starts stopped. Do not treat migration completion as authorization to resume dispatch.
 
 Before any future execution, the DBA must verify the target database, schema, backup/restore point, migration history, existing object ownership and application compatibility. The migrations use unqualified object names; execute them with an explicitly selected and verified target schema/search path, or resolve schema qualification as a separately reviewed migration concern. Do not rely on a DBA's ambient default search path.
 
@@ -189,7 +189,11 @@ SELECT p.oid::regprocedure AS function_signature,
        p.provolatile AS volatility,
        p.proconfig AS function_settings,
        has_function_privilege('iroka_g0_runtime', p.oid, 'EXECUTE') AS runtime_execute,
-       has_function_privilege('PUBLIC', p.oid, 'EXECUTE') AS public_execute
+       EXISTS (
+         SELECT 1
+         FROM pg_catalog.aclexplode(COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))) AS acl
+         WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+       ) AS public_execute
 FROM pg_catalog.pg_proc AS p
 JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
 WHERE n.nspname = 'app_schema'
