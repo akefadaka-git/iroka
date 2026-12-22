@@ -866,7 +866,10 @@ mod tests {
             .env("IROKA_RESTART_TEST_SCHEMA", &schema)
             .status()
             .expect("spawn fresh test process");
-        assert!(status.success(), "fresh process must observe committed stop");
+        assert!(
+            status.success(),
+            "fresh process must observe committed stop"
+        );
 
         admin
             .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
