@@ -139,9 +139,13 @@ impl PostgresEmergencyStop {
             occurred_at,
         );
         let mut client = self.connect()?;
-        client.batch_execute("BEGIN").map_err(|_| EmergencyStopError::Unavailable)?;
+        client
+            .batch_execute("BEGIN")
+            .map_err(|_| EmergencyStopError::Unavailable)?;
         persist_g11_event(&mut client, &event)?;
-        client.batch_execute("COMMIT").map_err(|_| EmergencyStopError::Unavailable)?;
+        client
+            .batch_execute("COMMIT")
+            .map_err(|_| EmergencyStopError::Unavailable)?;
         self.audit_sink
             .append(&event)
             .map_err(|_| EmergencyStopError::Unavailable)
@@ -702,12 +706,20 @@ fn append_lifecycle_event(
         .map_err(|_| EmergencyStopError::Unavailable)?
         .as_secs();
     let decision = match event_type {
-        "activation_committed" | "activation_already_active" | "drain_completed" => DecisionCode::Allow,
+        "activation_committed" | "activation_already_active" | "drain_completed" => {
+            DecisionCode::Allow
+        }
         _ => DecisionCode::Escalate,
     };
     let event = AuditEvent::new(
-        event_id.clone(), event_id, actor_subject, capability, resource,
-        "g0-schema-v1", decision, occurred_at,
+        event_id.clone(),
+        event_id,
+        actor_subject,
+        capability,
+        resource,
+        "g0-schema-v1",
+        decision,
+        occurred_at,
     );
     persist_g11_event(client, &event)?;
     Ok(())
@@ -741,7 +753,7 @@ fn g11_hash(
     }
 
     let mut hash = Sha256::new();
-    hash.update(b"IROKA:G11:AUDIT-EVENT:V1\\0");
+    hash.update(b"IROKA:G11:AUDIT-EVENT:V1\0");
     for value in [
         previous,
         event_id.as_bytes(),
@@ -1014,21 +1026,32 @@ mod tests {
         assert_eq!(events[0].get::<_, String>(1), "verified-test-owner");
         assert_eq!(events[0].get::<_, i64>(2), 1);
         assert_eq!(events[1].get::<_, String>(0), "drain_completed");
-        let g11_rows = client.query(
-            "SELECT previous_hash, event_hash FROM iroka_g11_audit_events ORDER BY sequence",
-            &[],
-        ).unwrap();
-        assert_eq!(g11_rows.len(), 3, "request, activation, and drain are persisted in PostgreSQL");
+        let g11_rows = client
+            .query(
+                "SELECT previous_hash, event_hash FROM iroka_g11_audit_events ORDER BY sequence",
+                &[],
+            )
+            .unwrap();
+        assert_eq!(
+            g11_rows.len(),
+            3,
+            "request, activation, and drain are persisted in PostgreSQL"
+        );
         assert_eq!(g11_rows[0].get::<_, Vec<u8>>(0), vec![0_u8; 32]);
         assert_eq!(
             g11_rows[1].get::<_, Vec<u8>>(0),
             g11_rows[0].get::<_, Vec<u8>>(1),
             "each G11 event links to the preceding event hash"
         );
-        assert!(client.execute(
-            "UPDATE iroka_g11_audit_events SET subject = 'tampered'", &[]
-        ).is_err());
-        assert!(client.execute("DELETE FROM iroka_g11_audit_events", &[]).is_err());
+        assert!(client
+            .execute(
+                "UPDATE iroka_g11_audit_events SET subject = 'tampered'",
+                &[],
+            )
+            .is_err());
+        assert!(client
+            .execute("DELETE FROM iroka_g11_audit_events", &[])
+            .is_err());
 
         assert!(client
             .execute(
