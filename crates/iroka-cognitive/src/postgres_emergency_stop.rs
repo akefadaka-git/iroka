@@ -39,7 +39,7 @@ pub struct PostgresEmergencyStop {
     tls: TlsConnector,
     connect_timeout: Duration,
     drain_timeout: Duration,
-    audit_sink: Arc<dyn AuditSink>,
+    audit_sink: Arc<dyn AuditSink + Send + Sync>,
 }
 
 impl PostgresEmergencyStop {
@@ -50,7 +50,7 @@ impl PostgresEmergencyStop {
     /// by the runtime and the separately controlled migration role.
     pub fn from_database_url(
         database_url: &str,
-        audit_sink: Arc<dyn AuditSink>,
+        audit_sink: Arc<dyn AuditSink + Send + Sync>,
         connect_timeout: Duration,
         drain_timeout: Duration,
     ) -> Result<Self, EmergencyStopError> {
@@ -79,7 +79,7 @@ impl PostgresEmergencyStop {
         config: Config,
         connect_timeout: Duration,
         drain_timeout: Duration,
-        audit_sink: Arc<dyn AuditSink>,
+        audit_sink: Arc<dyn AuditSink + Send + Sync>,
     ) -> Result<Self, EmergencyStopError> {
         if connect_timeout.is_zero() || drain_timeout.is_zero() {
             return Err(EmergencyStopError::Unavailable);
