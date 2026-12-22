@@ -1048,12 +1048,12 @@ fn persist_g11_event(client: &mut Client, event: &AuditEvent) -> Result<(), Emer
         .query_one("SELECT pg_advisory_xact_lock(1196573746, 11)", &[])
         .map_err(|_| EmergencyStopError::Unavailable)?;
     let previous: Option<Vec<u8>> = client
-        .query_one(
+        .query_opt(
             "SELECT event_hash FROM iroka_g11_audit_events ORDER BY sequence DESC LIMIT 1",
             &[],
         )
         .map_err(|_| EmergencyStopError::Unavailable)?
-        .get(0);
+        .map(|row| row.get(0));
     let previous = previous.unwrap_or_else(|| vec![0; 32]);
     if previous.len() != 32 {
         return Err(EmergencyStopError::Unavailable);
