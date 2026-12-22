@@ -1311,11 +1311,12 @@ mod tests {
             config,
             tls,
             Duration::from_secs(2),
-            1,
+            2,
             Duration::from_millis(120),
         )
         .unwrap();
         let first = pool.checkout(false).unwrap();
+        let second = pool.checkout(false).unwrap();
         let started = Instant::now();
         assert!(
             pool.checkout(false).is_err(),
@@ -1331,6 +1332,7 @@ mod tests {
             "checkout must not exceed a bounded scheduling allowance"
         );
         drop(first);
+        drop(second);
         assert!(
             pool.checkout(false).is_ok(),
             "a released slot must become reusable"
