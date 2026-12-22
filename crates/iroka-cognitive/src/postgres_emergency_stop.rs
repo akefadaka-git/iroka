@@ -322,9 +322,8 @@ impl PostgresEmergencyStop {
                 self.append_g11_event("orphan_detected", actor, reason, next_generation)?;
                 return Err(EmergencyStopError::Unavailable);
             }
-            let outstanding: i64 = match client
-                .query_one("SELECT COUNT(*) FROM iroka_g0_dispatch_permits", &[])
-            {
+            let outstanding: i64 =
+                match client.query_one("SELECT COUNT(*) FROM iroka_g0_dispatch_permits", &[]) {
                 Ok(row) => row.get(0),
                 Err(_) => {
                     let _ = self.append_g11_event(
