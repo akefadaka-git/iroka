@@ -39,7 +39,9 @@ pub const POSTGRES_EMERGENCY_STOP_MIGRATION: &str = concat!(
     "\n",
     include_str!("../migrations/0003_g0_orphan_reconciliation.sql"),
     "\n",
-    include_str!("../migrations/0004_g0_backend_liveness_function.sql")
+    include_str!("../migrations/0004_g0_backend_liveness_function.sql"),
+    "\n",
+    include_str!("../migrations/0005_g0_reconciliation_denials.sql")
 );
 
 /// Authorization boundary for destructive orphan-permit reconciliation.
@@ -617,6 +619,14 @@ impl PostgresEmergencyStop {
         permit_id: &str,
     ) -> Result<(), EmergencyStopError> {
         if !self.reconciliation_authorizer.authorize(actor.subject(), permit_id) {
+            let mut client = self.connect()?;
+            append_lifecycle_event_atomic(
+                &mut client,
+                "orphan_reconciliation_denied",
+                actor.subject(),
+                &format!("authorization denied for orphan permit: {permit_id}"),
+                0,
+            )?;
             return Err(EmergencyStopError::Unavailable);
         }
         self.reconcile_orphaned_permit_as(actor.subject(), permit_id)
