@@ -41,6 +41,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Initialize failure-safe evidence directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$REPORT_DIR/sbom" "$REPORT_DIR/codeql"
+          {
+            echo "workflow_sha=$GITHUB_SHA"
+            echo "branch=$GITHUB_REF_NAME"
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+          } > "$REPORT_DIR/workflow-context.txt"
+
       - name: Resolve and verify exact target SHA
         id: target
         env:
@@ -82,9 +94,6 @@ jobs:
           echo "branch_head=$branch_head" >> "$GITHUB_OUTPUT"
           echo "Validated exact security target: $target"
           echo "Security branch head: $branch_head"
-
-      - name: Prepare independent evidence directory
-        run: mkdir -p "$REPORT_DIR/sbom" "$REPORT_DIR/codeql"
 
       - name: Record toolchain and provenance
         env:
@@ -172,6 +181,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p "$REPORT_DIR/sbom" "$REPORT_DIR/codeql"
           {
             echo "# IROKA security assurance result"
             echo
