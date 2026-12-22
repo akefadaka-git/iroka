@@ -25,6 +25,22 @@ impl UnixClock for SystemUnixClock {
 
 /// Owned, shareable runtime dependencies suitable for Axum's 'static router state.
 /// Each request constructs a short-lived CognitiveRuntime borrowing these dependencies.
+/// HTTP adapter. Its generic constructor is crate-private so external production
+/// callers must obtain it from ProductionRuntimeComposition.
+///
+/// ```compile_fail
+/// use iroka_cognitive::http_adapter::RuntimeHttpBackend;
+/// use std::sync::Arc;
+///
+/// let _backend = RuntimeHttpBackend::<(), (), (), (), ()>::new(
+///     Arc::new(()),
+///     Arc::new(()),
+///     Arc::new(()),
+///     "iroka-app",
+///     Arc::new(()),
+///     Arc::new(()),
+/// );
+/// ```
 pub struct RuntimeHttpBackend<A, G, L, P, C> {
     authenticator: Arc<A>,
     governance: Arc<G>,
