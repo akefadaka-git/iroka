@@ -381,10 +381,10 @@ pub enum RuntimeAuditError {
 }
 
 pub struct CognitiveRuntime<'a, A, G, L> {
-    authenticator: &'a A,
-    governance: &'a G,
-    audit: &'a L,
-    expected_audience: &'a str,
+    pub(crate) authenticator: &'a A,
+    pub(crate) governance: &'a G,
+    pub(crate) audit: &'a L,
+    pub(crate) expected_audience: &'a str,
 }
 
 #[cfg(feature = "test-support")]
