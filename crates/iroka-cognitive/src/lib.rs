@@ -681,7 +681,7 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
 
         // Re-read immediately before dispatch so a stop raised during governance
         // or audit persistence prevents a new provider invocation.
-        if self.governance.emergency_stop_active() {
+        if self.governance.emergency_stop_active().unwrap_or(true) {
             self.append_audit_event(
                 request,
                 &principal,
@@ -834,6 +834,10 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestDispatchPermit;
+    impl ProviderDispatchPermit for TestDispatchPermit {}
+
     struct FakePrincipal(String);
     impl PrincipalContext for FakePrincipal {
         fn subject(&self) -> &str {
@@ -862,6 +866,16 @@ mod tests {
         outcome: GovernanceOutcome,
     }
     impl GovernancePort<FakePrincipal> for TestGovernance {
+        fn emergency_stop_active(&self) -> Result<bool, EmergencyStopError> {
+            Ok(false)
+        }
+
+        fn acquire_provider_dispatch_permit(
+            &self,
+        ) -> Result<Box<dyn ProviderDispatchPermit + '_>, EmergencyStopError> {
+            Ok(Box::new(TestDispatchPermit))
+        }
+
         fn authorize(
             &self,
             _principal: &FakePrincipal,
@@ -1544,6 +1558,16 @@ mod tests {
     fn passes_only_the_authenticated_principal_subject_to_kernel_authorization() {
         struct CapturingGovernance(std::cell::RefCell<Option<String>>);
         impl GovernancePort<FakePrincipal> for CapturingGovernance {
+            fn emergency_stop_active(&self) -> Result<bool, EmergencyStopError> {
+                Ok(false)
+            }
+
+            fn acquire_provider_dispatch_permit(
+                &self,
+            ) -> Result<Box<dyn ProviderDispatchPermit + '_>, EmergencyStopError> {
+                Ok(Box::new(TestDispatchPermit))
+            }
+
             fn authorize(
                 &self,
                 principal: &FakePrincipal,
