@@ -79,10 +79,7 @@ pub(crate) mod production_sealed {
 }
 
 #[allow(private_bounds)]
-pub trait ProductionCognitiveHttpBackend:
-    CognitiveHttpBackend + production_sealed::Sealed
-{
-}
+pub trait ProductionCognitiveHttpBackend: CognitiveHttpBackend + production_sealed::Sealed {}
 
 #[derive(Clone)]
 struct HttpState {
