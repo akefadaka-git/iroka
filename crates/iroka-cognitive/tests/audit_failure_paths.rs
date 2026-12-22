@@ -260,3 +260,54 @@ fn audit_store_failure_recording_provider_completion_returns_audit_unavailable()
     assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
     assert_eq!(audit.phases(), vec![RuntimeAuditPhase::RequestAccepted]);
 }
+
+struct StopAfterFirstCheck {
+    checks: AtomicUsize,
+}
+
+impl GovernancePort<Principal> for StopAfterFirstCheck {
+    fn emergency_stop_active(&self) -> Result<bool, EmergencyStopError> {
+        Ok(self.checks.fetch_add(1, Ordering::SeqCst) >= 1)
+    }
+
+    fn acquire_provider_dispatch_permit(
+        &self,
+    ) -> Result<Box<dyn ProviderDispatchPermit + '_>, EmergencyStopError> {
+        Err(EmergencyStopError::Active)
+    }
+
+    fn authorize(
+        &self,
+        _principal: &Principal,
+        _request: &AuthorizationRequest,
+        _approval: Option<&SignedOwnerApproval>,
+        _request_id: &str,
+        _correlation_id: &str,
+        _now: u64,
+    ) -> GovernanceOutcome {
+        GovernanceOutcome::Allow
+    }
+}
+
+#[test]
+fn audit_store_failure_when_stop_activates_after_acceptance_prevents_dispatch() {
+    let audit = FailingAudit::new(2);
+    let provider = provider(ProviderKind::Local, None);
+    let auth = Auth;
+    let governance = StopAfterFirstCheck {
+        checks: AtomicUsize::new(0),
+    };
+    let runtime = CognitiveRuntime {
+        authenticator: &auth,
+        governance: &governance,
+        audit: &audit,
+        expected_audience: "iroka-app",
+    };
+
+    assert_eq!(
+        runtime.run(&request(), &provider, None),
+        Err(RuntimeError::AuditUnavailable)
+    );
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(audit.phases(), vec![RuntimeAuditPhase::RequestAccepted]);
+}
