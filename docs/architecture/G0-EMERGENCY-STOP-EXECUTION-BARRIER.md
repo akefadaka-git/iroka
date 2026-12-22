@@ -1,6 +1,6 @@
 # G0 — Emergency-Stop Execution Barrier
 
-Status: PostgreSQL adapter, sealed production HTTP composition and append-only G0 lifecycle ledger implemented in source; G11 bridge and operational acceptance remain blocked
+Status: PostgreSQL adapter, sealed production HTTP composition, append-only G0 lifecycle ledger and G11 hash-chain bridge implemented in source; reconciliation and operational acceptance remain blocked
 Scope: `feat/iroka-cognitive-runtime`, PR #150 only
 Baseline reviewed: `e270e122f9636ccf90cbd62223df77066c74043d`
 Datastore decision: [G0 Production Datastore Decision](G0-PRODUCTION-DATASTORE-DECISION.md)
@@ -24,7 +24,7 @@ Make emergency stop a mandatory, fail-closed execution barrier. A stop activatio
 4. **Permit lifetime.** The permit remains held for the complete provider invocation. Activation waits for already-admitted invocations to drain; it must never report successful stop while new work can still enter.
 5. **Multi-instance authority.** Production uses PostgreSQL transactional row locking shared by every runtime instance. Process-local atomics or mutexes are acceptable only for tests.
 6. **Restart semantics.** Stop state is authoritative and durable across process restart. Startup must not reset an active stop.
-7. **Auditability.** Stop activation, rejected dispatch, coordinator failure, orphan detection, and drain outcome must be auditable. The G0 PostgreSQL ledger now records activation/already-active, drain-completed/drain-timeout, and orphan-detected events. Activation and its G0 audit event commit atomically; inability to append the activation event rolls back the state transition. Direct G11 hash-chain integration and durable recovery/reconciliation events remain open.
+7. **Auditability.** Stop activation, rejected dispatch, coordinator failure, orphan detection, and drain outcome must be auditable. The G0 PostgreSQL ledger records activation/already-active, drain-completed/drain-timeout, and orphan-detected events. The production coordinator requires a G11 `AuditSink` and records activation-requested/committed, drain outcomes, orphan detection and coordinator-unavailable events in the G11 hash chain. A failed G11 request append prevents activation; the G0 activation event commits atomically with the state transition. External G11 checkpoint anchoring and durable recovery/reconciliation events remain open.
 8. **No bypass.** All provider invocations, including future adapters and background jobs, must pass through the same admission contract.
 
 ## In-flight policy
@@ -55,4 +55,4 @@ Use **drain-before-success**. A successful activation is not acknowledged until 
 
 ## Readiness
 
-The PostgreSQL adapter, migration, sealed production composition, append-only G0 lifecycle ledger and PostgreSQL 16 CI integration suite are implemented in source. Exact-SHA validation passed on `15ab6219a83db6020e742b9b1aa728d10b321c39` (run [#50993586106](https://github.com/akefadaka-git/iroka/actions/runs/50993586106)): 139 tests passed, including 45 PostgreSQL coordinator tests; zero ignored. G0 remains blocked on direct G11 audit-chain integration, privileged and audited orphan reconciliation/recovery, production database-role/TLS acceptance, migration/credential/restore runbooks, operational monitoring, and full end-to-end uncertain-outcome acceptance. The new source remediation has not yet received CI validation. PR #150 remains draft.
+The PostgreSQL adapter, migration, sealed production composition, append-only G0 lifecycle ledger and PostgreSQL 16 CI integration suite are implemented in source. Exact-SHA validation passed on `15ab6219a83db6020e742b9b1aa728d10b321c39` (run [#50993586106](https://github.com/akefadaka-git/iroka/actions/runs/50993586106)): 139 tests passed, including 45 PostgreSQL coordinator tests; zero ignored. G0 remains blocked on privileged and audited orphan reconciliation/recovery, G11 checkpoint anchoring, production database-role/TLS acceptance, migration/credential/restore runbooks, operational monitoring, and full end-to-end uncertain-outcome acceptance. The new source remediation has not yet received CI validation. PR #150 remains draft.
