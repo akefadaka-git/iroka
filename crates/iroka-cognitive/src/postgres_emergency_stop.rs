@@ -422,6 +422,72 @@ mod tests {
             .unwrap()
             .get(0);
         assert_eq!(generation, 0);
+        client
+            .execute(
+                "UPDATE iroka_g0_emergency_stop SET active = FALSE WHERE singleton_key = TRUE",
+                &[],
+            )
+            .unwrap();
+        client
+            .batch_execute(POSTGRES_EMERGENCY_STOP_MIGRATION)
+            .unwrap();
+        assert_eq!(coordinator.is_active(), Ok(false));
+        let preserved_generation: i64 = client
+            .query_one(
+                "SELECT fencing_generation FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(preserved_generation, 0);
+    }
+
+    #[test]
+    fn missing_schema_and_missing_singleton_row_fail_closed() {
+        let Some((coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        let mut client = config.connect(NoTls).unwrap();
+        client
+            .batch_execute(
+                "DROP TABLE iroka_g0_dispatch_permits;
+                 DROP TABLE iroka_g0_emergency_stop;",
+            )
+            .unwrap();
+        assert_eq!(
+            coordinator.is_active(),
+            Err(EmergencyStopError::Unavailable)
+        );
+        assert_eq!(
+            coordinator.acquire_dispatch_permit().err().map(|_| ()),
+            Some(())
+        );
+    }
+
+    #[test]
+    fn malformed_schema_version_fails_closed_for_reads_and_admission() {
+        let Some((coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        let mut client = config.connect(NoTls).unwrap();
+        client
+            .batch_execute(
+                "ALTER TABLE iroka_g0_emergency_stop
+                    DROP CONSTRAINT iroka_g0_emergency_stop_schema_version_check;
+                 UPDATE iroka_g0_emergency_stop SET schema_version = 99
+                 WHERE singleton_key = TRUE;",
+            )
+            .unwrap();
+        assert_eq!(
+            coordinator.is_active(),
+            Err(EmergencyStopError::Unavailable)
+        );
+        assert_eq!(
+            coordinator.acquire_dispatch_permit().err().map(|_| ()),
+            Some(())
+        );
     }
 
     #[test]
