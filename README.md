@@ -119,6 +119,11 @@ The repository is publicly visible. Public visibility does not itself grant perm
 
 Until an explicit license is added, no open-source license is granted by this repository. Do not submit secrets, private data, credentials or unreviewed third-party code.
 
+
+### Active draft implementation track
+
+PR [#150 — governed cognitive runtime foundation](https://github.com/akefadaka-git/iroka/pull/150) is an isolated, draft implementation branch. Its PostgreSQL G0/G11 work now includes a bounded connection pool with a reserved control-plane slot, finite checkout deadlines, guarded actor-attributed orphan-permit reconciliation, and positive trusted-CA/hostname TLS coverage alongside the existing negative TLS tests. These changes are implementation-in-progress, not verified release evidence: formatting, compilation, PostgreSQL integration tests, and Clippy must pass on the final exact branch head before A4 can be claimed. The PR remains unmerged and no deployment is authorized.
+
 ## Guiding rule
 
 **Intelligence may propose. Governance decides. Authorization permits. Execution acts. Assurance verifies.**
