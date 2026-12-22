@@ -107,14 +107,13 @@ impl PostgresEmergencyStop {
              FOR UPDATE",
             &[],
         );
-        let (active, schema_version, generation): (bool, i32, i64) =
-            match state {
-                Ok(row) => (row.get(0), row.get(1), row.get(2)),
-                Err(_) => {
-                    let _ = client.batch_execute("ROLLBACK");
-                    return Err(EmergencyStopError::Unavailable);
-                }
-            };
+        let (active, schema_version, generation): (bool, i32, i64) = match state {
+            Ok(row) => (row.get(0), row.get(1), row.get(2)),
+            Err(_) => {
+                let _ = client.batch_execute("ROLLBACK");
+                return Err(EmergencyStopError::Unavailable);
+            }
+        };
         if schema_version != SCHEMA_VERSION || generation < 0 {
             let _ = client.batch_execute("ROLLBACK");
             return Err(EmergencyStopError::Unavailable);
@@ -149,10 +148,7 @@ impl PostgresEmergencyStop {
         let deadline = Instant::now() + self.drain_timeout;
         loop {
             let outstanding: i64 = client
-                .query_one(
-                    "SELECT COUNT(*) FROM iroka_g0_dispatch_permits",
-                    &[],
-                )
+                .query_one("SELECT COUNT(*) FROM iroka_g0_dispatch_permits", &[])
                 .map_err(|_| EmergencyStopError::Unavailable)?
                 .get(0);
             if outstanding == 0 {
@@ -312,9 +308,7 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
 }
 
 fn valid_audit_field(value: &str) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= 2_048
-        && !value.chars().any(char::is_control)
+    !value.trim().is_empty() && value.len() <= 2_048 && !value.chars().any(char::is_control)
 }
 
 fn new_permit_id() -> String {
@@ -363,7 +357,9 @@ mod tests {
         )
         .ok()?;
         let mut client = coordinator.connect().ok()?;
-        client.batch_execute(POSTGRES_EMERGENCY_STOP_MIGRATION).ok()?;
+        client
+            .batch_execute(POSTGRES_EMERGENCY_STOP_MIGRATION)
+            .ok()?;
         Some((coordinator, config))
     }
 
@@ -384,7 +380,9 @@ mod tests {
             return;
         };
         let mut client = config.connect(NoTls).unwrap();
-        client.batch_execute(POSTGRES_EMERGENCY_STOP_MIGRATION).unwrap();
+        client
+            .batch_execute(POSTGRES_EMERGENCY_STOP_MIGRATION)
+            .unwrap();
         assert_eq!(coordinator.is_active(), Ok(true));
         let generation: i64 = client
             .query_one(
@@ -448,10 +446,7 @@ mod tests {
         drop(permit_a);
         assert!(done_rx.recv_timeout(Duration::from_millis(80)).is_err());
         drop(permit_b);
-        assert_eq!(
-            done_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
-            Ok(1)
-        );
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(2)).unwrap(), Ok(1));
         activation.join().unwrap();
         assert_eq!(first.is_active(), Ok(true));
         assert!(matches!(
@@ -500,7 +495,10 @@ mod tests {
             Duration::from_millis(100),
         )
         .unwrap();
-        assert_eq!(coordinator.is_active(), Err(EmergencyStopError::Unavailable));
+        assert_eq!(
+            coordinator.is_active(),
+            Err(EmergencyStopError::Unavailable)
+        );
         assert_eq!(
             coordinator.acquire_dispatch_permit().err().map(|_| ()),
             Some(())
