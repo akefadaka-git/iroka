@@ -7,9 +7,9 @@ use iroka_cognitive::{
     http::{AssistRequestV1, BackendError, CognitiveHttpBackend},
     http_adapter::{RuntimeHttpBackend, UnixClock},
     CitationVerification, EmergencyStopError, GovernanceOutcome, GovernancePort, ModelProvider,
-    ModelRequest, ProviderDispatchPermit,
-    ModelResponse, PrincipalAuthenticator, PrincipalContext, ProviderCitation, ProviderFailure,
-    ProviderKind, RuntimeAudit, RuntimeAuditError, RuntimeAuditEvent, RuntimeError,
+    ModelRequest, ModelResponse, PrincipalAuthenticator, PrincipalContext, ProviderCitation,
+    ProviderDispatchPermit, ProviderFailure, ProviderKind, RuntimeAudit, RuntimeAuditError,
+    RuntimeAuditEvent, RuntimeError,
 };
 use iroka_kernel::{AuthorizationRequest, SignedOwnerApproval};
 
