@@ -141,6 +141,20 @@ impl PostgresEmergencyStop {
             .map_err(|_| EmergencyStopError::Unavailable)
     }
 
+    fn record_coordinator_unavailable(
+        &self,
+        actor_subject: &str,
+        reason: &str,
+        fencing_generation: i64,
+    ) {
+        let _ = self.append_g11_event(
+            "coordinator_unavailable",
+            actor_subject,
+            reason,
+            fencing_generation.max(0),
+        );
+    }
+
     fn connect(&self) -> Result<Client, EmergencyStopError> {
         let mut config = self.config.clone();
         config.connect_timeout(self.connect_timeout);
@@ -190,9 +204,14 @@ impl PostgresEmergencyStop {
                 return Err(EmergencyStopError::Unavailable);
             }
         };
-        client
-            .batch_execute("BEGIN")
-            .map_err(|_| EmergencyStopError::Unavailable)?;
+        if client.batch_execute("BEGIN").is_err() {
+            self.record_coordinator_unavailable(
+                actor,
+                "could not begin stop activation transaction",
+                0,
+            );
+            return Err(EmergencyStopError::Unavailable);
+        }
         let state = client.query_one(
             "SELECT active, schema_version, fencing_generation
              FROM iroka_g0_emergency_stop
@@ -204,11 +223,21 @@ impl PostgresEmergencyStop {
             Ok(row) => (row.get(0), row.get(1), row.get(2)),
             Err(_) => {
                 let _ = client.batch_execute("ROLLBACK");
+                self.record_coordinator_unavailable(
+                    actor,
+                    "could not read stop state during activation",
+                    0,
+                );
                 return Err(EmergencyStopError::Unavailable);
             }
         };
         if schema_version != SCHEMA_VERSION || generation < 0 {
             let _ = client.batch_execute("ROLLBACK");
+            self.record_coordinator_unavailable(
+                actor,
+                "incompatible stop state during activation",
+                generation,
+            );
             return Err(EmergencyStopError::Unavailable);
         }
 
@@ -228,6 +257,11 @@ impl PostgresEmergencyStop {
             );
             if !matches!(updated, Ok(1)) {
                 let _ = client.batch_execute("ROLLBACK");
+                self.record_coordinator_unavailable(
+                    actor,
+                    "could not commit stop activation state update",
+                    generation,
+                );
                 return Err(EmergencyStopError::Unavailable);
             }
             generation
@@ -245,9 +279,14 @@ impl PostgresEmergencyStop {
             reason,
             next_generation,
         )?;
-        client
-            .batch_execute("COMMIT")
-            .map_err(|_| EmergencyStopError::Unavailable)?;
+        if client.batch_execute("COMMIT").is_err() {
+            self.record_coordinator_unavailable(
+                actor,
+                "stop activation transaction commit outcome unavailable",
+                next_generation,
+            );
+            return Err(EmergencyStopError::Unavailable);
+        }
         self.append_g11_event(
             if active {
                 "activation_already_active"
