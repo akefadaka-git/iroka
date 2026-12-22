@@ -2141,13 +2141,14 @@ mod tests {
 
     #[test]
     fn production_database_url_does_not_fall_back_to_plaintext_when_tls_is_unavailable() {
+        let audit_sink = Arc::new(SqliteAuditSink::open_in_memory().unwrap());
         let Some(url) = env::var("IROKA_TEST_POSTGRES_URL").ok() else {
             eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
             return;
         };
         let coordinator = PostgresEmergencyStop::from_database_url(
             &url,
-            Arc::new(SqliteAuditSink::open_in_memory().unwrap()),
+            audit_sink.clone(),
             Duration::from_millis(500),
             Duration::from_millis(500),
         )
@@ -2156,6 +2157,11 @@ mod tests {
             coordinator.is_active(),
             Err(EmergencyStopError::Unavailable),
             "the CI PostgreSQL service has no TLS endpoint; production constructor must fail closed rather than downgrade"
+        );
+        assert_eq!(
+            audit_sink.head().unwrap().0,
+            0,
+            "a failed TLS connection must not fabricate a locally persisted G11 event"
         );
     }
 }

@@ -70,7 +70,7 @@ jobs:
           TARGET_SHA="$INPUT_TARGET_SHA"
           if [[ -z "$TARGET_SHA" && "$GITHUB_EVENT_NAME" == "push" ]]; then
             case "$GITHUB_REF_NAME" in
-              ci/exact-sha-ancestry-guard)
+              ci/exact-sha-ancestry-guard|feat/iroka-cognitive-runtime)
                 COMMIT_MESSAGE="$(git log -1 --format=%B)"
                 marker_count="$(grep -c '^validate-sha:' <<< "$COMMIT_MESSAGE" || true)"
                 if [[ "$marker_count" -gt 1 ]]; then
@@ -86,7 +86,7 @@ jobs:
                   TARGET_SHA="$GITHUB_SHA"
                 fi
                 ;;
-              feat/igacms-a3-implementation|feat/iroka-cognitive-runtime)
+              feat/igacms-a3-implementation)
                 TARGET_SHA="$GITHUB_SHA"
                 ;;
             esac
