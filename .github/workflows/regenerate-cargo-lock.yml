@@ -1,14 +1,10 @@
 name: Generate Rust dependency lockfile artifact
 
-# Generates a reviewable lockfile artifact; never writes repository contents.
+# Manual-only utility. The authoritative rust-kernel workflow is the sole
+# automatic validation on branch pushes; lockfile generation must not start
+# a second workflow alongside it.
 on:
-  push:
-    branches:
-      - feat/iroka-cognitive-runtime
-    paths:
-      - "Cargo.toml"
-      - "crates/**/Cargo.toml"
-      - ".github/workflows/regenerate-cargo-lock.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
