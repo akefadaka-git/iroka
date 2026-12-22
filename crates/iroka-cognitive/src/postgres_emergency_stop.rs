@@ -22,7 +22,7 @@ use postgres_native_tls::MakeTlsConnector;
 use crate::{
     EmergencyStopCoordinator, EmergencyStopError, PrincipalContext, ProviderDispatchPermit,
 };
-use iroka_kernel::{AuditError, AuditEvent, AuditSink, DecisionCode, SqliteAuditSink, VerifiedPrincipal};
+use iroka_kernel::{AuditEvent, AuditSink, DecisionCode, VerifiedPrincipal};
 
 const SCHEMA_VERSION: i32 = 1;
 const STATEMENT_TIMEOUT: &str = "SET statement_timeout = '5000ms'";
@@ -64,6 +64,7 @@ impl PostgresEmergencyStop {
         Self::with_audit_sink(config, connect_timeout, drain_timeout, audit_sink)
     }
 
+    #[cfg(test)]
     fn with_config(
         config: Config,
         connect_timeout: Duration,
@@ -608,6 +609,7 @@ mod tests {
         time::Duration,
     };
 
+    use iroka_kernel::{AuditError, SqliteAuditSink};
     use native_tls::{Certificate, Identity, TlsAcceptor};
 
     static NEXT_SCHEMA: AtomicU64 = AtomicU64::new(1);
