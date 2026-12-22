@@ -1070,9 +1070,19 @@ mod tests {
     // Test-only CA/server certificate. It is deliberately valid for
     // wrong.test, never localhost, so the two TLS rejection cases are distinct.
     const TLS_TEST_CERTIFICATE: &str = "-----BEGIN CERTIFICATE-----\nMIIDMjCCAhqgAwIBAgIUEk8Pc4x90i4+wySgkOhIxdD6pwowDQYJKoZIhvcNAQEL\nBQAwFTETMBEGA1UEAwwKd3JvbmcudGVzdDAeFw0yNjEyMjIwNjUyMTBaFw0zNjEy\nMTkwNjUyMTBaMBUxEzARBgNVBAMMCndyb25nLnRlc3QwggEiMA0GCSqGSIb3DQEB\nAQUAA4IBDwAwggEKAoIBAQCsCIpTSYlP7qbhFBeZSTwA1BjJ7t/IaIq+NC06FIuw\nUkp7o7JIf1X14Tmo3nrkdZ/DFZ8oKLg4hhaGy9Np3uq5pubrPfo9BySgOMPy2+WM\n4NK2IxT3rznCiVYGuqUnuEFxf7Fn2qW/9sPm3ntJ6/odHCsI/qYlJEkpLe4xndC0\nKP+cTW9/bJuaxdL5KRjViMG44TqLT4nNlvEacvzuqvwL4NyzIAA0zCekbErTQrRx\n3lrYENrlK7qeVikr00eNVy7JJ5odAayoYOlMQI76YCMi3v+f9EFLigCaKyGYpYgD\nRgCa878ChKkxxMDwwnK4N3VQMeegZsshmTVcSdrbqP25AgMBAAGjejB4MB0GA1Ud\nDgQWBBTWLXB//A3z15AOZY4Gl3QYClceZjAfBgNVHSMEGDAWgBTWLXB//A3z15AO\nZY4Gl3QYClceZjAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBhjAVBgNV\nHREEDjAMggp3cm9uZy50ZXN0MA0GCSqGSIb3DQEBCwUAA4IBAQCTHRluUVSvNimh\nZZZS3sXLOxBnHEYHwLXWmXpBjHjpDUNbQiYzafSJeHaMhVlc28NEomwp0OHp4ucj\nIrcl+4Bb9qZ3iQTJpp0Vz1wMrW0XdJWZnWybk24J62+VPXYi6PIsjUOttHDhj1hJ\nB9AqzgsYfdS3Ap5VDPfGW6jpE/Mw6TDLY/9BFN63OHPTRFRIFU8xseoWAKUigDU/\nlBGfnuJemVmE7GO1kKs8NHZYOwG/6TPL3s1NMwy0cjGBxJDlL6hOi55d6n6CCk80\nD57J/HXeseoIGefKMw3nVKV8mUlTBixrys6FMALfED3FPsoEExGttP4kiZjO23mU\nN9ndw5mO\n-----END CERTIFICATE-----";
+    const TLS_TRUSTED_TEST_CA: &str = "-----BEGIN CERTIFICATE-----\nMIIDKzCCAhOgAwIBAgIUeLao8dNZPRHBzfjwfLUpmjmo3TcwDQYJKoZIhvcNAQEL\nBQAwHTEbMBkGA1UEAwwSSVJPS0EgVGVzdCBSb290IENBMB4XDTI2MTIyMjEzMjcw\nOVoXDTM2MTIxOTEzMjcwOVowHTEbMBkGA1UEAwwSSVJPS0EgVGVzdCBSb290IENB\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA+xd9A2vbMOA2E+zUz8Pp\n6uxt/Cvq8nc65H4A8DKXZUawuL5lRfnQIT8Yff/diJuIMtaabvdfVKb7UErIHqAg\n5WkIEpsQ5JdjyNkVEuThSjOresMPYdkPwInO3qcLdkpgB2nn8kHuDXXo3KvtAUVF\n9AbfiVoYBXPB19JYJzUDUXMaDAFpSPGuPQ7RLcfRcuIBKdlXkKqXTSQD3/yVKuqA\nwS85y7MTvaGCTKe3VLZdFxSiChLZxUCitPM54o2G838TOZRmnkRZomLBsh1kaW33\nUpMWhYBLrRI6Zf+dyPzga9LuOccJemFT2qux1FvwP/383KNS/mcFNRw57CX8NcDC\nBQIDAQABo2MwYTAdBgNVHQ4EFgQUWoheqOZ9WMwMiH7p06yzS8OlDeMwHwYDVR0j\nBBgwFoAUWoheqOZ9WMwMiH7p06yzS8OlDeMwDwYDVR0TAQH/BAUwAwEB/zAOBgNV\nHQ8BAf8EBAMCAQYwDQYJKoZIhvcNAQELBQADggEBAHNnBKFvOXCh47PnV3096Yqy\nEDCfB5Y/D2Oe/QIJa0po/8zoUo08lfsmH7SktkHgXJZXexQJtktWtJ0ngCH6nhO7\nBvnP0Ap3xTaXPsTNzvKS3wfGFljpQ3uqhMTQIzHUw11pHe6QOKs6nJBFcz3a/t6N\n0sYUq90LXlaTH98tgvAUeA/C7JvLJ9ySRF43No4BzHKyPgaiW1jWwFQ7geoakaOP\nQ8mlvMHdwO2NVHbjiNhoJ/QaQsbCTPbjbRvD6S3wTwjvjYFmqFrlnNc3fDuR9gDD\nd2u6JDg/EyLq4vT05uTLTk5sFspqi3L8ptWJzvz0cVNHmOEHOvY+/7lMi6zFCR8=\n-----END CERTIFICATE-----";
+    const TLS_LOCALHOST_TEST_CERTIFICATE: &str = "-----BEGIN CERTIFICATE-----\nMIIDTDCCAjSgAwIBAgIUZ+YxezDVS6txyaPM96/YYtlAASkwDQYJKoZIhvcNAQEL\nBQAwHTEbMBkGA1UEAwwSSVJPS0EgVGVzdCBSb290IENBMB4XDTI2MTIyMjEzMjcx\nMFoXDTM2MTIxOTEzMjcxMFowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkq\nhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4cALYXZl5DJCE3QKCVAedrb0koIll//l\nXEl9wItIkewUVUuyvkIOnOlIBsIXmyyw6nKDSpAYgGetf7oNhGsQeW8sWP7EAB1f\nJq5AS3rHp9lRIewNR7t4xe8ec1QhHNuChOiAlF4mCtDEq0OY02nXKiYWvRbB8/QX\nuRjmfrZ6rdl6gvZLGOWoqXEK3UqlSctvRT+71nXqXtAM+S6sGKeEhBcE20oNnVcC\nW2fVZ05kBgrdOmy0l8tyC4EzmwlF+tgEpdlsyGxcovzV9PH9FNLSP9pyeKe2LSSp\nXQAvEHZPr1uInK8jK4rksKZwRWjvGQ19oInBoe9KXYtE8Ab+FOA20QIDAQABo4GM\nMIGJMBoGA1UdEQQTMBGCCWxvY2FsaG9zdIcEfwAAATATBgNVHSUEDDAKBggrBgEF\nBQcDATAJBgNVHRMEAjAAMAsGA1UdDwQEAwIFoDAdBgNVHQ4EFgQUATexLkXXdKzq\nd9EUpATMF3oc1XcwHwYDVR0jBBgwFoAUWoheqOZ9WMwMiH7p06yzS8OlDeMwDQYJ\nKoZIhvcNAQELBQADggEBAM/cwt11omSxxw07cayn1Bv7G5v8mtAkHpJ+y1Pvr3vl\nPT9ZaHeuG02C+tv/slgOA6iJRFUjiGW8zxfn3APChhuGNcKwhz5ku+Eawln7H28W\nVog//sv3+Q0B1Cfr2OsZtUtL2AOvo49Wp1K3SDrwZRqDiZqgLJRSw7msslhH1RVh\nyjTkpE2stxNK06cBFfHjKy91SH/m0t5lYG3wPN/QJrEX1QNfY0n9fLV7yCOmmTK+\nWDZ1N5hCCDMnOmWHvn4zIcXfwVapg2SQNhnffy2QlV+cD8EJRrU1pC+3t0NZmi1o\ndhVQ5VC9dyz6167VR2hLV3glcpbIul6lzBzT6Py8KoU=\n-----END CERTIFICATE-----";
+    const TLS_LOCALHOST_TEST_PRIVATE_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQDhwAthdmXkMkIT\ndAoJUB52tvSSgiWX/+VcSX3Ai0iR7BRVS7K+Qg6c6UgGwhebLLDqcoNKkBiAZ61/\nug2EaxB5byxY/sQAHV8mrkBLesen2VEh7A1Hu3jF7x5zVCEc24KE6ICUXiYK0MSr\nQ5jTadcqJha9FsHz9Be5GOZ+tnqt2XqC9ksY5aipcQrdSqVJy29FP7vWdepe0Az5\nLqwYp4SEFwTbSg2dVwJbZ9VnTmQGCt06bLSXy3ILgTObCUX62ASl2WzIbFyi/NX0\n8f0U0tI/2nJ4p7YtJKldAC8Qdk+vW4icryMriuSwpnBFaO8ZDX2gicGh70pdi0Tw\nBv4U4DbRAgMBAAECggEAAeZvihZYqPUt1nNUdsvad8oWMKoBBkCghfh14yIg/h5w\nNOAWXPDaJeK2SR1G3NbhVdXZKk5gcGs++/tdTAMpMDZ593VMgco9f+o5TxFVXyGu\ng8Q0f+kxbOwUc+jOPwuPc44v79/DfvWPJDhlT8k9JwULTbPkdcjVDskpfoFLcs1k\n42sOf0JNulfdQN4/xra663yP1/5ubzWxqec7ol45ZPLUT26jQl9l6iiYdYzk4hWz\nVDNiZkQxaEwoGzyrZKI2gO69WOa/K8q7nuSFE7islHMOCIulOIEvs0wubUTjiKEk\nRDsd7ypUdNAbTuCfgO74O+ytAP2lj8/cImdRWuUwyQKBgQD+6Eui7jRd+Hzsu7w5\n+K+pCCa1dhPjsZxHzERIhjoxnFWEtki9AHSX7V6S7CvPy6dz86pTPWk8OLZEVooX\n9D6b83xFpTzPgzc0pe9Bq4OVxA0J7kw+F63AcwvY9NtdTp8Mt0Opi+pk1ooJDEMX\nkE9Cxb4k2jeNPgrVrsPrFWck+QKBgQDit8Fg12yONIlVbFShv3D814er6ZDfr6MX\ny5BlusCBSp4rCbTTiZwl1c/kB8MuxxUx+vTrO1z3d3Reo5BZOAhvapusnKyHthBF\npuOnDcS92PZuAUDzZwMkUvM+/BM8ZAT8vQpnru9lKK+T1zM9UPMOwgI7xHUPdYJu\njXOu1MGOmQKBgQDwbjzBTjq4k+OJCz5r06QkJBsWt2vlLSaCFiol2e1T0+hZx/Ft\ny9stXegBXp+oXKfyV1dFMjxrX/aTGKkiFO9k+1ExA70K4fIVR5oXb+YqQgQmZM0n\nGAB78EexeKrcJIciYE2CwwTv3efOxvEVbblE+uzxJ56UK3vetvv2ZXanSQKBgQCe\no/n6a4MYVoaqcW0e6TiEk8PpdTvcaafzpItbw7ukPLREZTxUsPvENcKMSyo2dzPL\nj1EFsLoypzGUb1s4Ms8kNzLLK65GIA1uz4KIiEfcmA6HlvT93F0Ec86lifljzpD2\n0MiRGIWHAVsqVfESvKv27aZmb+eBc7Za6TvDYDg4MQKBgQDL6a8Z7RwH91QMOL/+\nyXeOhXXDwbXjf3RMaI0g3MhVZNiYu1dTxHBn9gkv3uFItsKuI5WVmwUScc2M8T9N\nlxUzb+UDgYQx5z64jMpKr505tDKk0Ks7NO5NS4M9rldFzisYhFXPfI61cIhLz0vu\n5OxbE8DM0MHWe5ZmMFNCW7AQ5g==\n-----END PRIVATE KEY-----";
     const TLS_TEST_PRIVATE_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCsCIpTSYlP7qbh\nFBeZSTwA1BjJ7t/IaIq+NC06FIuwUkp7o7JIf1X14Tmo3nrkdZ/DFZ8oKLg4hhaG\ny9Np3uq5pubrPfo9BySgOMPy2+WM4NK2IxT3rznCiVYGuqUnuEFxf7Fn2qW/9sPm\n3ntJ6/odHCsI/qYlJEkpLe4xndC0KP+cTW9/bJuaxdL5KRjViMG44TqLT4nNlvEa\ncvzuqvwL4NyzIAA0zCekbErTQrRx3lrYENrlK7qeVikr00eNVy7JJ5odAayoYOlM\nQI76YCMi3v+f9EFLigCaKyGYpYgDRgCa878ChKkxxMDwwnK4N3VQMeegZsshmTVc\nSdrbqP25AgMBAAECggEAAyJcssvCLqygabVeALLu3uz+Tp+FgDc3X+O/dzFsohe9\nt6bx1pRLUqF51XPINWVXNcytC6RCRvVab7ZC8cjX6e36gwqsBnSc3DZsi34qHnjy\nHdNhzGlq2fp6kMDRxXl757910fiP0IGEbC5dfKlJ80HSHuXUzRRuKMvnbQv9A2s8\nIpPcDVT6hO+tO7DsuvPFX/ZyCvOdxjbsrrkDvXN9utAYoxbB42RcWiOrubZlXJyo\n/gKvGn0Pp13g2d57UYUdoWaWktRQoAvIR/jtGt1ceTetj+DyCXgs9JdxWiKzmZMN\nebsVFZs8w5k5/2ld7t/ExtInoxYqsKIor21r69TV6QKBgQDhDg8kBYyRm/IZaCjt\nKcOWDbLVhU3Sh0uZI6dqYf8wKxhnvGL+axhHEjHB8CcuUslYAgzqTIFF1oTCYaOR\nwSpxNzllkFtV4rogZyy0RlkGqSKK8dLrvlUuDfHMf+jQTLQqyYKxNsKd0gGBIlUP\n0aesOyGZG+wkSmNmihrrjXJZ8wKBgQDDsB7bTQ7PsgclVVy0DyWVNpVO2sUZFGcG\nIwcT81JZv81Kr6+BHNaqbw+uwTSX6lVq5KoUXXRlQGoC7ll6nw56ItJWjONY1rdw\nLwDBcr+kSNG6q+CaEoVZB6LU+P5h5FAAh/7QwdOL1ouXJZyyLc7lQeOcuUPP1b3j\nEFaGaDVoowKBgGgvPP0dAIUL31i5qnCYK+4UK1zDWFKExY+APOl3sk4XNTYYtO84\nnsWP+67fQRQlyQXP9TCl+BZfh5gA4VsBRGei/BQzbsTkr+t+N+jAxEfcFpyh9FWk\nCATI+c4EzL9ZMvK31KO7SP8MkBu6zAwFr4yA1z3s+jWWpkt61ZmEIpLXAoGBAJ97\n1mocr0mOakx++YK2JYcqaR1PJvt9qUlTGt2jnSYQL5wC+yJbAoj84ucmB1sYXG01\n13epgsdSbBPfdYV+RCo+Xvay9EbfF7mSVSdUAeQ+hM+CbRakqZEZrBeupoPZs2n7\nbC1vCp4ZSMLyoHaG5uvpezurshycsplwI1R/cafJAoGAB2hZU65JAAbC6q+cWh10\nYj4ReuGL5Ib8iR1F38baTr3J95JpYhSHYZ75zwq5+0NmvvI8S1w88VwM2mUH28xj\nSpLQLIgA+dnFmJSNoWejXbiszBGOwBp+5FSlDsOf1/khbRAfib9lXH/gciz+sOH7\ncIy3c+zZb3pTDsdQmPfGb+w=\n-----END PRIVATE KEY-----";
 
     fn tls_probe_server() -> (u16, mpsc::Receiver<bool>) {
+        tls_probe_server_with_identity(TLS_TEST_CERTIFICATE, TLS_TEST_PRIVATE_KEY)
+    }
+
+    fn tls_probe_server_with_identity(
+        certificate: &'static str,
+        private_key: &'static str,
+    ) -> (u16, mpsc::Receiver<bool>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let (handshake_tx, handshake_rx) = mpsc::channel();
@@ -1090,8 +1100,8 @@ mod tests {
                 return;
             }
             let identity = Identity::from_pkcs8(
-                TLS_TEST_CERTIFICATE.as_bytes(),
-                TLS_TEST_PRIVATE_KEY.as_bytes(),
+                certificate.as_bytes(),
+                private_key.as_bytes(),
             )
             .unwrap();
             let acceptor = TlsAcceptor::new(identity).unwrap();
@@ -1815,6 +1825,33 @@ mod tests {
                 .execute("DELETE FROM iroka_g0_dispatch_permits", &[])
                 .unwrap(),
             1
+        );
+    }
+
+    #[test]
+    fn live_tls_accepts_trusted_ca_and_matching_localhost_hostname() {
+        let (port, handshake) = tls_probe_server_with_identity(
+            TLS_LOCALHOST_TEST_CERTIFICATE,
+            TLS_LOCALHOST_TEST_PRIVATE_KEY,
+        );
+        let trusted_ca = Certificate::from_pem(TLS_TRUSTED_TEST_CA.as_bytes()).unwrap();
+        let tls = TlsConnector::builder()
+            .add_root_certificate(trusted_ca)
+            .build()
+            .unwrap();
+        let coordinator = tls_probe_coordinator(port, tls);
+
+        // The probe server completes TLS and then closes without speaking the
+        // PostgreSQL wire protocol. connect() therefore fails after the TLS
+        // handshake; the server-side success proves both CA and hostname checks
+        // passed before the expected protocol-level failure.
+        assert_eq!(
+            coordinator.connect().err(),
+            Some(EmergencyStopError::Unavailable)
+        );
+        assert!(
+            handshake.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "trusted CA plus matching localhost SAN must complete the TLS handshake"
         );
     }
 
