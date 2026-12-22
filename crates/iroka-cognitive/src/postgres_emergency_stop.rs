@@ -24,7 +24,11 @@ use sha2::{Digest, Sha256};
 use crate::{EmergencyStopCoordinator, EmergencyStopError, ProviderDispatchPermit};
 #[cfg(test)]
 use iroka_kernel::SqliteAuditSink;
-use iroka_kernel::{AuditEvent, AuditSink, DecisionCode, VerifiedPrincipal};
+use iroka_kernel::{
+    authorize_authenticated_with_owner_approval, AuditError, AuditEvent, AuditSink,
+    AuthorizationRequest, DecisionCode, DecisionReason, OwnerApprovalVerifier, Policy, RiskLevel,
+    SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
+};
 
 const SCHEMA_VERSION: i32 = 1;
 const STATEMENT_TIMEOUT: &str = "SET statement_timeout = '5000ms'";
@@ -49,13 +53,95 @@ pub const POSTGRES_EMERGENCY_STOP_MIGRATION: &str = concat!(
 /// capability through the trusted Kernel and require the configured approval
 /// policy. Authentication alone is not authorization.
 pub trait OrphanReconciliationAuthorizer: Send + Sync {
-    fn authorize(&self, actor_subject: &str, permit_id: &str) -> bool;
+    fn authorize(
+        &self,
+        actor: &VerifiedPrincipal,
+        permit_id: &str,
+        approval: Option<&SignedOwnerApproval>,
+        now: u64,
+    ) -> bool;
+}
+
+/// Kernel-backed authorization adapter. The supplied policy must allow
+/// `g0.orphan.reconcile` and require approval for it. The authorization
+/// pipeline verifies and consumes a signed Owner approval scoped to this exact
+/// actor, permit resource, policy version, and validity interval.
+pub struct KernelOrphanReconciliationAuthorizer {
+    genesis: VerifiedGenesis,
+    owner_approval_verifier: Arc<OwnerApprovalVerifier>,
+    audit_sink: Arc<dyn AuditSink + Send + Sync>,
+    policy: Policy,
+}
+
+impl KernelOrphanReconciliationAuthorizer {
+    pub fn new(
+        genesis: VerifiedGenesis,
+        owner_approval_verifier: Arc<OwnerApprovalVerifier>,
+        audit_sink: Arc<dyn AuditSink + Send + Sync>,
+        policy: Policy,
+    ) -> Self {
+        Self {
+            genesis,
+            owner_approval_verifier,
+            audit_sink,
+            policy,
+        }
+    }
+}
+
+impl AuditSink for Arc<dyn AuditSink + Send + Sync> {
+    fn append(&self, event: &AuditEvent) -> Result<(), AuditError> {
+        self.as_ref().append(event)
+    }
+}
+
+impl OrphanReconciliationAuthorizer for KernelOrphanReconciliationAuthorizer {
+    fn authorize(
+        &self,
+        actor: &VerifiedPrincipal,
+        permit_id: &str,
+        approval: Option<&SignedOwnerApproval>,
+        now: u64,
+    ) -> bool {
+        if !valid_audit_field(permit_id) || permit_id.len() > 256 {
+            return false;
+        }
+        let resource = format!("g0:dispatch-permit:{permit_id}");
+        let request = AuthorizationRequest::new(
+            actor.subject(),
+            "g0.orphan.reconcile",
+            resource,
+            RiskLevel::Critical,
+        );
+        let event_id = new_permit_id();
+        let decision = authorize_authenticated_with_owner_approval(
+            &request,
+            actor,
+            &self.genesis,
+            approval,
+            &self.owner_approval_verifier,
+            &self.audit_sink,
+            &self.policy,
+            now,
+            false,
+            &event_id,
+            &event_id,
+        );
+        decision.code() == DecisionCode::Allow
+            && decision.reason() == DecisionReason::ApprovalVerified
+    }
 }
 
 struct DenyOrphanReconciliation;
 
 impl OrphanReconciliationAuthorizer for DenyOrphanReconciliation {
-    fn authorize(&self, _actor_subject: &str, _permit_id: &str) -> bool {
+    fn authorize(
+        &self,
+        _actor: &VerifiedPrincipal,
+        _permit_id: &str,
+        _approval: Option<&SignedOwnerApproval>,
+        _now: u64,
+    ) -> bool {
         false
     }
 }
@@ -617,10 +703,15 @@ impl PostgresEmergencyStop {
         &self,
         actor: &VerifiedPrincipal,
         permit_id: &str,
+        approval: Option<&SignedOwnerApproval>,
     ) -> Result<(), EmergencyStopError> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| EmergencyStopError::Unavailable)?
+            .as_secs();
         if !self
             .reconciliation_authorizer
-            .authorize(actor.subject(), permit_id)
+            .authorize(actor, permit_id, approval, now)
         {
             let mut client = self.connect()?;
             append_lifecycle_event_atomic(
@@ -1307,7 +1398,13 @@ mod tests {
     #[test]
     fn orphan_reconciliation_authorization_is_deny_by_default() {
         let authorizer = DenyOrphanReconciliation;
-        assert!(!authorizer.authorize("authenticated-but-not-authorized", "permit:1"));
+        assert!(!authorizer.authorize(
+            // The deny-all adapter ignores identity and approval inputs.
+            &test_verified_principal(),
+            "permit:1",
+            None,
+            1_800_000_000,
+        ));
     }
 
     #[test]
