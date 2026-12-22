@@ -20,10 +20,10 @@ use postgres::{config::SslMode, Client, Config};
 use postgres_native_tls::MakeTlsConnector;
 use sha2::{Digest, Sha256};
 
-use crate::{
-    EmergencyStopCoordinator, EmergencyStopError, PrincipalContext, ProviderDispatchPermit,
-};
+use crate::{EmergencyStopCoordinator, EmergencyStopError, ProviderDispatchPermit};
 use iroka_kernel::{AuditEvent, AuditSink, DecisionCode, VerifiedPrincipal};
+#[cfg(test)]
+use iroka_kernel::SqliteAuditSink;
 
 const SCHEMA_VERSION: i32 = 1;
 const STATEMENT_TIMEOUT: &str = "SET statement_timeout = '5000ms'";
@@ -1593,8 +1593,10 @@ mod tests {
             eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
             return;
         };
+        let audit_sink = Arc::new(SqliteAuditSink::open_in_memory().unwrap());
         let coordinator = PostgresEmergencyStop::from_database_url(
             &url,
+            audit_sink.clone(),
             Duration::from_millis(500),
             Duration::from_millis(500),
         )
@@ -1603,6 +1605,11 @@ mod tests {
             coordinator.is_active(),
             Err(EmergencyStopError::Unavailable),
             "the CI PostgreSQL service has no TLS endpoint; production constructor must fail closed rather than downgrade"
+        );
+        assert_eq!(
+            audit_sink.head().unwrap().0,
+            0,
+            "a failed TLS connection must not fabricate a locally persisted G11 event"
         );
     }
 }
