@@ -7,7 +7,9 @@ name: Rust kernel verification
 
 on:
   push:
-    branches: [feat/igacms-a3-implementation, feat/iroka-cognitive-runtime]
+    # The isolated verification branch is the remote trigger for exact-SHA runs.
+    # Its commit message carries `validate-sha: <40-char-sha>`.
+    branches: [feat/igacms-a3-implementation, feat/iroka-cognitive-runtime, ci/exact-sha-ancestry-guard]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -56,37 +58,74 @@ jobs:
       - name: Checkout exact target revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.target_sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify exact SHA is the selected branch head
+      - name: Verify exact SHA belongs to the selected branch history
         env:
-          TARGET_SHA: ${{ inputs.target_sha || github.sha }}
+          INPUT_TARGET_SHA: ${{ inputs.target_sha }}
         run: |
           set -euo pipefail
+          TARGET_SHA="$INPUT_TARGET_SHA"
+          if [[ -z "$TARGET_SHA" && "$GITHUB_EVENT_NAME" == "push" ]]; then
+            case "$GITHUB_REF_NAME" in
+              ci/exact-sha-ancestry-guard)
+                COMMIT_MESSAGE="$(git log -1 --format=%B)"
+                marker_count="$(grep -c '^validate-sha:' <<< "$COMMIT_MESSAGE" || true)"
+                if [[ "$marker_count" -gt 1 ]]; then
+                  echo "::error::Commit message must contain at most one validate-sha marker"
+                  exit 1
+                elif [[ "$marker_count" -eq 1 ]]; then
+                  TARGET_SHA="$(sed -nE 's/^validate-sha:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<< "$COMMIT_MESSAGE")"
+                  if [[ -z "$TARGET_SHA" ]]; then
+                    echo "::error::Malformed validate-sha marker; expected exactly 40 lowercase hexadecimal characters"
+                    exit 1
+                  fi
+                else
+                  TARGET_SHA="$GITHUB_SHA"
+                fi
+                ;;
+              feat/igacms-a3-implementation|feat/iroka-cognitive-runtime)
+                TARGET_SHA="$GITHUB_SHA"
+                ;;
+            esac
+          fi
           if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::target_sha must be a full 40-character lowercase commit SHA"
             exit 1
           fi
           case "$GITHUB_REF_NAME" in
-            feat/igacms-a3-implementation|feat/iroka-cognitive-runtime) ;;
+            feat/igacms-a3-implementation|feat/iroka-cognitive-runtime|ci/exact-sha-ancestry-guard) ;;
             *)
               echo "::error::Select an approved verification branch, not '$GITHUB_REF_NAME'"
               exit 1
               ;;
           esac
+
           git fetch --no-tags origin "refs/heads/$GITHUB_REF_NAME:refs/remotes/origin/$GITHUB_REF_NAME"
-          branch_head="$(git rev-parse "refs/remotes/origin/$GITHUB_REF_NAME")"
+          git checkout --detach "$TARGET_SHA"
+
           checked_out="$(git rev-parse HEAD)"
-          if [[ "$checked_out" != "$TARGET_SHA" || "$branch_head" != "$TARGET_SHA" ]]; then
-            echo "::error::Requested SHA must match both the checkout and current selected branch head"
+          branch_head="$(git rev-parse "refs/remotes/origin/$GITHUB_REF_NAME")"
+
+          if [[ "$checked_out" != "$TARGET_SHA" ]]; then
+            echo "::error::Checkout does not match requested target SHA"
             echo "requested=$TARGET_SHA"
             echo "checkout=$checked_out"
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor "$TARGET_SHA" "refs/remotes/origin/$GITHUB_REF_NAME"; then
+            echo "::error::Requested SHA is not in the selected branch history"
+            echo "requested=$TARGET_SHA"
             echo "branch_head=$branch_head"
             exit 1
           fi
-          echo "Validated exact branch-head SHA: $TARGET_SHA"
+
+          echo "Validated exact commit SHA: $TARGET_SHA"
+          echo "Selected branch: $GITHUB_REF_NAME"
+          echo "Current branch head: $branch_head"
 
       - name: Install stable Rust toolchain
         run: |
