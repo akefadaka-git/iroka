@@ -370,8 +370,8 @@ fn sanitize_audit_text(value: &str, max_bytes: usize) -> String {
                     | '\u{200f}'
                     | '\u{202a}'..='\u{202e}'
                     | '\u{2066}'..='\u{2069}'
-            )
-        {
+            ) {
+
             '\u{fffd}'
         } else {
             ch
@@ -438,7 +438,9 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
         provider: &P,
         principal_subject: &'static str,
     ) -> Result<(), RuntimeError> {
-        append_sanitized_audit(self.audit, RuntimeAuditEvent {
+        append_sanitized_audit(
+            self.audit,
+            RuntimeAuditEvent {
                 request_id: sanitize_audit_text(&request.request_id, MAX_RUNTIME_ID_BYTES),
                 correlation_id: sanitize_audit_text(&request.correlation_id, MAX_RUNTIME_ID_BYTES),
                 principal_subject: principal_subject.to_owned(),
@@ -448,7 +450,8 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                 phase: RuntimeAuditPhase::RequestRejected,
                 content_sha256: None,
                 consent_record_id: None,
-            })
+            },
+        )
             .map_err(|_| RuntimeError::AuditUnavailable)
     }
 
@@ -460,7 +463,9 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
         phase: RuntimeAuditPhase,
         content_sha256: Option<String>,
     ) -> Result<(), RuntimeError> {
-        append_sanitized_audit(self.audit, RuntimeAuditEvent {
+        append_sanitized_audit(
+            self.audit,
+            RuntimeAuditEvent {
                 request_id: request.request_id.clone(),
                 correlation_id: request.correlation_id.clone(),
                 principal_subject: principal.subject().to_owned(),
@@ -473,7 +478,8 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                     .consent
                     .as_ref()
                     .map(|consent| consent.consent_record_id.clone()),
-            })
+            },
+        )
             .map_err(|_| RuntimeError::AuditUnavailable)
     }
 
@@ -551,7 +557,9 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
         }
 
         if decision != GovernanceOutcome::Allow {
-            append_sanitized_audit(self.audit, RuntimeAuditEvent {
+            append_sanitized_audit(
+                self.audit,
+                RuntimeAuditEvent {
                     request_id: request.request_id.clone(),
                     correlation_id: request.correlation_id.clone(),
                     principal_subject: principal.subject().to_owned(),
@@ -564,7 +572,8 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                         .consent
                         .as_ref()
                         .map(|c| c.consent_record_id.clone()),
-                })
+                },
+            )
                 .map_err(|_| RuntimeError::AuditUnavailable)?;
             return Err(match decision {
                 GovernanceOutcome::Deny => RuntimeError::AuthorizationDenied,
@@ -589,7 +598,9 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
             .consent
             .as_ref()
             .map(|c| c.consent_record_id.clone());
-        append_sanitized_audit(self.audit, RuntimeAuditEvent {
+        append_sanitized_audit(
+            self.audit,
+            RuntimeAuditEvent {
                 request_id: request.request_id.clone(),
                 correlation_id: request.correlation_id.clone(),
                 principal_subject: principal.subject().to_owned(),
@@ -599,7 +610,8 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                 phase: RuntimeAuditPhase::RequestAccepted,
                 content_sha256: None,
                 consent_record_id,
-            })
+            },
+        )
             .map_err(|_| RuntimeError::AuditUnavailable)?;
 
         // Re-read immediately before dispatch so a stop raised during governance
@@ -626,7 +638,9 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
             Ok(response) => response,
             Err(error) => {
                 let phase = RuntimeAuditPhase::ProviderFailed;
-                append_sanitized_audit(self.audit, RuntimeAuditEvent {
+                append_sanitized_audit(
+                    self.audit,
+                    RuntimeAuditEvent {
                         request_id: request.request_id.clone(),
                         correlation_id: request.correlation_id.clone(),
                         principal_subject: principal.subject().to_owned(),
@@ -639,7 +653,8 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                             .consent
                             .as_ref()
                             .map(|c| c.consent_record_id.clone()),
-                    })
+                    },
+                )
                     .map_err(|_| RuntimeError::AuditUnavailable)?;
                 return Err(match error {
                     ProviderFailure::Timeout => RuntimeError::ProviderTimeout,
@@ -680,7 +695,9 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
-        append_sanitized_audit(self.audit, RuntimeAuditEvent {
+        append_sanitized_audit(
+            self.audit,
+            RuntimeAuditEvent {
                 request_id: request.request_id.clone(),
                 correlation_id: request.correlation_id.clone(),
                 principal_subject: principal.subject().to_owned(),
@@ -693,7 +710,8 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                     .consent
                     .as_ref()
                     .map(|c| c.consent_record_id.clone()),
-            })
+            },
+        )
             .map_err(|_| RuntimeError::AuditUnavailable)?;
 
         Ok(RuntimeResult {
@@ -1383,7 +1401,11 @@ mod tests {
             assert!(!value.chars().any(|ch| ch.is_control()));
             assert!(!value.chars().any(|ch| matches!(
                 ch,
-                '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                '\u{061c}'
+                    | '\u{200e}'
+                    | '\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2066}'..='\u{2069}'
             )));
             assert!(value.len() <= MAX_RUNTIME_ID_BYTES);
         }

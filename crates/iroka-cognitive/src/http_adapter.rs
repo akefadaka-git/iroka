@@ -153,6 +153,7 @@ fn map_runtime_error(error: RuntimeError) -> BackendError {
         }
         RuntimeError::OutputTooLarge => BackendError::TooLarge,
         RuntimeError::ProviderRateLimited => BackendError::RateLimited,
+        RuntimeError::EmergencyStopActive => BackendError::GovernanceDenied,
         RuntimeError::ProviderTimeout
         | RuntimeError::ProviderUnavailable
         | RuntimeError::InvalidProviderResponse
