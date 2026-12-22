@@ -371,7 +371,6 @@ fn sanitize_audit_text(value: &str, max_bytes: usize) -> String {
                     | '\u{202a}'..='\u{202e}'
                     | '\u{2066}'..='\u{2069}'
             ) {
-
             '\u{fffd}'
         } else {
             ch
@@ -452,7 +451,7 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                 consent_record_id: None,
             },
         )
-            .map_err(|_| RuntimeError::AuditUnavailable)
+        .map_err(|_| RuntimeError::AuditUnavailable)
     }
 
     fn append_audit_event<P: ModelProvider>(
@@ -480,7 +479,7 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                     .map(|consent| consent.consent_record_id.clone()),
             },
         )
-            .map_err(|_| RuntimeError::AuditUnavailable)
+        .map_err(|_| RuntimeError::AuditUnavailable)
     }
 
     pub fn run<P: ModelProvider>(
@@ -574,7 +573,7 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                         .map(|c| c.consent_record_id.clone()),
                 },
             )
-                .map_err(|_| RuntimeError::AuditUnavailable)?;
+            .map_err(|_| RuntimeError::AuditUnavailable)?;
             return Err(match decision {
                 GovernanceOutcome::Deny => RuntimeError::AuthorizationDenied,
                 GovernanceOutcome::RequireApproval => RuntimeError::ApprovalRequired,
@@ -612,7 +611,7 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                 consent_record_id,
             },
         )
-            .map_err(|_| RuntimeError::AuditUnavailable)?;
+        .map_err(|_| RuntimeError::AuditUnavailable)?;
 
         // Re-read immediately before dispatch so a stop raised during governance
         // or audit persistence prevents a new provider invocation.
@@ -655,7 +654,7 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                             .map(|c| c.consent_record_id.clone()),
                     },
                 )
-                    .map_err(|_| RuntimeError::AuditUnavailable)?;
+                .map_err(|_| RuntimeError::AuditUnavailable)?;
                 return Err(match error {
                     ProviderFailure::Timeout => RuntimeError::ProviderTimeout,
                     ProviderFailure::Unavailable => RuntimeError::ProviderUnavailable,
@@ -712,7 +711,7 @@ impl<A: PrincipalAuthenticator, G: GovernancePort<A::Principal>, L: RuntimeAudit
                     .map(|c| c.consent_record_id.clone()),
             },
         )
-            .map_err(|_| RuntimeError::AuditUnavailable)?;
+        .map_err(|_| RuntimeError::AuditUnavailable)?;
 
         Ok(RuntimeResult {
             request_id: request.request_id.clone(),
