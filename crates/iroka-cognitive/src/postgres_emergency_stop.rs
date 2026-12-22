@@ -22,7 +22,9 @@ use postgres_native_tls::MakeTlsConnector;
 use crate::{
     EmergencyStopCoordinator, EmergencyStopError, PrincipalContext, ProviderDispatchPermit,
 };
-use iroka_kernel::{AuditEvent, AuditSink, DecisionCode, VerifiedPrincipal};
+use iroka_kernel::{
+    AuditEvent, AuditSink, DecisionCode, VerifiedPrincipal,
+};
 
 const SCHEMA_VERSION: i32 = 1;
 const STATEMENT_TIMEOUT: &str = "SET statement_timeout = '5000ms'";
@@ -259,7 +261,19 @@ impl PostgresEmergencyStop {
 
         let deadline = Instant::now() + self.drain_timeout;
         loop {
-            if self.has_orphaned_permits(&mut client)? {
+            let has_orphaned = match self.has_orphaned_permits(&mut client) {
+                Ok(value) => value,
+                Err(_) => {
+                    let _ = self.append_g11_event(
+                        "coordinator_unavailable",
+                        actor,
+                        "backend liveness query failed during stop drain",
+                        next_generation,
+                    );
+                    return Err(EmergencyStopError::Unavailable);
+                }
+            };
+            if has_orphaned {
                 let reason = "orphaned dispatch permit detected during stop drain";
                 append_lifecycle_event(
                     &mut client,
@@ -276,10 +290,20 @@ impl PostgresEmergencyStop {
                 )?;
                 return Err(EmergencyStopError::Unavailable);
             }
-            let outstanding: i64 = client
+            let outstanding: i64 = match client
                 .query_one("SELECT COUNT(*) FROM iroka_g0_dispatch_permits", &[])
-                .map_err(|_| EmergencyStopError::Unavailable)?
-                .get(0);
+            {
+                Ok(row) => row.get(0),
+                Err(_) => {
+                    let _ = self.append_g11_event(
+                        "coordinator_unavailable",
+                        actor,
+                        "dispatch permit count query failed during stop drain",
+                        next_generation,
+                    );
+                    return Err(EmergencyStopError::Unavailable);
+                }
+            };
             if outstanding == 0 {
                 let reason = "all admitted provider dispatch permits drained";
                 append_lifecycle_event(
@@ -420,17 +444,31 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             );
             return Err(EmergencyStopError::Unavailable);
         }
-        if !active && self.has_orphaned_permits(&mut client)? {
-            let reason = "orphaned dispatch permit detected during stop-state read";
-            append_lifecycle_event(
-                &mut client,
-                "orphan_detected",
-                "runtime",
-                reason,
-                generation,
-            )?;
-            self.append_g11_event("orphan_detected", "runtime", reason, generation)?;
-            return Err(EmergencyStopError::Unavailable);
+        if !active {
+            let has_orphaned = match self.has_orphaned_permits(&mut client) {
+                Ok(value) => value,
+                Err(_) => {
+                    let _ = self.append_g11_event(
+                        "coordinator_unavailable",
+                        "runtime",
+                        "backend liveness query failed during stop-state read",
+                        generation.max(0),
+                    );
+                    return Err(EmergencyStopError::Unavailable);
+                }
+            };
+            if has_orphaned {
+                let reason = "orphaned dispatch permit detected during stop-state read";
+                append_lifecycle_event(
+                    &mut client,
+                    "orphan_detected",
+                    "runtime",
+                    reason,
+                    generation,
+                )?;
+                self.append_g11_event("orphan_detected", "runtime", reason, generation)?;
+                return Err(EmergencyStopError::Unavailable);
+            }
         }
         Ok(active)
     }
@@ -475,7 +513,20 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             let _ = client.batch_execute("ROLLBACK");
             return Err(EmergencyStopError::Active);
         }
-        if self.has_orphaned_permits(&mut client)? {
+        let has_orphaned = match self.has_orphaned_permits(&mut client) {
+            Ok(value) => value,
+            Err(_) => {
+                let _ = client.batch_execute("ROLLBACK");
+                let _ = self.append_g11_event(
+                    "coordinator_unavailable",
+                    "runtime",
+                    "backend liveness query failed during dispatch admission",
+                    generation.max(0),
+                );
+                return Err(EmergencyStopError::Unavailable);
+            }
+        };
+        if has_orphaned {
             let reason = "orphaned dispatch permit detected during admission";
             append_lifecycle_event(
                 &mut client,
