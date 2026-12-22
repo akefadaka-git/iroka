@@ -107,6 +107,9 @@ jobs:
       - name: Run complete unit and contract test suite
         run: cargo test --workspace --all-targets --locked --features iroka-cognitive/test-support
 
+      - name: Verify production API construction barriers
+        run: cargo test --workspace --doc --locked --features iroka-cognitive/test-support
+
       - name: Validate OpenAPI schema conformance
         run: ruby scripts/validate_iroka_cognitive_openapi.rb
 
