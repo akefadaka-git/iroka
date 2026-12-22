@@ -19,7 +19,7 @@ pub struct PostgresGovernance<G> {
 }
 
 impl<G> PostgresGovernance<G> {
-    pub fn new(inner: G, emergency_stop: PostgresEmergencyStop) -> Self {
+    fn new(inner: G, emergency_stop: PostgresEmergencyStop) -> Self {
         Self {
             inner,
             emergency_stop: Arc::new(emergency_stop),
@@ -72,7 +72,6 @@ pub struct ProductionRuntimeComposition<G> {
     governance: Arc<PostgresGovernance<G>>,
 }
 
-
 impl<A, G, L, P, C> crate::http::production_sealed::Sealed
     for RuntimeHttpBackend<A, PostgresGovernance<G>, L, P, C>
 where
@@ -104,7 +103,7 @@ impl<G> ProductionRuntimeComposition<G> {
         }
     }
 
-    pub fn governance(&self) -> Arc<PostgresGovernance<G>> {
+    fn governance(&self) -> Arc<PostgresGovernance<G>> {
         Arc::clone(&self.governance)
     }
 
