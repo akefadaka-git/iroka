@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-test-support = []
+test-support = ["iroka-kernel/test-support"]
 
 [dependencies]
 iroka-kernel = { path = "../iroka-kernel" }

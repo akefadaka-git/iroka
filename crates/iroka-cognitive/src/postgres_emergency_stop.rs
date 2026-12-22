@@ -1288,7 +1288,12 @@ mod tests {
         time::Duration,
     };
 
-    use iroka_kernel::AuditError;
+    use ed25519_dalek::{Signer, SigningKey};
+    use iroka_kernel::{
+        sign_genesis, validate_embedded_baseline, verify_genesis_with_trust_roots, Attestation,
+        Genesis, OwnerApprovalPayload, SignedOwnerApproval, SqliteSecurityStore, TrustedOwnerKey,
+        TrustRoot, TrustRootSet,
+    };
     use native_tls::{Certificate, Identity, TlsAcceptor};
 
     static NEXT_SCHEMA: AtomicU64 = AtomicU64::new(1);
@@ -1395,6 +1400,131 @@ mod tests {
                 &[],
             )
             .expect("test stop deactivation");
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn kernel_reconciliation_authorizer_requires_scoped_single_use_owner_approval() {
+        let actor = VerifiedPrincipal::test_support_from_verified_credential(
+            "operator:reconcile",
+            "issuer:test",
+            "credential:operator-reconcile",
+        );
+
+        let owner_signer = SigningKey::from_bytes(&[71_u8; 32]);
+        let owner_verifier = Arc::new(
+            OwnerApprovalVerifier::new(
+                vec![TrustedOwnerKey {
+                    owner_subject: "owner:iroka".into(),
+                    key_id: "owner-reconciliation-key".into(),
+                    public_key: owner_signer.verifying_key().to_bytes(),
+                    not_before: 900,
+                    not_after: 5_000,
+                }],
+                Arc::new(SqliteSecurityStore::open_in_memory().unwrap()),
+            )
+            .unwrap(),
+        );
+
+        let fingerprint = validate_embedded_baseline().unwrap();
+        let genesis_signer = SigningKey::from_bytes(&[72_u8; 32]);
+        let genesis_root = TrustRoot {
+            key_id: "genesis-reconciliation-key".into(),
+            public_key: genesis_signer.verifying_key().to_bytes(),
+            not_before: 900,
+            not_after: 5_000,
+            provenance_ref: "test-reconciliation-genesis-root".into(),
+        };
+        let mut genesis = Genesis {
+            dna_id: "iroka.dna".into(),
+            dna_version: "1.0.0".into(),
+            genome_id: "IROKA_ZERO_GENOME".into(),
+            genome_version: "1.0.0".into(),
+            digest: fingerprint.digest_hex.clone(),
+            canonicalization: "RFC8785-JCS".into(),
+            hash_algorithm: "SHA-256".into(),
+            epoch: 0,
+            parent: None,
+            owner_approval_ref: "owner-approval:reconciliation-genesis".into(),
+            trust_root_key_ids: vec!["genesis-reconciliation-key".into()],
+            trust_root_provenance_refs: vec!["test-reconciliation-genesis-root".into()],
+            attestation: Attestation {
+                envelope_type: "iroka.igacms.attestation".into(),
+                version: "1.0.0".into(),
+                digest: String::new(),
+                epoch: 0,
+                key_id: "genesis-reconciliation-key".into(),
+                signature: Vec::new(),
+            },
+            audit_refs: vec!["audit:reconciliation-genesis".into()],
+        };
+        genesis.attestation =
+            sign_genesis(&genesis, "genesis-reconciliation-key", &genesis_signer).unwrap();
+        let roots = TrustRootSet::new(vec![genesis_root]).unwrap();
+        let verified_genesis =
+            verify_genesis_with_trust_roots(&genesis, &fingerprint, &roots, 1_200).unwrap();
+
+        let audit_sink = Arc::new(SqliteAuditSink::open_in_memory().unwrap());
+        let policy = Policy::new(
+            "policy-orphan-reconcile-v1",
+            vec!["g0.orphan.reconcile".into()],
+            vec!["g0.orphan.reconcile".into()],
+            RiskLevel::Critical,
+        );
+        let authorizer = KernelOrphanReconciliationAuthorizer::new(
+            verified_genesis,
+            owner_verifier,
+            audit_sink.clone(),
+            policy,
+        );
+
+        let approval_for = |permit_id: &str| {
+            let payload = OwnerApprovalPayload::new(
+                format!("approval:{permit_id}"),
+                "owner:iroka",
+                "owner-reconciliation-key",
+                actor.subject(),
+                "g0.orphan.reconcile",
+                format!("g0:dispatch-permit:{permit_id}"),
+                "policy-orphan-reconcile-v1",
+                1_100,
+                1_500,
+            );
+            let signature = owner_signer
+                .sign(&payload.signing_bytes().unwrap())
+                .to_bytes()
+                .to_vec();
+            SignedOwnerApproval::from_signature(payload, signature)
+        };
+
+        let approval = approval_for("permit:one");
+        assert!(authorizer.authorize(
+            &actor,
+            "permit:one",
+            Some(&approval),
+            1_200,
+        ));
+        assert!(
+            !authorizer.authorize(&actor, "permit:one", Some(&approval), 1_200),
+            "the same approval ID must not authorize a replay"
+        );
+
+        let wrong_resource_approval = approval_for("permit:two");
+        assert!(
+            !authorizer.authorize(
+                &actor,
+                "permit:one",
+                Some(&wrong_resource_approval),
+                1_200,
+            ),
+            "an approval for a different permit resource must be rejected"
+        );
+        assert!(
+            !authorizer.authorize(&actor, "permit:three", None, 1_200),
+            "missing Owner approval must fail closed"
+        );
+        assert_eq!(audit_sink.verify_integrity(), Ok(()));
+        assert_eq!(audit_sink.head().unwrap().0, 4);
     }
 
     #[test]
