@@ -72,6 +72,23 @@ impl VerifiedPrincipal {
         }
     }
 
+    /// Construct a principal only for downstream test-support builds.
+    /// Production builds cannot call this; production principals must come
+    /// from the cryptographic credential verifier.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn test_support_from_verified_credential(
+        subject: impl Into<String>,
+        issuer: impl Into<String>,
+        credential_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            subject: subject.into(),
+            issuer: issuer.into(),
+            credential_id: credential_id.into(),
+        }
+    }
+
     pub fn subject(&self) -> &str {
         &self.subject
     }

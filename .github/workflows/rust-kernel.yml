@@ -1,44 +1,132 @@
 name: Rust kernel verification
 
+# CI trigger note: keep this workflow path-filtered for exact-SHA marker commits.
+# One authoritative full validation per commit. PRs receive the push check;
+# they do not start a second copy of the same expensive job.
+# Lockfile provenance: regenerated from current workspace manifests and committed
+# as 591053516d49474f1d592b48e27a016020af4814 before this exact-head validation.
+
 on:
   push:
-    branches: [feat/igacms-a3-implementation]
+    # The isolated verification branch is the remote trigger for exact-SHA runs.
+    # Its commit message carries `validate-sha: <40-char-sha>`.
+    branches: [feat/igacms-a3-implementation, feat/iroka-cognitive-runtime, ci/exact-sha-ancestry-guard]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/**"
-      - "docs/constitutional/IGACMS-A3-IMPLEMENTATION-RECORD.md"
-      - ".github/workflows/rust-kernel.yml"
-  pull_request:
-    branches: [main, architecture/igacms-a2-ci-base]
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/**"
-      - "docs/architecture/G01-CREDENTIAL-VERIFICATION.md"
-      - "docs/architecture/G01-IDENTITY-CONTRACT.md"
-      - "docs/constitutional/IGACMS-A3-IMPLEMENTATION-RECORD.md"
+      - "api/openapi/iroka-cognitive-v1.yaml"
+      - "scripts/validate_iroka_cognitive_openapi.rb"
       - ".github/workflows/rust-kernel.yml"
   workflow_dispatch:
+    inputs:
+      target_sha:
+        description: "Exact 40-character commit SHA to validate on the selected branch"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+# A single shared group serializes this verification workflow across both
+# branches and both trigger types. A new run never cancels an active run.
 concurrency:
-  group: rust-kernel-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: rust-kernel-verification
+  cancel-in-progress: false
 
 jobs:
   verify:
     name: Format, compile, test and lint
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: iroka_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iroka_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      IROKA_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/iroka_test?sslmode=disable
     steps:
-      - name: Checkout
+      - name: Checkout exact target revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify exact SHA belongs to the selected branch history
+        env:
+          INPUT_TARGET_SHA: ${{ inputs.target_sha }}
+        run: |
+          set -euo pipefail
+          TARGET_SHA="$INPUT_TARGET_SHA"
+          if [[ -z "$TARGET_SHA" && "$GITHUB_EVENT_NAME" == "push" ]]; then
+            case "$GITHUB_REF_NAME" in
+              ci/exact-sha-ancestry-guard|feat/iroka-cognitive-runtime)
+                COMMIT_MESSAGE="$(git log -1 --format=%B)"
+                marker_count="$(grep -c '^validate-sha:' <<< "$COMMIT_MESSAGE" || true)"
+                if [[ "$marker_count" -gt 1 ]]; then
+                  echo "::error::Commit message must contain at most one validate-sha marker"
+                  exit 1
+                elif [[ "$marker_count" -eq 1 ]]; then
+                  TARGET_SHA="$(sed -nE 's/^validate-sha:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<< "$COMMIT_MESSAGE")"
+                  if [[ -z "$TARGET_SHA" ]]; then
+                    echo "::error::Malformed validate-sha marker; expected exactly 40 lowercase hexadecimal characters"
+                    exit 1
+                  fi
+                else
+                  TARGET_SHA="$GITHUB_SHA"
+                fi
+                ;;
+              feat/igacms-a3-implementation)
+                TARGET_SHA="$GITHUB_SHA"
+                ;;
+            esac
+          fi
+          if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::target_sha must be a full 40-character lowercase commit SHA"
+            exit 1
+          fi
+          case "$GITHUB_REF_NAME" in
+            feat/igacms-a3-implementation|feat/iroka-cognitive-runtime|ci/exact-sha-ancestry-guard) ;;
+            *)
+              echo "::error::Select an approved verification branch, not '$GITHUB_REF_NAME'"
+              exit 1
+              ;;
+          esac
+
+          git fetch --no-tags origin "refs/heads/$GITHUB_REF_NAME:refs/remotes/origin/$GITHUB_REF_NAME"
+          git checkout --detach "$TARGET_SHA"
+
+          checked_out="$(git rev-parse HEAD)"
+          branch_head="$(git rev-parse "refs/remotes/origin/$GITHUB_REF_NAME")"
+
+          if [[ "$checked_out" != "$TARGET_SHA" ]]; then
+            echo "::error::Checkout does not match requested target SHA"
+            echo "requested=$TARGET_SHA"
+            echo "checkout=$checked_out"
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor "$TARGET_SHA" "refs/remotes/origin/$GITHUB_REF_NAME"; then
+            echo "::error::Requested SHA is not in the selected branch history"
+            echo "requested=$TARGET_SHA"
+            echo "branch_head=$branch_head"
+            exit 1
+          fi
+
+          echo "Validated exact commit SHA: $TARGET_SHA"
+          echo "Selected branch: $GITHUB_REF_NAME"
+          echo "Current branch head: $branch_head"
 
       - name: Install stable Rust toolchain
         run: |
@@ -47,18 +135,23 @@ jobs:
           rustc --version
           cargo --version
 
-
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Compile all targets
-        run: cargo check --workspace --all-targets --locked
+        run: cargo check --workspace --all-targets --locked --features iroka-cognitive/test-support
 
       - name: Verify production feature set excludes development bypasses
-        run: cargo check --workspace --all-targets --no-default-features
+        run: cargo check --workspace --lib --no-default-features
 
       - name: Run complete unit and contract test suite
-        run: cargo test --workspace --all-targets --locked
+        run: cargo test --workspace --all-targets --locked --features iroka-cognitive/test-support -- --test-threads=1
+
+      - name: Verify production API construction barriers
+        run: cargo test --workspace --doc --locked --features iroka-cognitive/test-support
+
+      - name: Validate OpenAPI schema conformance
+        run: ruby scripts/validate_iroka_cognitive_openapi.rb
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic

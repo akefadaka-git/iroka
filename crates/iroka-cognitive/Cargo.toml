@@ -1,0 +1,26 @@
+[package]
+name = "iroka-cognitive"
+version = "0.1.0"
+description = "Provider-neutral cognitive orchestration outside the IROKA trusted Kernel"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+test-support = ["iroka-kernel/test-support"]
+
+[dependencies]
+iroka-kernel = { path = "../iroka-kernel" }
+rusqlite = { version = "=0.32.1", features = ["bundled"] }
+ed25519-dalek = { version = "=2.1.1", default-features = false, features = ["std"] }
+sha2 = "=0.10.9"
+axum = { version = "0.7", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "macros", "io-util", "sync", "time"] }
+postgres = "=0.19.15"
+postgres-native-tls = "=0.5.3"
+native-tls = "=0.2.18"
+
+[lints]
+workspace = true

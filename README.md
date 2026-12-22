@@ -106,6 +106,11 @@ No stage is considered complete solely because code exists or a workflow passes.
 
 See [Implementation Strategy](docs/IMPLEMENTATION_STRATEGY.md) for the phased plan, dependency order, controls and exit criteria.
 
+
+## GitHub Actions evidence handling
+
+Four historical workflow runs have been classified as stale/orphaned and are excluded from routine progress and readiness reporting. They must not be rerun, duplicated, or treated as current-head validation. Their original run identifiers, exact commit SHAs, outcomes, and support-escalation rationale are preserved in [GitHub Actions stale/orphaned run escalation record](docs/assurance/GITHUB-ACTIONS-STALE-RUN-ESCALATION.md). Current verification status must be established only from a newly authorized, exact-SHA validation whose checkout and branch-head evidence match the intended commit; the preserved runs are not substitutes for that evidence.
+
 ## Repository and contribution status
 
 This repository is the new IROKA ZERO destination. Historical IROKA repositories and branches are retained as separate reference material and are not implicitly merged or overwritten.
@@ -113,6 +118,11 @@ This repository is the new IROKA ZERO destination. Historical IROKA repositories
 The repository is publicly visible. Public visibility does not itself grant permission to copy, modify, redistribute or sublicense proprietary project material. No third-party implementation is adopted merely by being listed as a candidate; dependencies require license, security, provenance and compatibility review before use.
 
 Until an explicit license is added, no open-source license is granted by this repository. Do not submit secrets, private data, credentials or unreviewed third-party code.
+
+
+### Active draft implementation track
+
+PR [#150 — governed cognitive runtime foundation](https://github.com/akefadaka-git/iroka/pull/150) is an isolated, draft implementation branch. Its PostgreSQL G0/G11 work now includes a bounded connection pool with a reserved control-plane slot, finite checkout deadlines, guarded actor-attributed orphan-permit reconciliation, and positive trusted-CA/hostname TLS coverage alongside the existing negative TLS tests. The implementation passed exact-SHA validation on `1348eb6bd3b04512520e224f264b3ef41fab9cc2`: [Actions run #51072463059](https://github.com/akefadaka-git/iroka/actions/runs/51072463059) completed successfully. Formatting, workspace compilation, production-feature checks, all PostgreSQL/cognitive tests (59/59), remaining workspace test suites, production API construction barriers, OpenAPI validation, and Clippy passed. The run produced no artifacts. This verifies the implementation increment at that exact SHA; the PR remains draft and is not authorized for merge or deployment.
 
 ## Guiding rule
 

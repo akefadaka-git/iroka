@@ -1,0 +1,62 @@
+name: Regenerate and commit current-branch Cargo.lock
+
+# This workflow is bootstrapped only by changes to this file. Its Cargo.lock
+# commit does not match this path filter, so it cannot loop or duplicate itself.
+# The authoritative rust-kernel workflow validates the resulting lockfile push.
+on:
+  push:
+    branches: [feat/iroka-cognitive-runtime]
+    paths:
+      - ".github/workflows/regenerate-cargo-lock.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: iroka-cargo-lock-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate-and-commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout triggering revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Generate lockfile from current workspace manifests
+        run: cargo generate-lockfile
+
+      - name: Validate resolved dependency graph
+        run: cargo metadata --all-features --locked --format-version 1 > /tmp/iroka-metadata.json
+
+      - name: Verify PostgreSQL runtime dependencies are locked
+        run: |
+          grep -A3 '^name = "postgres"$' Cargo.lock
+          grep -A3 '^name = "postgres-native-tls"$' Cargo.lock
+          grep -A3 '^name = "native-tls"$' Cargo.lock
+
+      - name: Commit and push the generated lockfile
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- Cargo.lock; then
+            echo "::error::Cargo.lock is already current; refusing to create a no-op push."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          git commit -m "chore: refresh Cargo.lock for current workspace dependencies"
+          git push origin "HEAD:${GITHUB_REF}"
