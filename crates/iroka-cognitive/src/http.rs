@@ -265,10 +265,7 @@ pub fn test_router_with_provider_limit(
 
 /// Serve on a caller-provided listener after deployment has installed its trust,
 /// policy, provider and durable audit configuration.
-pub async fn serve<B>(
-    listener: TcpListener,
-    backend: Arc<B>,
-) -> std::io::Result<()>
+pub async fn serve<B>(listener: TcpListener, backend: Arc<B>) -> std::io::Result<()>
 where
     B: ProductionCognitiveHttpBackend,
 {
