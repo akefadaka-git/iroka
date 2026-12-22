@@ -70,7 +70,7 @@ jobs:
             exit 1
           fi
           case "$GITHUB_REF_NAME" in
-            feat/igacms-a3-implementation|feat/iroka-cognitive-runtime) ;;
+            feat/igacms-a3-implementation|feat/iroka-cognitive-runtime|ci/exact-sha-ancestry-guard) ;;
             *)
               echo "::error::Select an approved verification branch, not '$GITHUB_REF_NAME'"
               exit 1
