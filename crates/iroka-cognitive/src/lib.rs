@@ -380,6 +380,21 @@ pub enum RuntimeAuditError {
     Unavailable,
 }
 
+/// Runtime execution core. External callers cannot construct it directly; the
+/// supported production entry point is production_runtime::ProductionRuntimeComposition.
+///
+/// Generic struct construction must remain unavailable outside this crate:
+///
+/// ```compile_fail
+/// use iroka_cognitive::CognitiveRuntime;
+///
+/// let _runtime = CognitiveRuntime {
+///     authenticator: &(),
+///     governance: &(),
+///     audit: &(),
+///     expected_audience: "iroka-app",
+/// };
+/// ```
 pub struct CognitiveRuntime<'a, A, G, L> {
     pub(crate) authenticator: &'a A,
     pub(crate) governance: &'a G,
