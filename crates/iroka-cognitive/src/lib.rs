@@ -1430,7 +1430,9 @@ mod tests {
                 _correlation_id: &str,
                 _now: u64,
             ) -> GovernanceOutcome {
-                self.0.activate().expect("test stop activation must succeed");
+                self.0
+                    .activate()
+                    .expect("test stop activation must succeed");
                 GovernanceOutcome::Allow
             }
         }
@@ -1482,7 +1484,9 @@ mod tests {
         });
 
         assert!(
-            activated_rx.recv_timeout(Duration::from_millis(30)).is_err(),
+            activated_rx
+                .recv_timeout(Duration::from_millis(30))
+                .is_err(),
             "activation must not report success while an admitted call holds its permit"
         );
         drop(permit);
