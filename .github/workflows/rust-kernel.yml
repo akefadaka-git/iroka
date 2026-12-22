@@ -1,5 +1,6 @@
 name: Rust kernel verification
 
+# CI trigger note: keep this workflow path-filtered for exact-SHA marker commits.
 # One authoritative full validation per commit. PRs receive the push check;
 # they do not start a second copy of the same expensive job.
 # Lockfile provenance: regenerated from current workspace manifests and committed
