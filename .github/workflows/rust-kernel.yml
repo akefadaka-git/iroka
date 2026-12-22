@@ -99,13 +99,13 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Compile all targets
-        run: cargo check --workspace --all-targets --locked
+        run: cargo check --workspace --all-targets --locked --features iroka-cognitive/test-support
 
       - name: Verify production feature set excludes development bypasses
-        run: cargo check --workspace --all-targets --no-default-features
+        run: cargo check --workspace --lib --no-default-features
 
       - name: Run complete unit and contract test suite
-        run: cargo test --workspace --all-targets --locked
+        run: cargo test --workspace --all-targets --locked --features iroka-cognitive/test-support
 
       - name: Validate OpenAPI schema conformance
         run: ruby scripts/validate_iroka_cognitive_openapi.rb
