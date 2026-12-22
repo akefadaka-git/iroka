@@ -35,9 +35,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$REPORT_DIR/sbom" "$REPORT_DIR/codeql"
-          cp security/SECRET-FINDINGS-TRIAGE.md security/CODEQL-FINDINGS-TRIAGE.md security/LICENSE-POLICY.md security/license-policy.json "$REPORT_DIR/"
-          cp .gitleaks.toml "$REPORT_DIR/"
+          mkdir -p "$REPORT_DIR/sbom" "$REPORT_DIR/codeql" "$REPORT_DIR/tooling"
+          export SECURITY_TOOL_DIR="$RUNNER_TEMP/iroka-security-tools"
+          mkdir -p "$SECURITY_TOOL_DIR"
+          cp security/SECRET-FINDINGS-TRIAGE.md security/CODEQL-FINDINGS-TRIAGE.md security/LICENSE-POLICY.md security/license-policy.json security/check-license-policy.py "$SECURITY_TOOL_DIR/"
+          cp .gitleaks.toml "$SECURITY_TOOL_DIR/gitleaks-config.toml"
+          cp "$SECURITY_TOOL_DIR/"* "$REPORT_DIR/tooling/"
+          cp "$SECURITY_TOOL_DIR/license-policy.json" "$REPORT_DIR/license-policy-definition.json"
+          echo "SECURITY_TOOL_DIR=$SECURITY_TOOL_DIR" >> "$GITHUB_ENV"
           {
             echo "workflow_sha=$GITHUB_SHA"
             echo "branch=$GITHUB_REF_NAME"
@@ -146,7 +151,7 @@ jobs:
           set -euo pipefail
           go install github.com/zricethezav/gitleaks/v8@v8.24.2
           "$(go env GOPATH)/bin/gitleaks" version > "$REPORT_DIR/gitleaks-version.txt"
-          "$(go env GOPATH)/bin/gitleaks" detect --source . --config .gitleaks.toml --report-format json --report-path "$REPORT_DIR/gitleaks-redacted.json" --redact --exit-code 1
+          "$(go env GOPATH)/bin/gitleaks" detect --source . --config "$SECURITY_TOOL_DIR/gitleaks-config.toml" --report-format json --report-path "$REPORT_DIR/gitleaks-redacted.json" --redact --exit-code 1
 
       - name: Generate locked Cargo dependency metadata
         id: metadata
@@ -163,7 +168,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 security/check-license-policy.py --metadata "$REPORT_DIR/cargo-metadata.json" --policy security/license-policy.json --output "$REPORT_DIR/license-policy.json"
+          python3 "$SECURITY_TOOL_DIR/check-license-policy.py" --metadata "$REPORT_DIR/cargo-metadata.json" --policy "$SECURITY_TOOL_DIR/license-policy.json" --output "$REPORT_DIR/license-policy-report.json"
 
       - name: Generate CycloneDX SBOM
         id: sbom
