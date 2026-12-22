@@ -66,10 +66,18 @@ pub trait OrphanReconciliationAuthorizer: Send + Sync {
 /// `g0.orphan.reconcile` and require approval for it. The authorization
 /// pipeline verifies and consumes a signed Owner approval scoped to this exact
 /// actor, permit resource, policy version, and validity interval.
+struct SharedAuditSink(Arc<dyn AuditSink + Send + Sync>);
+
+impl AuditSink for SharedAuditSink {
+    fn append(&self, event: &AuditEvent) -> Result<(), AuditError> {
+        self.0.append(event)
+    }
+}
+
 pub struct KernelOrphanReconciliationAuthorizer {
     genesis: VerifiedGenesis,
     owner_approval_verifier: Arc<OwnerApprovalVerifier>,
-    audit_sink: Arc<dyn AuditSink + Send + Sync>,
+    audit_sink: SharedAuditSink,
     policy: Policy,
 }
 
@@ -83,15 +91,9 @@ impl KernelOrphanReconciliationAuthorizer {
         Self {
             genesis,
             owner_approval_verifier,
-            audit_sink,
+            audit_sink: SharedAuditSink(audit_sink),
             policy,
         }
-    }
-}
-
-impl AuditSink for Arc<dyn AuditSink + Send + Sync> {
-    fn append(&self, event: &AuditEvent) -> Result<(), AuditError> {
-        self.as_ref().append(event)
     }
 }
 
