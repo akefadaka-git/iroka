@@ -24,7 +24,7 @@ The migration must create a singleton coordinator-state row with:
 - activation/deactivation actor and reason references;
 - activation and update timestamps.
 
-Dispatch admission must be represented by a database transaction/row lock held for the complete provider invocation. The production adapter must not commit the admission transaction before `ModelProvider::complete` returns. Stop activation must take a conflicting lock/update on the same authoritative row. The activation operation returns success only after all previously admitted dispatch transactions have released their locks and the active state is durably committed.
+Dispatch admission uses a shared lock on the singleton state row plus a separately committed durable permit record. The adapter retains a shared row lock for the complete provider invocation and deletes the permit record in the same transaction that releases that lock. Stop activation takes a conflicting lock/update on the singleton row, commits `active = true`, then waits for all durable permit records to drain before reporting success. If a coordinator session is lost mid-call, its permit record survives transaction rollback; activation remains active and fails closed on drain timeout until an operator independently reconciles the orphaned record.
 
 The implementation must use a bounded connection acquisition/query timeout, TLS with certificate verification, least-privilege database credentials, and explicit schema migrations. It must not log connection strings or credentials.
 
@@ -33,7 +33,7 @@ The implementation must use a bounded connection acquisition/query timeout, TLS 
 - Dispatch admission and stop activation serialize on the singleton state row.
 - A permit is granted only after reading `active = false` while holding the admission lock.
 - Activation obtains the conflicting lock, sets `active = true`, increments the fencing generation, commits, and only then reports success.
-- A permit remains held until the provider call has returned and its database transaction has ended.
+- A permit remains held until the provider call has returned; the durable permit record and shared row lock are released together. A lost session leaves the committed permit record behind.
 - A permit acquisition that observes active state is rejected. Database errors, timeouts, malformed state, and schema mismatch are rejected as unavailable; they are never interpreted as inactive.
 - Deactivation is a separate privileged governance operation, audited and authorized independently. It must not be exposed as a public runtime endpoint.
 

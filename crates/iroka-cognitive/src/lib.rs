@@ -9,6 +9,7 @@ pub mod consent_ledger;
 pub mod http;
 pub mod http_adapter;
 pub mod provider_registry;
+pub mod postgres_emergency_stop;
 
 use sha2::{Digest, Sha256};
 #[cfg(test)]
