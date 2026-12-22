@@ -378,29 +378,57 @@ impl Drop for PostgresDispatchPermit {
 
 impl EmergencyStopCoordinator for PostgresEmergencyStop {
     fn is_active(&self) -> Result<bool, EmergencyStopError> {
-        let mut client = self.connect()?;
-        let row = client
-            .query_one(
-                "SELECT active, schema_version, fencing_generation
-                 FROM iroka_g0_emergency_stop
-                 WHERE singleton_key = TRUE",
-                &[],
-            )
-            .map_err(|_| EmergencyStopError::Unavailable)?;
+        let mut client = match self.connect() {
+            Ok(client) => client,
+            Err(_) => {
+                let _ = self.append_g11_event(
+                    "coordinator_unavailable",
+                    "runtime",
+                    "database connection unavailable during stop-state read",
+                    0,
+                );
+                return Err(EmergencyStopError::Unavailable);
+            }
+        };
+        let row = match client.query_one(
+            "SELECT active, schema_version, fencing_generation
+             FROM iroka_g0_emergency_stop
+             WHERE singleton_key = TRUE",
+            &[],
+        ) {
+            Ok(row) => row,
+            Err(_) => {
+                let _ = self.append_g11_event(
+                    "coordinator_unavailable",
+                    "runtime",
+                    "stop-state row unavailable or unreadable",
+                    0,
+                );
+                return Err(EmergencyStopError::Unavailable);
+            }
+        };
         let active: bool = row.get(0);
         let schema_version: i32 = row.get(1);
+        let generation: i64 = row.get(2);
         if schema_version != SCHEMA_VERSION {
+            let _ = self.append_g11_event(
+                "coordinator_unavailable",
+                "runtime",
+                "incompatible emergency-stop schema version",
+                generation.max(0),
+            );
             return Err(EmergencyStopError::Unavailable);
         }
         if !active && self.has_orphaned_permits(&mut client)? {
-            let generation: i64 = row.get(2);
+            let reason = "orphaned dispatch permit detected during stop-state read";
             append_lifecycle_event(
                 &mut client,
                 "orphan_detected",
                 "runtime",
-                "orphaned dispatch permit detected during stop-state read",
+                reason,
                 generation,
             )?;
+            self.append_g11_event("orphan_detected", "runtime", reason, generation)?;
             return Err(EmergencyStopError::Unavailable);
         }
         Ok(active)
@@ -409,7 +437,18 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
     fn acquire_dispatch_permit(
         &self,
     ) -> Result<Box<dyn ProviderDispatchPermit + '_>, EmergencyStopError> {
-        let mut client = self.connect()?;
+        let mut client = match self.connect() {
+            Ok(client) => client,
+            Err(_) => {
+                let _ = self.append_g11_event(
+                    "coordinator_unavailable",
+                    "runtime",
+                    "database connection unavailable during dispatch admission",
+                    0,
+                );
+                return Err(EmergencyStopError::Unavailable);
+            }
+        };
         client
             .batch_execute("BEGIN")
             .map_err(|_| EmergencyStopError::Unavailable)?;
@@ -436,16 +475,18 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             return Err(EmergencyStopError::Active);
         }
         if self.has_orphaned_permits(&mut client)? {
+            let reason = "orphaned dispatch permit detected during admission";
             append_lifecycle_event(
                 &mut client,
                 "orphan_detected",
                 "runtime",
-                "orphaned dispatch permit detected during admission",
+                reason,
                 generation,
             )?;
             client
                 .batch_execute("COMMIT")
                 .map_err(|_| EmergencyStopError::Unavailable)?;
+            self.append_g11_event("orphan_detected", "runtime", reason, generation)?;
             return Err(EmergencyStopError::Unavailable);
         }
 
@@ -618,6 +659,7 @@ mod tests {
             tls,
             connect_timeout: Duration::from_secs(2),
             drain_timeout: Duration::from_secs(1),
+            audit_sink: Arc::new(SqliteAuditSink::open_in_memory().unwrap()),
         }
     }
 
