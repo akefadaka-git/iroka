@@ -7,7 +7,10 @@
 
 use std::{
     str::FromStr,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -19,7 +22,7 @@ use postgres_native_tls::MakeTlsConnector;
 use crate::{
     EmergencyStopCoordinator, EmergencyStopError, PrincipalContext, ProviderDispatchPermit,
 };
-use iroka_kernel::VerifiedPrincipal;
+use iroka_kernel::{AuditEvent, AuditSink, DecisionCode, SqliteAuditSink, VerifiedPrincipal};
 
 const SCHEMA_VERSION: i32 = 1;
 const STATEMENT_TIMEOUT: &str = "SET statement_timeout = '5000ms'";
@@ -36,6 +39,7 @@ pub struct PostgresEmergencyStop {
     tls: TlsConnector,
     connect_timeout: Duration,
     drain_timeout: Duration,
+    audit_sink: Arc<dyn AuditSink>,
 }
 
 impl PostgresEmergencyStop {
@@ -46,6 +50,7 @@ impl PostgresEmergencyStop {
     /// by the runtime and the separately controlled migration role.
     pub fn from_database_url(
         database_url: &str,
+        audit_sink: Arc<dyn AuditSink>,
         connect_timeout: Duration,
         drain_timeout: Duration,
     ) -> Result<Self, EmergencyStopError> {
@@ -56,13 +61,25 @@ impl PostgresEmergencyStop {
             Config::from_str(database_url).map_err(|_| EmergencyStopError::Unavailable)?;
         config.ssl_mode(SslMode::Require);
         config.connect_timeout(connect_timeout);
-        Self::with_config(config, connect_timeout, drain_timeout)
+        Self::with_audit_sink(config, connect_timeout, drain_timeout, audit_sink)
     }
 
     fn with_config(
         config: Config,
         connect_timeout: Duration,
         drain_timeout: Duration,
+    ) -> Result<Self, EmergencyStopError> {
+        let audit_sink = Arc::new(
+            SqliteAuditSink::open_in_memory().map_err(|_| EmergencyStopError::Unavailable)?,
+        );
+        Self::with_audit_sink(config, connect_timeout, drain_timeout, audit_sink)
+    }
+
+    fn with_audit_sink(
+        config: Config,
+        connect_timeout: Duration,
+        drain_timeout: Duration,
+        audit_sink: Arc<dyn AuditSink>,
     ) -> Result<Self, EmergencyStopError> {
         if connect_timeout.is_zero() || drain_timeout.is_zero() {
             return Err(EmergencyStopError::Unavailable);
@@ -75,7 +92,50 @@ impl PostgresEmergencyStop {
             tls,
             connect_timeout,
             drain_timeout,
+            audit_sink,
         })
+    }
+
+    fn append_g11_event(
+        &self,
+        event_type: &str,
+        actor_subject: &str,
+        reason: &str,
+        fencing_generation: i64,
+    ) -> Result<(), EmergencyStopError> {
+        if !valid_audit_field(event_type)
+            || !valid_audit_field(actor_subject)
+            || !valid_audit_field(reason)
+            || fencing_generation < 0
+        {
+            return Err(EmergencyStopError::Unavailable);
+        }
+        let event_id = new_permit_id();
+        let capability = format!("g0.stop.{event_type}");
+        let resource = format!("generation:{fencing_generation};reason:{reason}");
+        let occurred_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| EmergencyStopError::Unavailable)?
+            .as_secs();
+        let decision = match event_type {
+            "activation_committed" | "activation_already_active" | "drain_completed" => {
+                DecisionCode::Allow
+            }
+            _ => DecisionCode::Escalate,
+        };
+        let event = AuditEvent::new(
+            event_id.clone(),
+            event_id,
+            actor_subject,
+            capability,
+            resource,
+            "g0-schema-v1",
+            decision,
+            occurred_at,
+        );
+        self.audit_sink
+            .append(&event)
+            .map_err(|_| EmergencyStopError::Unavailable)
     }
 
     fn connect(&self) -> Result<Client, EmergencyStopError> {
