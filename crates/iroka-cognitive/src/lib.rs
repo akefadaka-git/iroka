@@ -1463,6 +1463,42 @@ mod tests {
     }
 
     #[test]
+    fn emergency_stop_activation_waits_for_admitted_provider_call_to_drain() {
+        use std::sync::{mpsc, Arc};
+        use std::time::Duration;
+
+        let stop = Arc::new(AtomicEmergencyStop::new(false));
+        let permit = stop
+            .acquire_dispatch_permit()
+            .expect("inactive stop must admit a provider call");
+        let (activated_tx, activated_rx) = mpsc::channel();
+        let stop_for_thread = Arc::clone(&stop);
+
+        let activation = std::thread::spawn(move || {
+            stop_for_thread
+                .activate()
+                .expect("activation must succeed after the call drains");
+            activated_tx.send(()).unwrap();
+        });
+
+        assert!(
+            activated_rx.recv_timeout(Duration::from_millis(30)).is_err(),
+            "activation must not report success while an admitted call holds its permit"
+        );
+        drop(permit);
+        activated_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("activation must complete after permit release");
+        activation.join().unwrap();
+
+        assert!(stop.is_active());
+        assert!(matches!(
+            stop.acquire_dispatch_permit(),
+            Err(EmergencyStopError::Active)
+        ));
+    }
+
+    #[test]
     fn audit_fields_strip_control_and_bidi_characters_and_enforce_byte_bounds() {
         let event = RuntimeAuditEvent {
             request_id: "req\nforged".into(),
