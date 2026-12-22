@@ -325,17 +325,17 @@ impl PostgresEmergencyStop {
             }
             let outstanding: i64 =
                 match client.query_one("SELECT COUNT(*) FROM iroka_g0_dispatch_permits", &[]) {
-                Ok(row) => row.get(0),
-                Err(_) => {
-                    let _ = self.append_g11_event(
-                        "coordinator_unavailable",
-                        actor,
-                        "dispatch permit count query failed during stop drain",
-                        next_generation,
-                    );
-                    return Err(EmergencyStopError::Unavailable);
-                }
-            };
+                    Ok(row) => row.get(0),
+                    Err(_) => {
+                        let _ = self.append_g11_event(
+                            "coordinator_unavailable",
+                            actor,
+                            "dispatch permit count query failed during stop drain",
+                            next_generation,
+                        );
+                        return Err(EmergencyStopError::Unavailable);
+                    }
+                };
             if outstanding == 0 {
                 let reason = "all admitted provider dispatch permits drained";
                 append_lifecycle_event_atomic(
@@ -665,9 +665,19 @@ fn append_lifecycle_event_atomic(
     reason: &str,
     fencing_generation: i64,
 ) -> Result<(), EmergencyStopError> {
-    client.batch_execute("BEGIN").map_err(|_| EmergencyStopError::Unavailable)?;
-    append_lifecycle_event(client, event_type, actor_subject, reason, fencing_generation)?;
-    client.batch_execute("COMMIT").map_err(|_| EmergencyStopError::Unavailable)
+    client
+        .batch_execute("BEGIN")
+        .map_err(|_| EmergencyStopError::Unavailable)?;
+    append_lifecycle_event(
+        client,
+        event_type,
+        actor_subject,
+        reason,
+        fencing_generation,
+    )?;
+    client
+        .batch_execute("COMMIT")
+        .map_err(|_| EmergencyStopError::Unavailable)
 }
 
 fn append_lifecycle_event(
@@ -725,7 +735,6 @@ fn append_lifecycle_event(
     Ok(())
 }
 
-
 fn decision_name(decision: DecisionCode) -> &'static str {
     match decision {
         DecisionCode::Allow => "ALLOW",
@@ -770,10 +779,7 @@ fn g11_hash(
     hash.finalize().into()
 }
 
-fn persist_g11_event(
-    client: &mut Client,
-    event: &AuditEvent,
-) -> Result<(), EmergencyStopError> {
+fn persist_g11_event(client: &mut Client, event: &AuditEvent) -> Result<(), EmergencyStopError> {
     let occurred_at =
         i64::try_from(event.occurred_at()).map_err(|_| EmergencyStopError::Unavailable)?;
     let decision = decision_name(event.decision());
@@ -849,9 +855,7 @@ mod tests {
         io::{Read, Write},
         net::TcpListener,
         process::Command,
-        sync::{
-            mpsc,
-        },
+        sync::mpsc,
         thread,
         time::Duration,
     };
@@ -1110,36 +1114,55 @@ mod tests {
         };
         deactivate_for_test(&config);
         let mut admin = config.connect(NoTls).unwrap();
-        admin.batch_execute(
-            "CREATE FUNCTION reject_activation_g11() RETURNS trigger LANGUAGE plpgsql AS $$
+        admin
+            .batch_execute(
+                "CREATE FUNCTION reject_activation_g11() RETURNS trigger LANGUAGE plpgsql AS $iroka$
              BEGIN
                IF NEW.capability = 'g0.stop.activation_committed' THEN
                  RAISE EXCEPTION 'injected G11 persistence failure';
                END IF;
                RETURN NEW;
-             END $$;
+             END $iroka$;
              CREATE TRIGGER reject_activation_g11 BEFORE INSERT ON iroka_g11_audit_events
-             FOR EACH ROW EXECUTE FUNCTION reject_activation_g11();"
-        ).unwrap();
+             FOR EACH ROW EXECUTE FUNCTION reject_activation_g11();",
+            )
+            .unwrap();
         let coordinator = PostgresEmergencyStop::with_config(
-            config.clone(), Duration::from_secs(2), Duration::from_millis(500)
-        ).unwrap();
+            config.clone(),
+            Duration::from_secs(2),
+            Duration::from_millis(500),
+        )
+        .unwrap();
         assert_eq!(
             coordinator.activate_for_test("test-owner", "G11 atomic rollback"),
             Err(EmergencyStopError::Unavailable)
         );
-        let active: bool = admin.query_one(
-            "SELECT active FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE", &[]
-        ).unwrap().get(0);
-        let lifecycle_count: i64 = admin.query_one(
-            "SELECT COUNT(*) FROM iroka_g0_lifecycle_audit", &[]
-        ).unwrap().get(0);
-        assert!(!active, "G0 activation must roll back with failed G11 insert");
-        assert_eq!(lifecycle_count, 0, "G0 lifecycle row must roll back with G11");
+        let active: bool = admin
+            .query_one(
+                "SELECT active FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        let lifecycle_count: i64 = admin
+            .query_one("SELECT COUNT(*) FROM iroka_g0_lifecycle_audit", &[])
+            .unwrap()
+            .get(0);
+        assert!(
+            !active,
+            "G0 activation must roll back with failed G11 insert"
+        );
+        assert_eq!(
+            lifecycle_count, 0,
+            "G0 lifecycle row must roll back with G11"
+        );
         let request_count: i64 = admin.query_one(
             "SELECT COUNT(*) FROM iroka_g11_audit_events WHERE capability = 'g0.stop.activation_requested'", &[]
         ).unwrap().get(0);
-        assert_eq!(request_count, 1, "the prior request-intent record remains durable");
+        assert_eq!(
+            request_count, 1,
+            "the prior request-intent record remains durable"
+        );
     }
 
     #[test]
