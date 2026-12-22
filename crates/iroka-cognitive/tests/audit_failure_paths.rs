@@ -4,7 +4,8 @@ use std::sync::{
 };
 
 use iroka_cognitive::{
-    CognitiveRuntime, DataClassification, GovernanceOutcome, GovernancePort, ModelProvider,
+    CognitiveRuntime, DataClassification, EmergencyStopError, GovernanceOutcome, GovernancePort,
+    ModelProvider, ProviderDispatchPermit,
     ModelRequest, ModelResponse, PrincipalAuthenticator, PrincipalContext, ProviderFailure,
     ProviderKind, RuntimeAudit, RuntimeAuditError, RuntimeAuditEvent, RuntimeAuditPhase,
     RuntimeError, RuntimeRequest,
@@ -36,8 +37,21 @@ impl PrincipalAuthenticator for Auth {
     }
 }
 
+struct NoopDispatchPermit;
+impl ProviderDispatchPermit for NoopDispatchPermit {}
+
 struct Governance(GovernanceOutcome);
 impl GovernancePort<Principal> for Governance {
+    fn emergency_stop_active(&self) -> Result<bool, EmergencyStopError> {
+        Ok(false)
+    }
+
+    fn acquire_provider_dispatch_permit(
+        &self,
+    ) -> Result<Box<dyn ProviderDispatchPermit + '_>, EmergencyStopError> {
+        Ok(Box::new(NoopDispatchPermit))
+    }
+
     fn authorize(
         &self,
         _principal: &Principal,
