@@ -37,7 +37,9 @@ pub const POSTGRES_EMERGENCY_STOP_MIGRATION: &str = concat!(
     "\n",
     include_str!("../migrations/0002_g11_postgres_audit.sql"),
     "\n",
-    include_str!("../migrations/0003_g0_orphan_reconciliation.sql")
+    include_str!("../migrations/0003_g0_orphan_reconciliation.sql"),
+    "\n",
+    include_str!("../migrations/0004_g0_backend_liveness_function.sql")
 );
 
 #[derive(Clone)]
@@ -538,10 +540,7 @@ impl PostgresEmergencyStop {
                 "SELECT EXISTS (
                     SELECT 1
                     FROM iroka_g0_dispatch_permits p
-                    LEFT JOIN pg_stat_activity a
-                      ON a.pid = p.backend_pid
-                     AND a.backend_start::text = p.backend_start
-                    WHERE a.pid IS NULL
+                    WHERE NOT iroka_g0_backend_identity_alive(p.backend_pid, p.backend_start)
                  )",
                 &[],
             )
@@ -604,10 +603,7 @@ impl PostgresEmergencyStop {
         // another PostgreSQL session is not considered the original backend.
         let backend_alive: bool = client
             .query_one(
-                "SELECT EXISTS (
-                SELECT 1 FROM pg_stat_activity
-                WHERE pid = $1 AND backend_start::text = $2
-             )",
+                "SELECT iroka_g0_backend_identity_alive($1, $2)",
                 &[&backend_pid, &backend_start],
             )
             .map_err(|_| EmergencyStopError::Unavailable)?
@@ -621,11 +617,7 @@ impl PostgresEmergencyStop {
             .execute(
                 "DELETE FROM iroka_g0_dispatch_permits p
              WHERE p.permit_id = $1
-               AND NOT EXISTS (
-                   SELECT 1 FROM pg_stat_activity a
-                   WHERE a.pid = p.backend_pid
-                     AND a.backend_start::text = p.backend_start
-               )",
+               AND NOT iroka_g0_backend_identity_alive(p.backend_pid, p.backend_start)",
                 &[&permit_id],
             )
             .map_err(|_| EmergencyStopError::Unavailable)?;
