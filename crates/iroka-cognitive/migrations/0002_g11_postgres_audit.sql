@@ -28,3 +28,5 @@ CREATE TRIGGER iroka_g11_audit_immutable
 
 REVOKE UPDATE, DELETE, TRUNCATE ON iroka_g11_audit_events FROM PUBLIC;
 REVOKE ALL ON SEQUENCE iroka_g11_audit_events_sequence_seq FROM PUBLIC;
+
+REVOKE TRUNCATE ON iroka_g11_audit_events FROM PUBLIC;

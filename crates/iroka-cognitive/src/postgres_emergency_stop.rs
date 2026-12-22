@@ -293,16 +293,6 @@ impl PostgresEmergencyStop {
             );
             return Err(EmergencyStopError::Unavailable);
         }
-        self.append_g11_event(
-            if active {
-                "activation_already_active"
-            } else {
-                "activation_committed"
-            },
-            actor,
-            reason,
-            next_generation,
-        )?;
 
         let deadline = Instant::now() + self.drain_timeout;
         loop {
@@ -733,7 +723,7 @@ fn g11_hash(
         hash.update(bytes);
     }
     let mut hash = Sha256::new();
-    hash.update(b"IROKA:G11:AUDIT-EVENT:V1\\0");
+    hash.update(b"IROKA:G11:AUDIT-EVENT:V1\0");
     for value in [
         previous, event_id.as_bytes(), correlation_id.as_bytes(), subject.as_bytes(),
         capability.as_bytes(), resource.as_bytes(), policy_version.as_bytes(),
@@ -954,7 +944,7 @@ mod tests {
             coordinator.activate_for_test("verified-test-owner", "operator initiated stop"),
             Ok(1)
         );
-        assert_eq!(g11_audit.head().unwrap().0, 3);
+        assert_eq!(g11_audit.head().unwrap().0, 1);
         assert_eq!(g11_audit.verify_integrity(), Ok(()));
 
         let mut client = config.connect(NoTls).unwrap();
@@ -1035,46 +1025,43 @@ mod tests {
     }
 
     #[test]
-    fn g11_commit_audit_failure_keeps_stop_committed_and_g0_evidence() {
+    fn postgres_g11_failure_rolls_back_g0_state_and_lifecycle_event() {
         let Some((_fixture_coordinator, config)) = test_coordinator() else {
             eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
             return;
         };
         deactivate_for_test(&config);
-        let g11_audit = Arc::new(FailSecondG11Audit {
-            inner: SqliteAuditSink::open_in_memory().unwrap(),
-            attempts: AtomicUsize::new(0),
-        });
-        let coordinator = PostgresEmergencyStop::with_audit_sink(
-            config.clone(),
-            Duration::from_secs(2),
-            Duration::from_millis(500),
-            g11_audit.clone(),
-        )
-        .unwrap();
-
+        let mut admin = config.connect(NoTls).unwrap();
+        admin.batch_execute(
+            "CREATE FUNCTION reject_activation_g11() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN
+               IF NEW.capability = 'g0.stop.activation_committed' THEN
+                 RAISE EXCEPTION 'injected G11 persistence failure';
+               END IF;
+               RETURN NEW;
+             END $$;
+             CREATE TRIGGER reject_activation_g11 BEFORE INSERT ON iroka_g11_audit_events
+             FOR EACH ROW EXECUTE FUNCTION reject_activation_g11();"
+        ).unwrap();
+        let coordinator = PostgresEmergencyStop::with_config(
+            config.clone(), Duration::from_secs(2), Duration::from_millis(500)
+        ).unwrap();
         assert_eq!(
-            coordinator.activate_for_test("test-owner", "G11 commit append failure"),
+            coordinator.activate_for_test("test-owner", "G11 atomic rollback"),
             Err(EmergencyStopError::Unavailable)
         );
-        let mut admin = config.connect(NoTls).unwrap();
-        let active: bool = admin
-            .query_one(
-                "SELECT active FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE",
-                &[],
-            )
-            .unwrap()
-            .get(0);
-        assert!(
-            active,
-            "a committed stop must never be rolled back after G11 post-commit failure"
-        );
-        let event_type: String = admin
-            .query_one("SELECT event_type FROM iroka_g0_lifecycle_audit", &[])
-            .unwrap()
-            .get(0);
-        assert_eq!(event_type, "activation_committed");
-        assert_eq!(g11_audit.inner.head().unwrap().0, 1);
+        let active: bool = admin.query_one(
+            "SELECT active FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE", &[]
+        ).unwrap().get(0);
+        let lifecycle_count: i64 = admin.query_one(
+            "SELECT COUNT(*) FROM iroka_g0_lifecycle_audit", &[]
+        ).unwrap().get(0);
+        assert!(!active, "G0 activation must roll back with failed G11 insert");
+        assert_eq!(lifecycle_count, 0, "G0 lifecycle row must roll back with G11");
+        let request_count: i64 = admin.query_one(
+            "SELECT COUNT(*) FROM iroka_g11_audit_events WHERE capability = 'g0.stop.activation_requested'", &[]
+        ).unwrap().get(0);
+        assert_eq!(request_count, 1, "the prior request-intent record remains durable");
     }
 
     #[test]
@@ -1307,7 +1294,9 @@ mod tests {
                 "GRANT USAGE ON SCHEMA {schema} TO {role};
              GRANT SELECT, UPDATE ON iroka_g0_emergency_stop TO {role};
              GRANT SELECT, INSERT, DELETE ON iroka_g0_dispatch_permits TO {role};
-             GRANT SELECT, INSERT ON iroka_g0_lifecycle_audit TO {role};"
+             GRANT SELECT, INSERT ON iroka_g0_lifecycle_audit TO {role};
+             GRANT SELECT, INSERT ON iroka_g11_audit_events TO {role};
+             GRANT USAGE, SELECT ON SEQUENCE iroka_g11_audit_events_sequence_seq TO {role};"
             ))
             .unwrap();
 
