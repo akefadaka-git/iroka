@@ -432,3 +432,16 @@ The current cognitive-runtime branch includes the following implementation incre
 **Validation state:** the implementation code commit `6e5ad17f23522c0c5ecac9a45f777175c02b702d` passed GitHub Actions run [#51073613403](https://github.com/akefadaka-git/iroka/actions/runs/51073613403). Exact-SHA checkout/ancestry, formatting, all-target compilation, production-feature checks, the full unit/contract suite, production API construction barriers, OpenAPI conformance, and Clippy all passed. The PostgreSQL 16 service was healthy; PostgreSQL-backed integration tests ran rather than being skipped. The run reported 62/62 cognitive tests, plus successful additional crate and documentation test binaries; zero ignored tests in the reported suites. The current PR head is a documentation-only descendant of the validated code commit (the comparison contains only this strategy document). No downloadable artifacts were emitted by this workflow.
 
 This is an implementation status record, not merge authorization. PR #150 remains draft. No migration has been applied to production and no deployment has occurred.
+
+
+## 19. PostgreSQL security and audit hardening (2026-12-22)
+
+The validated PostgreSQL coordinator implementation has been preserved while closing additional security gaps:
+
+- **Backend liveness least privilege:** migration `0004_g0_backend_liveness_function.sql` adds a fixed-search-path `SECURITY DEFINER` function that checks the exact PID and backend-start identity. Runtime roles receive EXECUTE only; they do not receive broad `pg_read_all_stats` membership. A restricted-role integration test checks a live backend owned by another session and asserts the runtime role is not a member of `pg_read_all_stats`.
+- **Orphan reconciliation authorization:** the ordinary database-URL constructor installs a deny-all authorizer. Reconciliation is unavailable until a trusted adapter is explicitly injected. The adapter contract requires the dedicated Kernel capability and exact-resource approval policy; authentication alone is insufficient. Denied attempts are recorded as actor-attributed G0/G11 `ESCALATE` events in the same transaction.
+- **Audit failure paths:** added explicit missing-G11-store failure coverage, verified the durable request-intent/secondary-sink failure semantics, and added an end-to-end recomputation of every stored G11 event hash and previous-hash link.
+- **Unicode validation:** added direct-runtime tests for Amharic code-point boundaries and UTF-8 byte ceilings. HTTP and runtime validators both enforce OpenAPI code-point limits plus explicit byte budgets without normalizing caller text.
+- **Operational privilege contract:** [PostgreSQL G0/G11 role and migration runbook](operations/POSTGRES-G0-G11-ROLE-RUNBOOK.md) defines the separate migration owner, liveness function owner, runtime grants, verification queries, TLS and operational controls. It does not execute production changes.
+
+**Current exact-SHA validation:** these additional changes have been committed after the previously validated coordinator code SHA. They are **not yet validated** until a single newly authorized exact-head workflow completes and its logs/tests are inspected. Production role provisioning, migration execution, and production authorization-adapter wiring remain separate deployment/composition tasks. PR #150 remains draft.
