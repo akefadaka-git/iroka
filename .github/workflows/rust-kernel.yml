@@ -2,6 +2,8 @@ name: Rust kernel verification
 
 # One authoritative full validation per commit. PRs receive the push check;
 # they do not start a second copy of the same expensive job.
+# Lockfile provenance: regenerated from current workspace manifests and committed
+# as 591053516d49474f1d592b48e27a016020af4814 before this exact-head validation.
 
 on:
   push:
