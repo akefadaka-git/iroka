@@ -11,6 +11,7 @@ pub mod http_adapter;
 pub mod provider_registry;
 
 use sha2::{Digest, Sha256};
+#[cfg(test)]
 use std::sync::{RwLock, RwLockReadGuard};
 
 use iroka_kernel::{
