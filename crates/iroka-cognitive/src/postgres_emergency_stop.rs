@@ -1570,6 +1570,43 @@ mod tests {
             .unwrap()
             .get(0);
         assert!(!active, "G11 audit failure must prevent stop activation");
+        let requested: i64 = admin.query_one(
+            "SELECT COUNT(*) FROM iroka_g11_audit_events
+             WHERE capability = 'g0.stop.activation_requested'",
+            &[],
+        ).unwrap().get(0);
+        let committed: i64 = admin.query_one(
+            "SELECT COUNT(*) FROM iroka_g11_audit_events
+             WHERE capability = 'g0.stop.activation_committed'",
+            &[],
+        ).unwrap().get(0);
+        assert_eq!(requested, 1, "PostgreSQL retains the durable request-intent event");
+        assert_eq!(committed, 0, "no activation event may exist when the secondary sink fails");
+    }
+
+    #[test]
+    fn postgres_g11_store_unavailable_fails_before_g0_state_transition() {
+        let Some((_fixture_coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        deactivate_for_test(&config);
+        let mut admin = config.connect(NoTls).unwrap();
+        admin.batch_execute("DROP TABLE iroka_g11_audit_events").unwrap();
+        let coordinator = PostgresEmergencyStop::with_config(
+            config.clone(),
+            Duration::from_secs(2),
+            Duration::from_millis(500),
+        ).unwrap();
+        assert_eq!(
+            coordinator.activate_for_test("test-owner", "G11 table unavailable"),
+            Err(EmergencyStopError::Unavailable)
+        );
+        let active: bool = admin.query_one(
+            "SELECT active FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE",
+            &[],
+        ).unwrap().get(0);
+        assert!(!active, "missing G11 persistence must prevent G0 activation");
     }
 
     #[test]
