@@ -47,13 +47,13 @@ pub const POSTGRES_EMERGENCY_STOP_MIGRATION: &str = concat!(
 /// capability through the trusted Kernel and require the configured approval
 /// policy. Authentication alone is not authorization.
 pub trait OrphanReconciliationAuthorizer: Send + Sync {
-    fn authorize(&self, actor: &VerifiedPrincipal, permit_id: &str) -> bool;
+    fn authorize(&self, actor_subject: &str, permit_id: &str) -> bool;
 }
 
 struct DenyOrphanReconciliation;
 
 impl OrphanReconciliationAuthorizer for DenyOrphanReconciliation {
-    fn authorize(&self, _actor: &VerifiedPrincipal, _permit_id: &str) -> bool {
+    fn authorize(&self, _actor_subject: &str, _permit_id: &str) -> bool {
         false
     }
 }
@@ -616,7 +616,7 @@ impl PostgresEmergencyStop {
         actor: &VerifiedPrincipal,
         permit_id: &str,
     ) -> Result<(), EmergencyStopError> {
-        if !self.reconciliation_authorizer.authorize(actor, permit_id) {
+        if !self.reconciliation_authorizer.authorize(actor.subject(), permit_id) {
             return Err(EmergencyStopError::Unavailable);
         }
         self.reconcile_orphaned_permit_as(actor.subject(), permit_id)
@@ -1288,6 +1288,12 @@ mod tests {
                 &[],
             )
             .expect("test stop deactivation");
+    }
+
+    #[test]
+    fn orphan_reconciliation_authorization_is_deny_by_default() {
+        let authorizer = DenyOrphanReconciliation;
+        assert!(!authorizer.authorize("authenticated-but-not-authorized", "permit:1"));
     }
 
     #[test]
