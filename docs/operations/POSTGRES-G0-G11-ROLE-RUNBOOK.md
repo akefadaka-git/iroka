@@ -74,6 +74,18 @@ Run these checks as an authorized DBA and retain the output in the deployment ev
 - The liveness function returns true for a known live backend identity and false for a terminated backend identity, including after PID reuse with a different `backend_start`.
 - A full coordinator acceptance run passes with the actual runtime role, not only a superuser test connection.
 
+## Orphan-reconciliation authorization boundary
+
+The ordinary `from_database_url` constructor installs a deny-all reconciliation authorizer. A verified identity alone is not sufficient to delete a permit. A deployment may opt into reconciliation only through `from_database_url_with_reconciliation_authorizer` and a trusted adapter that:
+
+- Evaluates the dedicated `g0.orphan.reconcile` capability through the IROKA Kernel.
+- Requires the applicable signed Owner approval and binds it to the exact actor, permit ID, resource, policy version, and expiry.
+- Fails closed when identity, policy, approval, revocation, audit, or authorization dependencies are unavailable.
+- Does not trust caller-supplied role names or booleans.
+- Emits actor-attributed G0/G11 audit evidence for both allowed reconciliation and denied attempts.
+
+The coordinator itself rechecks backend PID plus backend-start identity under the permit-row lock and again in the guarded DELETE. The authorizer is a required trusted composition dependency; until it is supplied, the public reconciliation operation remains disabled. Test-only low-level helpers are compiled only for tests and are not production entry points.
+
 ## Operational controls
 
 - Apply migrations as a separately controlled change with a backup and rollback/recovery plan.
