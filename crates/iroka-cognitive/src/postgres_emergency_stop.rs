@@ -121,7 +121,11 @@ impl PostgresConnectionPool {
             connect_timeout,
             max_size,
             checkout_timeout,
-            state: Mutex::new(PoolState { idle: Vec::new(), total: 0, dispatch_in_use: 0 }),
+            state: Mutex::new(PoolState {
+                idle: Vec::new(),
+                total: 0,
+                dispatch_in_use: 0,
+            }),
             available: Condvar::new(),
         }))
     }
@@ -142,11 +146,18 @@ impl PostgresConnectionPool {
     fn checkout(self: &Arc<Self>, dispatch: bool) -> Result<PooledClient, EmergencyStopError> {
         let deadline = Instant::now() + self.checkout_timeout;
         loop {
-            let mut state = self.state.lock().map_err(|_| EmergencyStopError::Unavailable)?;
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| EmergencyStopError::Unavailable)?;
             if dispatch && state.dispatch_in_use >= self.max_size.saturating_sub(1) {
                 let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() { return Err(EmergencyStopError::Unavailable); }
-                let (next_state, timeout) = self.available.wait_timeout(state, remaining)
+                if remaining.is_zero() {
+                    return Err(EmergencyStopError::Unavailable);
+                }
+                let (next_state, timeout) = self
+                    .available
+                    .wait_timeout(state, remaining)
                     .map_err(|_| EmergencyStopError::Unavailable)?;
                 state = next_state;
                 if timeout.timed_out() && state.dispatch_in_use >= self.max_size.saturating_sub(1) {
@@ -155,19 +166,33 @@ impl PostgresConnectionPool {
                 continue;
             }
             if let Some(client) = state.idle.pop() {
-                if dispatch { state.dispatch_in_use += 1; }
-                return Ok(PooledClient { client: Some(client), pool: Arc::clone(self), dispatch });
+                if dispatch {
+                    state.dispatch_in_use += 1;
+                }
+                return Ok(PooledClient {
+                    client: Some(client),
+                    pool: Arc::clone(self),
+                    dispatch,
+                });
             }
             if state.total < self.max_size {
                 state.total += 1;
-                if dispatch { state.dispatch_in_use += 1; }
+                if dispatch {
+                    state.dispatch_in_use += 1;
+                }
                 drop(state);
                 return match self.create_connection() {
-                    Ok(client) => Ok(PooledClient { client: Some(client), pool: Arc::clone(self), dispatch }),
+                    Ok(client) => Ok(PooledClient {
+                        client: Some(client),
+                        pool: Arc::clone(self),
+                        dispatch,
+                    }),
                     Err(error) => {
                         if let Ok(mut state) = self.state.lock() {
                             state.total = state.total.saturating_sub(1);
-                            if dispatch { state.dispatch_in_use = state.dispatch_in_use.saturating_sub(1); }
+                            if dispatch {
+                                state.dispatch_in_use = state.dispatch_in_use.saturating_sub(1);
+                            }
                             self.available.notify_all();
                         }
                         Err(error)
@@ -178,7 +203,8 @@ impl PostgresConnectionPool {
             if remaining.is_zero() {
                 return Err(EmergencyStopError::Unavailable);
             }
-            let (next_state, timeout) = self.available
+            let (next_state, timeout) = self
+                .available
                 .wait_timeout(state, remaining)
                 .map_err(|_| EmergencyStopError::Unavailable)?;
             state = next_state;
@@ -235,14 +261,12 @@ impl PostgresEmergencyStop {
         let tls = TlsConnector::builder()
             .build()
             .map_err(|_| EmergencyStopError::Unavailable)?;
-        let pool = PostgresConnectionPool::new(
-            config,
-            tls,
-            connect_timeout,
-            8,
-            connect_timeout,
-        )?;
-        Ok(Self { pool, drain_timeout, audit_sink })
+        let pool = PostgresConnectionPool::new(config, tls, connect_timeout, 8, connect_timeout)?;
+        Ok(Self {
+            pool,
+            drain_timeout,
+            audit_sink,
+        })
     }
 
     fn append_g11_event(
@@ -550,14 +574,18 @@ impl PostgresEmergencyStop {
             return Err(EmergencyStopError::Unavailable);
         }
         let mut client = self.connect()?;
-        client.batch_execute("BEGIN").map_err(|_| EmergencyStopError::Unavailable)?;
-        let permit = client.query_opt(
-            "SELECT backend_pid, backend_start
+        client
+            .batch_execute("BEGIN")
+            .map_err(|_| EmergencyStopError::Unavailable)?;
+        let permit = client
+            .query_opt(
+                "SELECT backend_pid, backend_start
              FROM iroka_g0_dispatch_permits
              WHERE permit_id = $1
              FOR UPDATE",
-            &[&permit_id],
-        ).map_err(|_| EmergencyStopError::Unavailable)?;
+                &[&permit_id],
+            )
+            .map_err(|_| EmergencyStopError::Unavailable)?;
         let Some(permit) = permit else {
             let _ = client.batch_execute("ROLLBACK");
             return Err(EmergencyStopError::Unavailable);
@@ -567,28 +595,33 @@ impl PostgresEmergencyStop {
 
         // Recheck backend identity under the permit row lock. A PID reused by
         // another PostgreSQL session is not considered the original backend.
-        let backend_alive: bool = client.query_one(
-            "SELECT EXISTS (
+        let backend_alive: bool = client
+            .query_one(
+                "SELECT EXISTS (
                 SELECT 1 FROM pg_stat_activity
                 WHERE pid = $1 AND backend_start::text = $2
              )",
-            &[&backend_pid, &backend_start],
-        ).map_err(|_| EmergencyStopError::Unavailable)?.get(0);
+                &[&backend_pid, &backend_start],
+            )
+            .map_err(|_| EmergencyStopError::Unavailable)?
+            .get(0);
         if backend_alive {
             let _ = client.batch_execute("ROLLBACK");
             return Err(EmergencyStopError::Unavailable);
         }
 
-        let deleted = client.execute(
-            "DELETE FROM iroka_g0_dispatch_permits p
+        let deleted = client
+            .execute(
+                "DELETE FROM iroka_g0_dispatch_permits p
              WHERE p.permit_id = $1
                AND NOT EXISTS (
                    SELECT 1 FROM pg_stat_activity a
                    WHERE a.pid = p.backend_pid
                      AND a.backend_start::text = p.backend_start
                )",
-            &[&permit_id],
-        ).map_err(|_| EmergencyStopError::Unavailable)?;
+                &[&permit_id],
+            )
+            .map_err(|_| EmergencyStopError::Unavailable)?;
         if deleted != 1 {
             let _ = client.batch_execute("ROLLBACK");
             return Err(EmergencyStopError::Unavailable);
@@ -601,7 +634,9 @@ impl PostgresEmergencyStop {
             &format!("verified orphan permit reconciled: {permit_id}"),
             0,
         )?;
-        client.batch_execute("COMMIT").map_err(|_| EmergencyStopError::Unavailable)
+        client
+            .batch_execute("COMMIT")
+            .map_err(|_| EmergencyStopError::Unavailable)
     }
 
     fn cleanup_permit(&self, permit_id: &str) -> Result<(), EmergencyStopError> {
@@ -1122,11 +1157,8 @@ mod tests {
                 let _ = handshake_tx.send(false);
                 return;
             }
-            let identity = Identity::from_pkcs8(
-                certificate.as_bytes(),
-                private_key.as_bytes(),
-            )
-            .unwrap();
+            let identity =
+                Identity::from_pkcs8(certificate.as_bytes(), private_key.as_bytes()).unwrap();
             let acceptor = TlsAcceptor::new(identity).unwrap();
             let handshake_succeeded = acceptor.accept(stream).is_ok();
             let _ = handshake_tx.send(handshake_succeeded);
@@ -1149,7 +1181,8 @@ mod tests {
                 Duration::from_secs(2),
                 1,
                 Duration::from_secs(2),
-            ).unwrap(),
+            )
+            .unwrap(),
             drain_timeout: Duration::from_secs(1),
             audit_sink: Arc::new(SqliteAuditSink::open_in_memory().unwrap()),
         }
@@ -1208,15 +1241,28 @@ mod tests {
             Duration::from_secs(2),
             1,
             Duration::from_millis(120),
-        ).unwrap();
+        )
+        .unwrap();
         let first = pool.checkout(false).unwrap();
         let started = Instant::now();
-        assert!(pool.checkout(false).is_err(), "a full pool must fail closed at its checkout deadline");
+        assert!(
+            pool.checkout(false).is_err(),
+            "a full pool must fail closed at its checkout deadline"
+        );
         let elapsed = started.elapsed();
-        assert!(elapsed >= Duration::from_millis(100), "checkout must wait for the configured bound");
-        assert!(elapsed < Duration::from_millis(700), "checkout must not exceed a bounded scheduling allowance");
+        assert!(
+            elapsed >= Duration::from_millis(100),
+            "checkout must wait for the configured bound"
+        );
+        assert!(
+            elapsed < Duration::from_millis(700),
+            "checkout must not exceed a bounded scheduling allowance"
+        );
         drop(first);
-        assert!(pool.checkout(false).is_ok(), "a released slot must become reusable");
+        assert!(
+            pool.checkout(false).is_ok(),
+            "a released slot must become reusable"
+        );
     }
 
     #[test]
@@ -1232,7 +1278,8 @@ mod tests {
             Duration::from_secs(2),
             2,
             Duration::from_millis(150),
-        ).unwrap();
+        )
+        .unwrap();
         let first = pool.checkout(false).unwrap();
         let second = pool.checkout(false).unwrap();
         assert_eq!(pool.state.lock().unwrap().total, 2);
@@ -1255,12 +1302,18 @@ mod tests {
             Duration::from_secs(2),
             2,
             Duration::from_millis(150),
-        ).unwrap();
+        )
+        .unwrap();
         let dispatch = pool.checkout(true).unwrap();
         assert_eq!(pool.state.lock().unwrap().dispatch_in_use, 1);
-        let control = pool.checkout(false).expect("reserved control slot must remain available");
+        let control = pool
+            .checkout(false)
+            .expect("reserved control slot must remain available");
         assert_eq!(pool.state.lock().unwrap().total, 2);
-        assert!(pool.checkout(false).is_err(), "the hard pool maximum must still apply");
+        assert!(
+            pool.checkout(false).is_err(),
+            "the hard pool maximum must still apply"
+        );
         drop(dispatch);
         drop(control);
         assert_eq!(pool.state.lock().unwrap().dispatch_in_use, 0);
@@ -1665,33 +1718,44 @@ mod tests {
         deactivate_for_test(&config);
         let permit_id = "orphan-reconcile-acceptance";
         let mut admin = config.connect(NoTls).unwrap();
-        admin.execute(
-            "INSERT INTO iroka_g0_dispatch_permits
+        admin
+            .execute(
+                "INSERT INTO iroka_g0_dispatch_permits
                 (permit_id, fencing_generation, admitted_at, backend_pid, backend_start)
              VALUES ($1, 0, clock_timestamp(), -1, 'definitely-not-a-live-backend')",
-            &[&permit_id],
-        ).unwrap();
+                &[&permit_id],
+            )
+            .unwrap();
 
         assert_eq!(
             coordinator.reconcile_orphaned_permit_for_test("verified-security-operator", permit_id),
             Ok(())
         );
-        let remaining: i64 = admin.query_one(
-            "SELECT COUNT(*) FROM iroka_g0_dispatch_permits WHERE permit_id = $1",
-            &[&permit_id],
-        ).unwrap().get(0);
+        let remaining: i64 = admin
+            .query_one(
+                "SELECT COUNT(*) FROM iroka_g0_dispatch_permits WHERE permit_id = $1",
+                &[&permit_id],
+            )
+            .unwrap()
+            .get(0);
         assert_eq!(remaining, 0);
-        let actor: String = admin.query_one(
-            "SELECT actor_subject FROM iroka_g0_lifecycle_audit
+        let actor: String = admin
+            .query_one(
+                "SELECT actor_subject FROM iroka_g0_lifecycle_audit
              WHERE event_type = 'orphan_reconciled' AND reason LIKE $1",
-            &[&format!("%{permit_id}")],
-        ).unwrap().get(0);
+                &[&format!("%{permit_id}")],
+            )
+            .unwrap()
+            .get(0);
         assert_eq!(actor, "verified-security-operator");
-        let g11_count: i64 = admin.query_one(
-            "SELECT COUNT(*) FROM iroka_g11_audit_events
+        let g11_count: i64 = admin
+            .query_one(
+                "SELECT COUNT(*) FROM iroka_g11_audit_events
              WHERE capability = 'g0.stop.orphan_reconciled'",
-            &[],
-        ).unwrap().get(0);
+                &[],
+            )
+            .unwrap()
+            .get(0);
         assert_eq!(g11_count, 1);
     }
 
@@ -1704,10 +1768,13 @@ mod tests {
         deactivate_for_test(&config);
         let permit = coordinator.acquire_dispatch_permit().unwrap();
         let mut admin = config.connect(NoTls).unwrap();
-        let permit_id: String = admin.query_one(
-            "SELECT permit_id FROM iroka_g0_dispatch_permits ORDER BY admitted_at DESC LIMIT 1",
-            &[],
-        ).unwrap().get(0);
+        let permit_id: String = admin
+            .query_one(
+                "SELECT permit_id FROM iroka_g0_dispatch_permits ORDER BY admitted_at DESC LIMIT 1",
+                &[],
+            )
+            .unwrap()
+            .get(0);
         assert_eq!(
             coordinator.reconcile_orphaned_permit_for_test("verified-operator", &permit_id),
             Err(EmergencyStopError::Unavailable),
@@ -1718,10 +1785,13 @@ mod tests {
             Err(EmergencyStopError::Unavailable)
         );
         assert_eq!(
-            admin.query_one(
-                "SELECT COUNT(*) FROM iroka_g0_dispatch_permits WHERE permit_id = $1",
-                &[&permit_id],
-            ).unwrap().get::<_, i64>(0),
+            admin
+                .query_one(
+                    "SELECT COUNT(*) FROM iroka_g0_dispatch_permits WHERE permit_id = $1",
+                    &[&permit_id],
+                )
+                .unwrap()
+                .get::<_, i64>(0),
             1
         );
         drop(permit);
