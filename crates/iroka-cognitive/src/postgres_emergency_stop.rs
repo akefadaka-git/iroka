@@ -1129,6 +1129,10 @@ mod tests {
             Ok(1)
         );
         assert_eq!(runtime.is_active(), Ok(true));
+        let mut restricted_client = runtime.connect().unwrap();
+        assert!(restricted_client
+            .batch_execute("TRUNCATE TABLE iroka_g0_lifecycle_audit")
+            .is_err());
 
         admin
             .batch_execute(&format!("DROP OWNED BY {role}; DROP ROLE {role};"))
