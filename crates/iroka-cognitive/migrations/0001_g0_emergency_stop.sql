@@ -46,11 +46,12 @@ CREATE TABLE IF NOT EXISTS iroka_g0_lifecycle_audit (
 CREATE OR REPLACE FUNCTION iroka_g0_reject_lifecycle_audit_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $iroka$
 BEGIN
     RAISE EXCEPTION 'IROKA lifecycle audit is append-only';
+    RETURN OLD;
 END;
-$;
+$iroka$;
 
 DROP TRIGGER IF EXISTS iroka_g0_lifecycle_audit_immutable
     ON iroka_g0_lifecycle_audit;
