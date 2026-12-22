@@ -10,6 +10,8 @@ on:
       - "api/**"
       - "scripts/**"
       - "deny.toml"
+      - "security/**"
+      - ".gitleaks.toml"
       - ".github/workflows/iroka-security-assurance.yml"
   workflow_dispatch:
     inputs:
@@ -46,6 +48,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$REPORT_DIR/sbom" "$REPORT_DIR/codeql"
+          cp security/SECRET-FINDINGS-TRIAGE.md security/CODEQL-FINDINGS-TRIAGE.md security/LICENSE-POLICY.md security/license-policy.json "$REPORT_DIR/"
+          cp .gitleaks.toml "$REPORT_DIR/"
           {
             echo "workflow_sha=$GITHUB_SHA"
             echo "branch=$GITHUB_REF_NAME"
@@ -143,7 +147,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo install cargo-audit --locked
-          cargo audit --locked --json > "$REPORT_DIR/cargo-audit.json"
+          cargo audit --file Cargo.lock --json > "$REPORT_DIR/cargo-audit.json"
+          python3 -c 'import json,pathlib; p=pathlib.Path("reports/cargo-audit.json"); d=json.loads(p.read_text()); print("cargo-audit JSON parsed; bytes="+str(p.stat().st_size))'
 
       - name: Scan repository and history for exposed secrets
         id: gitleaks
@@ -153,22 +158,52 @@ jobs:
           set -euo pipefail
           go install github.com/zricethezav/gitleaks/v8@v8.24.2
           "$(go env GOPATH)/bin/gitleaks" version > "$REPORT_DIR/gitleaks-version.txt"
-          "$(go env GOPATH)/bin/gitleaks" detect --source . --report-format json --report-path "$REPORT_DIR/gitleaks-redacted.json" --redact --exit-code 1
+          "$(go env GOPATH)/bin/gitleaks" detect --source . --config .gitleaks.toml --report-format json --report-path "$REPORT_DIR/gitleaks-redacted.json" --redact --exit-code 1
 
-      - name: Generate CycloneDX SBOM and locked dependency metadata
-        id: sbom
+      - name: Generate locked Cargo dependency metadata
+        id: metadata
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           cargo metadata --locked --format-version 1 > "$REPORT_DIR/cargo-metadata.json"
+          python3 -c 'import json,pathlib; p=pathlib.Path("reports/cargo-metadata.json"); d=json.loads(p.read_text()); assert d.get("packages"); print("Cargo metadata validated: %s packages" % len(d["packages"]))'
+
+      - name: Enforce third-party license policy
+        id: license
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 security/check-license-policy.py --metadata "$REPORT_DIR/cargo-metadata.json" --policy security/license-policy.json --output "$REPORT_DIR/license-policy.json"
+
+      - name: Generate CycloneDX SBOM
+        id: sbom
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
           cargo install cargo-cyclonedx --locked
-          cargo cyclonedx --format json --all
-          find . -type f -name 'bom.json' -not -path './target/*' -print -exec cp --parents {} "$REPORT_DIR/sbom/" \;
-          if ! find "$REPORT_DIR/sbom" -type f -name 'bom.json' -print -quit | grep -q .; then
-            echo "::error::No CycloneDX BOM was generated"
+          cargo cyclonedx --format json --all --spec-version 1.6
+          mapfile -t bom_files < <(find . -type f -name '*.cdx.json' -not -path './target/*' -print | sort)
+          if [[ "${#bom_files[@]}" -eq 0 ]]; then
+            echo "::error::cargo-cyclonedx produced no *.cdx.json files"
             exit 1
           fi
+          for bom in "${bom_files[@]}"; do
+            python3 - "$bom" <<'PYCODE'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+d = json.loads(p.read_text(encoding="utf-8"))
+assert d.get("bomFormat") == "CycloneDX", f"invalid BOM format: {p}"
+assert d.get("specVersion"), f"missing specVersion: {p}"
+assert isinstance(d.get("components", []), list), f"invalid components: {p}"
+print(f"validated {p}: {len(d.get('components', []))} components")
+PYCODE
+            mkdir -p "$REPORT_DIR/sbom/$(dirname "$bom")"
+            cp "$bom" "$REPORT_DIR/sbom/$bom"
+          done
+          echo "CycloneDX BOM count: ${#bom_files[@]}"
 
       - name: Build security gate summary and manifest
         if: always()
@@ -177,6 +212,7 @@ jobs:
           CODEQL_OUTCOME: ${{ steps.codeql.outcome }}
           AUDIT_OUTCOME: ${{ steps.audit.outcome }}
           GITLEAKS_OUTCOME: ${{ steps.gitleaks.outcome }}
+          LICENSE_OUTCOME: ${{ steps.license.outcome }}
           SBOM_OUTCOME: ${{ steps.sbom.outcome }}
         shell: bash
         run: |
@@ -195,7 +231,8 @@ jobs:
             echo "| CodeQL Rust SAST | $CODEQL_OUTCOME |"
             echo "| cargo-audit | $AUDIT_OUTCOME |"
             echo "| Gitleaks | $GITLEAKS_OUTCOME |"
-            echo "| CycloneDX SBOM + Cargo metadata | $SBOM_OUTCOME |"
+            echo "| License policy | $LICENSE_OUTCOME |"
+            echo "| CycloneDX SBOM | $SBOM_OUTCOME |"
           } > "$REPORT_DIR/SECURITY-RESULT.md"
           {
             echo "target_sha=$TARGET_SHA"
@@ -206,6 +243,7 @@ jobs:
             echo "codeql_outcome=$CODEQL_OUTCOME"
             echo "cargo_audit_outcome=$AUDIT_OUTCOME"
             echo "gitleaks_outcome=$GITLEAKS_OUTCOME"
+            echo "license_outcome=$LICENSE_OUTCOME"
             echo "sbom_outcome=$SBOM_OUTCOME"
           } > "$REPORT_DIR/security-manifest.txt"
           cat "$REPORT_DIR/SECURITY-RESULT.md" >> "$GITHUB_STEP_SUMMARY"
@@ -216,9 +254,10 @@ jobs:
           CODEQL_OUTCOME: ${{ steps.codeql.outcome }}
           AUDIT_OUTCOME: ${{ steps.audit.outcome }}
           GITLEAKS_OUTCOME: ${{ steps.gitleaks.outcome }}
+          LICENSE_OUTCOME: ${{ steps.license.outcome }}
           SBOM_OUTCOME: ${{ steps.sbom.outcome }}
         run: |
-          if [[ "$CODEQL_OUTCOME" != "success" || "$AUDIT_OUTCOME" != "success" || "$GITLEAKS_OUTCOME" != "success" || "$SBOM_OUTCOME" != "success" ]]; then
+          if [[ "$CODEQL_OUTCOME" != "success" || "$AUDIT_OUTCOME" != "success" || "$GITLEAKS_OUTCOME" != "success" || "$LICENSE_OUTCOME" != "success" || "$SBOM_OUTCOME" != "success" ]]; then
             echo "::error::Security assurance incomplete or one or more blocking findings were reported"
             exit 1
           fi
