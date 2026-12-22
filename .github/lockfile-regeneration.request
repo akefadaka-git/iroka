@@ -1,0 +1,5 @@
+Remote Cargo.lock regeneration request.
+
+Scope: ci/remote-cargo-lock-regeneration only.
+Target baseline: bc229e1caf63470eb46b1d61575f84b76d868fb3.
+The workflow must validate cargo metadata with --locked and commit only Cargo.lock.
