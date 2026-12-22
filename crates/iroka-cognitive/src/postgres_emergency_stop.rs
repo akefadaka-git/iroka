@@ -609,4 +609,99 @@ mod tests {
             Some(())
         );
     }
+
+    #[test]
+    fn restricted_runtime_role_can_use_only_coordinator_objects_and_own_backend_stats() {
+        let Some((coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        let mut admin = config.connect(NoTls).unwrap();
+        let role = format!("iroka_g0_runtime_{}_{}", std::process::id(), NEXT_SCHEMA.fetch_add(1, Ordering::Relaxed));
+        let password = "test-only-restricted-password";
+        admin.batch_execute(&format!("CREATE ROLE {role} LOGIN PASSWORD '{password}'")).unwrap();
+        let schema: String = admin.query_one("SELECT current_schema()", &[]).unwrap().get(0);
+        admin.batch_execute(&format!(
+            "GRANT USAGE ON SCHEMA {schema} TO {role};
+             GRANT SELECT, UPDATE ON iroka_g0_emergency_stop TO {role};
+             GRANT SELECT, INSERT, DELETE ON iroka_g0_dispatch_permits TO {role};"
+        )).unwrap();
+
+        let url = env::var("IROKA_TEST_POSTGRES_URL").unwrap();
+        let mut runtime_config = Config::from_str(&url).unwrap();
+        runtime_config.ssl_mode(SslMode::Disable);
+        runtime_config.user(&role).password(password);
+        runtime_config.options(&format!("-c search_path={schema}"));
+        let runtime = PostgresEmergencyStop::with_config(
+            runtime_config,
+            Duration::from_secs(2),
+            Duration::from_millis(500),
+        ).unwrap();
+
+        deactivate_for_test(&config);
+        let permit = runtime.acquire_dispatch_permit().expect("least-privilege role admits dispatch");
+        drop(permit);
+        assert_eq!(runtime.is_active(), Ok(false));
+        assert_eq!(runtime.activate("restricted-runtime", "role acceptance"), Ok(1));
+        assert_eq!(runtime.is_active(), Ok(true));
+
+        admin.batch_execute(&format!("DROP OWNED BY {role}; DROP ROLE {role};")).unwrap();
+        let _ = coordinator;
+    }
+
+    #[test]
+    fn terminated_postgres_backend_leaves_orphan_and_never_reopens_dispatch() {
+        let Some((coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        deactivate_for_test(&config);
+        let permit = coordinator.acquire_dispatch_permit().unwrap();
+        let mut admin = config.connect(NoTls).unwrap();
+        let (pid,): (i32,) = admin.query_one(
+            "SELECT backend_pid FROM iroka_g0_dispatch_permits ORDER BY admitted_at DESC LIMIT 1",
+            &[],
+        ).map(|row| (row.get(0),)).unwrap();
+        let terminated: bool = admin.query_one("SELECT pg_terminate_backend($1)", &[&pid]).unwrap().get(0);
+        assert!(terminated);
+        drop(permit);
+
+        assert_eq!(coordinator.is_active(), Err(EmergencyStopError::Unavailable));
+        assert_eq!(
+            coordinator.acquire_dispatch_permit().err().map(|_| ()),
+            Some(())
+        );
+        assert_eq!(
+            coordinator.activate("test-owner", "backend-loss acceptance"),
+            Err(EmergencyStopError::Unavailable)
+        );
+        let active: bool = admin.query_one(
+            "SELECT active FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE",
+            &[],
+        ).unwrap().get(0);
+        assert!(active, "activation commits the stop before reporting drain failure");
+        assert_eq!(
+            admin.execute("DELETE FROM iroka_g0_dispatch_permits", &[]).unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn production_database_url_does_not_fall_back_to_plaintext_when_tls_is_unavailable() {
+        let Some(url) = env::var("IROKA_TEST_POSTGRES_URL").ok() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        let coordinator = PostgresEmergencyStop::from_database_url(
+            &url,
+            Duration::from_millis(500),
+            Duration::from_millis(500),
+        ).expect("valid coordinator configuration must be constructible");
+        assert_eq!(
+            coordinator.is_active(),
+            Err(EmergencyStopError::Unavailable),
+            "the CI PostgreSQL service has no TLS endpoint; production constructor must fail closed rather than downgrade"
+        );
+    }
+
 }
