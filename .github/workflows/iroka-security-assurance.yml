@@ -192,14 +192,14 @@ jobs:
           fi
           for bom in "${bom_files[@]}"; do
             python3 - "$bom" <<'PYCODE'
-import json, pathlib, sys
-p = pathlib.Path(sys.argv[1])
-d = json.loads(p.read_text(encoding="utf-8"))
-assert d.get("bomFormat") == "CycloneDX", f"invalid BOM format: {p}"
-assert d.get("specVersion"), f"missing specVersion: {p}"
-assert isinstance(d.get("components", []), list), f"invalid components: {p}"
-print(f"validated {p}: {len(d.get('components', []))} components")
-PYCODE
+          import json, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          d = json.loads(p.read_text(encoding="utf-8"))
+          assert d.get("bomFormat") == "CycloneDX", f"invalid BOM format: {p}"
+          assert d.get("specVersion"), f"missing specVersion: {p}"
+          assert isinstance(d.get("components", []), list), f"invalid components: {p}"
+          print(f"validated {p}: {len(d.get('components', []))} components")
+          PYCODE
             mkdir -p "$REPORT_DIR/sbom/$(dirname "$bom")"
             cp "$bom" "$REPORT_DIR/sbom/$bom"
           done
