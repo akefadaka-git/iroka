@@ -21,9 +21,10 @@ Substitute the deployment's actual role and schema names. Run through an authori
 ```sql
 CREATE ROLE iroka_g0_liveness_owner NOLOGIN;
 GRANT pg_read_all_stats TO iroka_g0_liveness_owner;
+GRANT iroka_g0_liveness_owner TO iroka_migration_owner;
 ```
 
-Apply migrations `0001` through `0004` using the migration owner. Then transfer ownership of the liveness function to the dedicated role and grant only its execution to the runtime role:
+Apply migrations `0001` through `0005` using the migration owner. Then transfer ownership of the liveness function to the dedicated role and grant only its execution to the runtime role:
 
 ```sql
 ALTER FUNCTION app_schema.iroka_g0_backend_identity_alive(integer, text)
