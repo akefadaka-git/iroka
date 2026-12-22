@@ -1,18 +1,6 @@
 name: IROKA exact-SHA security assurance
 
 on:
-  push:
-    branches: [security/iroka-exact-sha-assurance]
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/**"
-      - "api/**"
-      - "scripts/**"
-      - "deny.toml"
-      - "security/**"
-      - ".gitleaks.toml"
-      - ".github/workflows/iroka-security-assurance.yml"
   workflow_dispatch:
     inputs:
       target_sha:
