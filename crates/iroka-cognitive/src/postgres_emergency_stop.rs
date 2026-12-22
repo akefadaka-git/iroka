@@ -359,9 +359,69 @@ fn new_permit_id() -> String {
 mod tests {
     use super::*;
     use postgres::NoTls;
-    use std::{env, sync::mpsc, thread, time::Duration};
+    use std::{
+        env,
+        io::{Read, Write},
+        net::TcpListener,
+        process::Command,
+        sync::mpsc,
+        thread,
+        time::Duration,
+    };
+
+    use native_tls::{Certificate, Identity, TlsAcceptor};
 
     static NEXT_SCHEMA: AtomicU64 = AtomicU64::new(1);
+
+    // Test-only CA/server certificate. It is deliberately valid for
+    // wrong.test, never localhost, so the two TLS rejection cases are distinct.
+    const TLS_TEST_CERTIFICATE: &str = "-----BEGIN CERTIFICATE-----\nMIIDMjCCAhqgAwIBAgIUEk8Pc4x90i4+wySgkOhIxdD6pwowDQYJKoZIhvcNAQEL\nBQAwFTETMBEGA1UEAwwKd3JvbmcudGVzdDAeFw0yNjEyMjIwNjUyMTBaFw0zNjEy\nMTkwNjUyMTBaMBUxEzARBgNVBAMMCndyb25nLnRlc3QwggEiMA0GCSqGSIb3DQEB\nAQUAA4IBDwAwggEKAoIBAQCsCIpTSYlP7qbhFBeZSTwA1BjJ7t/IaIq+NC06FIuw\nUkp7o7JIf1X14Tmo3nrkdZ/DFZ8oKLg4hhaGy9Np3uq5pubrPfo9BySgOMPy2+WM\n4NK2IxT3rznCiVYGuqUnuEFxf7Fn2qW/9sPm3ntJ6/odHCsI/qYlJEkpLe4xndC0\nKP+cTW9/bJuaxdL5KRjViMG44TqLT4nNlvEacvzuqvwL4NyzIAA0zCekbErTQrRx\n3lrYENrlK7qeVikr00eNVy7JJ5odAayoYOlMQI76YCMi3v+f9EFLigCaKyGYpYgD\nRgCa878ChKkxxMDwwnK4N3VQMeegZsshmTVcSdrbqP25AgMBAAGjejB4MB0GA1Ud\nDgQWBBTWLXB//A3z15AOZY4Gl3QYClceZjAfBgNVHSMEGDAWgBTWLXB//A3z15AO\nZY4Gl3QYClceZjAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBhjAVBgNV\nHREEDjAMggp3cm9uZy50ZXN0MA0GCSqGSIb3DQEBCwUAA4IBAQCTHRluUVSvNimh\nZZZS3sXLOxBnHEYHwLXWmXpBjHjpDUNbQiYzafSJeHaMhVlc28NEomwp0OHp4ucj\nIrcl+4Bb9qZ3iQTJpp0Vz1wMrW0XdJWZnWybk24J62+VPXYi6PIsjUOttHDhj1hJ\nB9AqzgsYfdS3Ap5VDPfGW6jpE/Mw6TDLY/9BFN63OHPTRFRIFU8xseoWAKUigDU/\nlBGfnuJemVmE7GO1kKs8NHZYOwG/6TPL3s1NMwy0cjGBxJDlL6hOi55d6n6CCk80\nD57J/HXeseoIGefKMw3nVKV8mUlTBixrys6FMALfED3FPsoEExGttP4kiZjO23mU\nN9ndw5mO\n-----END CERTIFICATE-----";
+    const TLS_TEST_PRIVATE_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCsCIpTSYlP7qbh\nFBeZSTwA1BjJ7t/IaIq+NC06FIuwUkp7o7JIf1X14Tmo3nrkdZ/DFZ8oKLg4hhaG\ny9Np3uq5pubrPfo9BySgOMPy2+WM4NK2IxT3rznCiVYGuqUnuEFxf7Fn2qW/9sPm\n3ntJ6/odHCsI/qYlJEkpLe4xndC0KP+cTW9/bJuaxdL5KRjViMG44TqLT4nNlvEa\ncvzuqvwL4NyzIAA0zCekbErTQrRx3lrYENrlK7qeVikr00eNVy7JJ5odAayoYOlM\nQI76YCMi3v+f9EFLigCaKyGYpYgDRgCa878ChKkxxMDwwnK4N3VQMeegZsshmTVc\nSdrbqP25AgMBAAECggEAAyJcssvCLqygabVeALLu3uz+Tp+FgDc3X+O/dzFsohe9\nt6bx1pRLUqF51XPINWVXNcytC6RCRvVab7ZC8cjX6e36gwqsBnSc3DZsi34qHnjy\nHdNhzGlq2fp6kMDRxXl757910fiP0IGEbC5dfKlJ80HSHuXUzRRuKMvnbQv9A2s8\nIpPcDVT6hO+tO7DsuvPFX/ZyCvOdxjbsrrkDvXN9utAYoxbB42RcWiOrubZlXJyo\n/gKvGn0Pp13g2d57UYUdoWaWktRQoAvIR/jtGt1ceTetj+DyCXgs9JdxWiKzmZMN\nebsVFZs8w5k5/2ld7t/ExtInoxYqsKIor21r69TV6QKBgQDhDg8kBYyRm/IZaCjt\nKcOWDbLVhU3Sh0uZI6dqYf8wKxhnvGL+axhHEjHB8CcuUslYAgzqTIFF1oTCYaOR\nwSpxNzllkFtV4rogZyy0RlkGqSKK8dLrvlUuDfHMf+jQTLQqyYKxNsKd0gGBIlUP\n0aesOyGZG+wkSmNmihrrjXJZ8wKBgQDDsB7bTQ7PsgclVVy0DyWVNpVO2sUZFGcG\nIwcT81JZv81Kr6+BHNaqbw+uwTSX6lVq5KoUXXRlQGoC7ll6nw56ItJWjONY1rdw\nLwDBcr+kSNG6q+CaEoVZB6LU+P5h5FAAh/7QwdOL1ouXJZyyLc7lQeOcuUPP1b3j\nEFaGaDVoowKBgGgvPP0dAIUL31i5qnCYK+4UK1zDWFKExY+APOl3sk4XNTYYtO84\nnsWP+67fQRQlyQXP9TCl+BZfh5gA4VsBRGei/BQzbsTkr+t+N+jAxEfcFpyh9FWk\nCATI+c4EzL9ZMvK31KO7SP8MkBu6zAwFr4yA1z3s+jWWpkt61ZmEIpLXAoGBAJ97\n1mocr0mOakx++YK2JYcqaR1PJvt9qUlTGt2jnSYQL5wC+yJbAoj84ucmB1sYXG01\n13epgsdSbBPfdYV+RCo+Xvay9EbfF7mSVSdUAeQ+hM+CbRakqZEZrBeupoPZs2n7\nbC1vCp4ZSMLyoHaG5uvpezurshycsplwI1R/cafJAoGAB2hZU65JAAbC6q+cWh10\nYj4ReuGL5Ib8iR1F38baTr3J95JpYhSHYZ75zwq5+0NmvvI8S1w88VwM2mUH28xj\nSpLQLIgA+dnFmJSNoWejXbiszBGOwBp+5FSlDsOf1/khbRAfib9lXH/gciz+sOH7\ncIy3c+zZb3pTDsdQmPfGb+w=\n-----END PRIVATE KEY-----";
+
+    fn tls_probe_server() -> (u16, mpsc::Receiver<bool>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (handshake_tx, handshake_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                let _ = handshake_tx.send(false);
+                return;
+            };
+            let mut ssl_request = [0_u8; 8];
+            if stream.read_exact(&mut ssl_request).is_err()
+                || ssl_request != [0, 0, 0, 8, 4, 210, 22, 47]
+                || stream.write_all(b"S").is_err()
+            {
+                let _ = handshake_tx.send(false);
+                return;
+            }
+            let identity = Identity::from_pkcs8(
+                TLS_TEST_CERTIFICATE.as_bytes(),
+                TLS_TEST_PRIVATE_KEY.as_bytes(),
+            )
+            .unwrap();
+            let acceptor = TlsAcceptor::new(identity).unwrap();
+            let handshake_succeeded = acceptor.accept(stream).is_ok();
+            let _ = handshake_tx.send(handshake_succeeded);
+        });
+        (port, handshake_rx)
+    }
+
+    fn tls_probe_coordinator(port: u16, tls: TlsConnector) -> PostgresEmergencyStop {
+        let mut config = Config::new();
+        config
+            .host("localhost")
+            .port(port)
+            .user("tls-probe")
+            .dbname("tls-probe")
+            .ssl_mode(SslMode::Require);
+        PostgresEmergencyStop {
+            config,
+            tls,
+            connect_timeout: Duration::from_secs(2),
+            drain_timeout: Duration::from_secs(1),
+        }
+    }
 
     fn test_coordinator() -> Option<(PostgresEmergencyStop, Config)> {
         let url = env::var("IROKA_TEST_POSTGRES_URL").ok()?;
@@ -720,6 +780,97 @@ mod tests {
                 .unwrap(),
             1
         );
+    }
+
+    #[test]
+    fn live_tls_rejects_an_untrusted_server_certificate() {
+        let (port, handshake) = tls_probe_server();
+        let tls = TlsConnector::builder().build().unwrap();
+        let coordinator = tls_probe_coordinator(port, tls);
+
+        assert_eq!(
+            coordinator.connect().err(),
+            Some(EmergencyStopError::Unavailable)
+        );
+        assert!(
+            !handshake.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "server-side TLS handshake must fail when its certificate is untrusted"
+        );
+    }
+
+    #[test]
+    fn live_tls_rejects_a_trusted_certificate_with_the_wrong_hostname() {
+        let (port, handshake) = tls_probe_server();
+        let trusted_test_ca = Certificate::from_pem(TLS_TEST_CERTIFICATE.as_bytes()).unwrap();
+        let tls = TlsConnector::builder()
+            .add_root_certificate(trusted_test_ca)
+            .build()
+            .unwrap();
+        let coordinator = tls_probe_coordinator(port, tls);
+
+        assert_eq!(
+            coordinator.connect().err(),
+            Some(EmergencyStopError::Unavailable)
+        );
+        assert!(
+            !handshake.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "a trusted certificate for wrong.test must not authenticate localhost"
+        );
+    }
+
+    #[test]
+    fn process_restart_child_observes_the_committed_postgres_stop() {
+        let (Ok(url), Ok(schema)) = (
+            env::var("IROKA_TEST_POSTGRES_URL"),
+            env::var("IROKA_RESTART_TEST_SCHEMA"),
+        ) else {
+            // The helper is invoked explicitly by the parent acceptance test.
+            return;
+        };
+        let mut config = Config::from_str(&url).unwrap();
+        config.ssl_mode(SslMode::Disable);
+        config.options(&format!("-c search_path={schema}"));
+        let coordinator = PostgresEmergencyStop::with_config(
+            config,
+            Duration::from_secs(2),
+            Duration::from_millis(500),
+        )
+        .unwrap();
+        assert_eq!(coordinator.is_active(), Ok(true));
+    }
+
+    #[test]
+    fn committed_stop_survives_a_real_process_restart() {
+        let Some((coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        let url = env::var("IROKA_TEST_POSTGRES_URL").unwrap();
+        let mut admin = config.connect(NoTls).unwrap();
+        let schema: String = admin
+            .query_one("SELECT current_schema()", &[])
+            .unwrap()
+            .get(0);
+
+        deactivate_for_test(&config);
+        assert_eq!(
+            coordinator.activate("restart-parent", "process restart acceptance"),
+            Ok(1)
+        );
+
+        let status = Command::new(env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("postgres_emergency_stop::tests::process_restart_child_observes_the_committed_postgres_stop")
+            .arg("--nocapture")
+            .env("IROKA_TEST_POSTGRES_URL", &url)
+            .env("IROKA_RESTART_TEST_SCHEMA", &schema)
+            .status()
+            .expect("spawn fresh test process");
+        assert!(status.success(), "fresh process must observe committed stop");
+
+        admin
+            .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+            .unwrap();
     }
 
     #[test]
