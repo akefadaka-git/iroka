@@ -13,7 +13,7 @@ use std::{
 };
 
 use native_tls::TlsConnector;
-use postgres::{Client, Config, SslMode};
+use postgres::{config::SslMode, Client, Config};
 use postgres_native_tls::MakeTlsConnector;
 
 use crate::{EmergencyStopCoordinator, EmergencyStopError, ProviderDispatchPermit};
@@ -51,7 +51,7 @@ impl PostgresEmergencyStop {
         }
         let mut config =
             Config::from_str(database_url).map_err(|_| EmergencyStopError::Unavailable)?;
-        config.ssl_mode(SslMode::VerifyFull);
+        config.ssl_mode(SslMode::Require);
         config.connect_timeout(connect_timeout);
         Self::with_config(config, connect_timeout, drain_timeout)
     }
@@ -361,7 +361,7 @@ mod tests {
     use postgres::NoTls;
     use std::{
         env,
-        sync::{mpsc, Arc},
+        sync::mpsc,
         thread,
         time::Duration,
     };
