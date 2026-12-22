@@ -506,7 +506,10 @@ mod tests {
                 &[],
             )
             .unwrap();
-        assert_eq!(coordinator.is_active(), Err(EmergencyStopError::Unavailable));
+        assert_eq!(
+            coordinator.is_active(),
+            Err(EmergencyStopError::Unavailable)
+        );
         assert_eq!(
             coordinator.acquire_dispatch_permit().err().map(|_| ()),
             Some(())
