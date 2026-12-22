@@ -204,6 +204,7 @@ jobs:
           TARGET_SHA: ${{ steps.target.outputs.sha }}
           CODEQL_OUTCOME: ${{ steps.codeql.outcome }}
           AUDIT_OUTCOME: ${{ steps.audit.outcome }}
+          METADATA_OUTCOME: ${{ steps.metadata.outcome }}
           GITLEAKS_OUTCOME: ${{ steps.gitleaks.outcome }}
           LICENSE_OUTCOME: ${{ steps.license.outcome }}
           SBOM_OUTCOME: ${{ steps.sbom.outcome }}
@@ -223,6 +224,7 @@ jobs:
             echo "|---|---|"
             echo "| CodeQL Rust SAST | $CODEQL_OUTCOME |"
             echo "| cargo-audit | $AUDIT_OUTCOME |"
+            echo "| Cargo metadata | $METADATA_OUTCOME |"
             echo "| Gitleaks | $GITLEAKS_OUTCOME |"
             echo "| License policy | $LICENSE_OUTCOME |"
             echo "| CycloneDX SBOM | $SBOM_OUTCOME |"
@@ -235,6 +237,7 @@ jobs:
             echo "run_attempt=$GITHUB_RUN_ATTEMPT"
             echo "codeql_outcome=$CODEQL_OUTCOME"
             echo "cargo_audit_outcome=$AUDIT_OUTCOME"
+            echo "metadata_outcome=$METADATA_OUTCOME"
             echo "gitleaks_outcome=$GITLEAKS_OUTCOME"
             echo "license_outcome=$LICENSE_OUTCOME"
             echo "sbom_outcome=$SBOM_OUTCOME"
@@ -250,7 +253,7 @@ jobs:
           LICENSE_OUTCOME: ${{ steps.license.outcome }}
           SBOM_OUTCOME: ${{ steps.sbom.outcome }}
         run: |
-          if [[ "$CODEQL_OUTCOME" != "success" || "$AUDIT_OUTCOME" != "success" || "$GITLEAKS_OUTCOME" != "success" || "$LICENSE_OUTCOME" != "success" || "$SBOM_OUTCOME" != "success" ]]; then
+          if [[ "$CODEQL_OUTCOME" != "success" || "$AUDIT_OUTCOME" != "success" || "$METADATA_OUTCOME" != "success" || "$GITLEAKS_OUTCOME" != "success" || "$LICENSE_OUTCOME" != "success" || "$SBOM_OUTCOME" != "success" ]]; then
             echo "::error::Security assurance incomplete or one or more blocking findings were reported"
             exit 1
           fi
