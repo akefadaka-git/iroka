@@ -22,9 +22,7 @@ use postgres_native_tls::MakeTlsConnector;
 use crate::{
     EmergencyStopCoordinator, EmergencyStopError, PrincipalContext, ProviderDispatchPermit,
 };
-use iroka_kernel::{
-    AuditEvent, AuditSink, DecisionCode, VerifiedPrincipal,
-};
+use iroka_kernel::{AuditEvent, AuditSink, DecisionCode, VerifiedPrincipal};
 
 const SCHEMA_VERSION: i32 = 1;
 const STATEMENT_TIMEOUT: &str = "SET statement_timeout = '5000ms'";
@@ -321,12 +319,7 @@ impl PostgresEmergencyStop {
                     reason,
                     next_generation as i64,
                 )?;
-                self.append_g11_event(
-                    "orphan_detected",
-                    actor,
-                    reason,
-                    next_generation,
-                )?;
+                self.append_g11_event("orphan_detected", actor, reason, next_generation)?;
                 return Err(EmergencyStopError::Unavailable);
             }
             let outstanding: i64 = match client
@@ -352,17 +345,11 @@ impl PostgresEmergencyStop {
                     reason,
                     next_generation,
                 )?;
-                self.append_g11_event(
-                    "drain_completed",
-                    actor,
-                    reason,
-                    next_generation,
-                )?;
+                self.append_g11_event("drain_completed", actor, reason, next_generation)?;
                 return Ok(next_generation as u64);
             }
             if Instant::now() >= deadline {
-                let reason =
-                    "stop remains committed; outstanding permits require reconciliation";
+                let reason = "stop remains committed; outstanding permits require reconciliation";
                 append_lifecycle_event(
                     &mut client,
                     "drain_timed_out",
@@ -370,12 +357,7 @@ impl PostgresEmergencyStop {
                     reason,
                     next_generation,
                 )?;
-                self.append_g11_event(
-                    "drain_timed_out",
-                    actor,
-                    reason,
-                    next_generation,
-                )?;
+                self.append_g11_event("drain_timed_out", actor, reason, next_generation)?;
                 return Err(EmergencyStopError::Unavailable);
             }
             thread::sleep(Duration::from_millis(20));
@@ -700,7 +682,13 @@ fn append_lifecycle_event(
             "INSERT INTO iroka_g0_lifecycle_audit
                 (event_id, event_type, actor_subject, reason, fencing_generation)
              VALUES ($1, $2, $3, $4, $5)",
-            &[&event_id, &event_type, &actor_subject, &reason, &fencing_generation],
+            &[
+                &event_id,
+                &event_type,
+                &actor_subject,
+                &reason,
+                &fencing_generation,
+            ],
         )
         .map_err(|_| EmergencyStopError::Unavailable)?;
     Ok(())
@@ -976,7 +964,10 @@ mod tests {
             )
             .unwrap()
             .get(0);
-        assert!(!active, "activation must roll back when lifecycle audit cannot persist");
+        assert!(
+            !active,
+            "activation must roll back when lifecycle audit cannot persist"
+        );
     }
 
     #[test]
@@ -1044,7 +1035,9 @@ mod tests {
         deactivate_for_test(&config);
         assert_eq!(first.is_active(), Ok(false));
         assert_eq!(second.is_active(), Ok(false));
-        first.activate_for_test("test-owner", "restart persistence").unwrap();
+        first
+            .activate_for_test("test-owner", "restart persistence")
+            .unwrap();
         let reconstructed = PostgresEmergencyStop::with_config(
             config,
             Duration::from_secs(2),
@@ -1122,7 +1115,10 @@ mod tests {
                 &[],
             )
             .unwrap();
-        assert_eq!(coordinator.activate_for_test("test-owner", "reconciled"), Ok(1));
+        assert_eq!(
+            coordinator.activate_for_test("test-owner", "reconciled"),
+            Ok(1)
+        );
         assert_eq!(coordinator.is_active(), Ok(true));
     }
 
