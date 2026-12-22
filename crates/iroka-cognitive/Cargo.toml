@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 iroka-kernel = { path = "../iroka-kernel" }
 rusqlite = { version = "=0.32.1", features = ["bundled"] }
