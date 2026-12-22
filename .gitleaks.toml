@@ -1,0 +1,16 @@
+title = "IROKA reviewed historical secret findings"
+
+[[allowlists]]
+description = "Exact fingerprints reviewed against source context in security/SECRET-FINDINGS-TRIAGE.md; all other findings remain blocking."
+fingerprints = [
+  "fe1672da5df7259ded409af55a7f49691ef6ba4e:crates/iroka-cognitive/src/postgres_emergency_stop.rs:private-key:1140",
+  "39cae58fc7a3245cde8099eb179f8c396a424684:crates/iroka-cognitive/src/postgres_emergency_stop.rs:private-key:1075",
+  "1b3f215670eeaac3a35e593ea2bafe67910eaf72:crates/iroka-cognitive/src/postgres_emergency_stop.rs:private-key:379",
+  "72e0216979da713a54ff84a610d7d03028e693c9:docs/operations/G01-OFFLINE-ROOT-GENERATION.md:generic-api-key:9",
+  "e52e52728ec8562a410a4ddf63cb1121d29f5810:crates/iroka-g05-memory/migrations/postgres/0003_g02_owner_key_registry.sql:generic-api-key:72",
+  "5b538e1852e999a323a1bc87f4a11c4011904731:crates/iroka-g05-memory/src/g02_postgres.rs:generic-api-key:279",
+  "4c92fa839ae9b1e38660b5de859588cd0d239e6b:crates/iroka-g05-memory/src/g02_postgres.rs:generic-api-key:274",
+  "6b7004c897907f5ca40de58fee7222732fd7cde0:docs/architecture/IROKA-A1-MASTER-BASELINE-AND-CLOSURE-REGISTER-v1.0.0.md:generic-api-key:298",
+  "a6079338d30d862048ac63b65c080b52b7fd435a:docs/architecture/IROKA-A1-MASTER-BASELINE-AND-CLOSURE-REGISTER-v1.0.0.md:generic-api-key:298",
+  "ec7fe60c7d5b5bbc645c165e925c313f0815fec3:docs/integrations/TALORA-IROKA-A2-COMPONENT-RECONCILIATION-ASSESSMENT-v0.1.0.md:generic-api-key:289"
+]
