@@ -60,7 +60,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify exact SHA is the selected branch head
+      - name: Verify exact SHA belongs to the selected branch history
         env:
           TARGET_SHA: ${{ inputs.target_sha || github.sha }}
         run: |
@@ -76,17 +76,29 @@ jobs:
               exit 1
               ;;
           esac
+
           git fetch --no-tags origin "refs/heads/$GITHUB_REF_NAME:refs/remotes/origin/$GITHUB_REF_NAME"
-          branch_head="$(git rev-parse "refs/remotes/origin/$GITHUB_REF_NAME")"
+
           checked_out="$(git rev-parse HEAD)"
-          if [[ "$checked_out" != "$TARGET_SHA" || "$branch_head" != "$TARGET_SHA" ]]; then
-            echo "::error::Requested SHA must match both the checkout and current selected branch head"
+          branch_head="$(git rev-parse "refs/remotes/origin/$GITHUB_REF_NAME")"
+
+          if [[ "$checked_out" != "$TARGET_SHA" ]]; then
+            echo "::error::Checkout does not match requested target SHA"
             echo "requested=$TARGET_SHA"
             echo "checkout=$checked_out"
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor "$TARGET_SHA" "refs/remotes/origin/$GITHUB_REF_NAME"; then
+            echo "::error::Requested SHA is not in the selected branch history"
+            echo "requested=$TARGET_SHA"
             echo "branch_head=$branch_head"
             exit 1
           fi
-          echo "Validated exact branch-head SHA: $TARGET_SHA"
+
+          echo "Validated exact commit SHA: $TARGET_SHA"
+          echo "Selected branch: $GITHUB_REF_NAME"
+          echo "Current branch head: $branch_head"
 
       - name: Install stable Rust toolchain
         run: |
