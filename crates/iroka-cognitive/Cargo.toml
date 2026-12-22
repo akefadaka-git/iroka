@@ -11,8 +11,8 @@ test-support = ["iroka-kernel/test-support"]
 
 [dependencies]
 iroka-kernel = { path = "../iroka-kernel" }
-rusqlite = { version = "=0.32.1", features = ["bundled"] }
-ed25519-dalek = { version = "=2.1.1", default-features = false, features = ["std"] }
+rusqlite = { version = "=0.41.0", features = ["bundled"] }
+ed25519-dalek = { version = "=3.0.0", default-features = false }
 sha2 = "=0.10.9"
 axum = { version = "0.7", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
