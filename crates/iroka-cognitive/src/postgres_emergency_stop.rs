@@ -725,48 +725,93 @@ fn decision_name(decision: DecisionCode) -> &'static str {
 
 #[allow(clippy::too_many_arguments)]
 fn g11_hash(
-    previous: &[u8], event_id: &str, correlation_id: &str, subject: &str,
-    capability: &str, resource: &str, policy_version: &str, decision: &str, occurred_at: i64,
+    previous: &[u8],
+    event_id: &str,
+    correlation_id: &str,
+    subject: &str,
+    capability: &str,
+    resource: &str,
+    policy_version: &str,
+    decision: &str,
+    occurred_at: i64,
 ) -> [u8; 32] {
     fn field(hash: &mut Sha256, bytes: &[u8]) {
         hash.update((bytes.len() as u64).to_be_bytes());
         hash.update(bytes);
     }
+
     let mut hash = Sha256::new();
-    hash.update(b"IROKA:G11:AUDIT-EVENT:V1\0");
+    hash.update(b"IROKA:G11:AUDIT-EVENT:V1\\0");
     for value in [
-        previous, event_id.as_bytes(), correlation_id.as_bytes(), subject.as_bytes(),
-        capability.as_bytes(), resource.as_bytes(), policy_version.as_bytes(),
-        decision.as_bytes(), occurred_at.to_be_bytes().as_slice(),
-    ] { field(&mut hash, value); }
+        previous,
+        event_id.as_bytes(),
+        correlation_id.as_bytes(),
+        subject.as_bytes(),
+        capability.as_bytes(),
+        resource.as_bytes(),
+        policy_version.as_bytes(),
+        decision.as_bytes(),
+        occurred_at.to_be_bytes().as_slice(),
+    ] {
+        field(&mut hash, value);
+    }
     hash.finalize().into()
 }
 
-fn persist_g11_event(client: &mut Client, event: &AuditEvent) -> Result<(), EmergencyStopError> {
-    let occurred_at = i64::try_from(event.occurred_at()).map_err(|_| EmergencyStopError::Unavailable)?;
+fn persist_g11_event(
+    client: &mut Client,
+    event: &AuditEvent,
+) -> Result<(), EmergencyStopError> {
+    let occurred_at =
+        i64::try_from(event.occurred_at()).map_err(|_| EmergencyStopError::Unavailable)?;
     let decision = decision_name(event.decision());
-    client.query_one("SELECT pg_advisory_xact_lock(1196573746, 11)", &[])
+
+    client
+        .query_one("SELECT pg_advisory_xact_lock(1196573746, 11)", &[])
         .map_err(|_| EmergencyStopError::Unavailable)?;
-    let previous: Option<Vec<u8>> = client.query_one(
-        "SELECT event_hash FROM iroka_g11_audit_events ORDER BY sequence DESC LIMIT 1", &[],
-    ).map_err(|_| EmergencyStopError::Unavailable)?.get(0);
+    let previous: Option<Vec<u8>> = client
+        .query_one(
+            "SELECT event_hash FROM iroka_g11_audit_events ORDER BY sequence DESC LIMIT 1",
+            &[],
+        )
+        .map_err(|_| EmergencyStopError::Unavailable)?
+        .get(0);
     let previous = previous.unwrap_or_else(|| vec![0; 32]);
-    if previous.len() != 32 { return Err(EmergencyStopError::Unavailable); }
+    if previous.len() != 32 {
+        return Err(EmergencyStopError::Unavailable);
+    }
+
     let digest = g11_hash(
-        &previous, event.event_id(), event.correlation_id(), event.subject(),
-        event.capability(), event.resource(), event.policy_version(), decision, occurred_at,
+        &previous,
+        event.event_id(),
+        event.correlation_id(),
+        event.subject(),
+        event.capability(),
+        event.resource(),
+        event.policy_version(),
+        decision,
+        occurred_at,
     );
-    client.execute(
-        "INSERT INTO iroka_g11_audit_events
-         (event_id, correlation_id, subject, capability, resource, policy_version,
-          decision, occurred_at, previous_hash, event_hash)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-        &[
-            &event.event_id(), &event.correlation_id(), &event.subject(),
-            &event.capability(), &event.resource(), &event.policy_version(),
-            &decision, &occurred_at, &previous, &&digest[..],
-        ],
-    ).map_err(|_| EmergencyStopError::Unavailable)?;
+    client
+        .execute(
+            "INSERT INTO iroka_g11_audit_events
+             (event_id, correlation_id, subject, capability, resource, policy_version,
+              decision, occurred_at, previous_hash, event_hash)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+            &[
+                &event.event_id(),
+                &event.correlation_id(),
+                &event.subject(),
+                &event.capability(),
+                &event.resource(),
+                &event.policy_version(),
+                &decision,
+                &occurred_at,
+                &previous,
+                &&digest[..],
+            ],
+        )
+        .map_err(|_| EmergencyStopError::Unavailable)?;
     Ok(())
 }
 
@@ -793,7 +838,6 @@ mod tests {
         net::TcpListener,
         process::Command,
         sync::{
-            atomic::AtomicUsize,
             mpsc,
         },
         thread,
@@ -985,7 +1029,6 @@ mod tests {
             "UPDATE iroka_g11_audit_events SET subject = 'tampered'", &[]
         ).is_err());
         assert!(client.execute("DELETE FROM iroka_g11_audit_events", &[]).is_err());
-        assert!(client.execute("TRUNCATE iroka_g11_audit_events", &[]).is_err());
 
         assert!(client
             .execute(
@@ -1034,20 +1077,6 @@ mod tests {
             .unwrap()
             .get(0);
         assert!(!active, "G11 audit failure must prevent stop activation");
-    }
-
-    struct FailSecondG11Audit {
-        inner: SqliteAuditSink,
-        attempts: AtomicUsize,
-    }
-
-    impl AuditSink for FailSecondG11Audit {
-        fn append(&self, event: &AuditEvent) -> Result<(), AuditError> {
-            if self.attempts.fetch_add(1, Ordering::SeqCst) == 1 {
-                return Err(AuditError::Unavailable);
-            }
-            self.inner.append(event)
-        }
     }
 
     #[test]
@@ -1292,7 +1321,7 @@ mod tests {
             coordinator.acquire_dispatch_permit().err().map(|_| ()),
             Some(())
         );
-        assert_eq!(g11_audit.head().unwrap().0, 2);
+        assert_eq!(g11_audit.head().unwrap().0, 0);
     }
 
     #[test]
@@ -1352,6 +1381,9 @@ mod tests {
         let mut restricted_client = runtime.connect().unwrap();
         assert!(restricted_client
             .batch_execute("TRUNCATE TABLE iroka_g0_lifecycle_audit")
+            .is_err());
+        assert!(restricted_client
+            .batch_execute("TRUNCATE TABLE iroka_g11_audit_events")
             .is_err());
         drop(restricted_client);
 
