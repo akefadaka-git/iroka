@@ -52,6 +52,20 @@ impl<A, G, L, P, C> RuntimeHttpBackend<A, G, L, P, C> {
             clock,
         }
     }
+
+    /// Generic constructor for integration tests; production construction is
+    /// restricted to ProductionRuntimeComposition.
+    #[cfg(feature = "test-support")]
+    pub fn new_for_test(
+        authenticator: Arc<A>,
+        governance: Arc<G>,
+        audit: Arc<L>,
+        expected_audience: impl Into<String>,
+        provider: Arc<P>,
+        clock: Arc<C>,
+    ) -> Self {
+        Self::new(authenticator, governance, audit, expected_audience, provider, clock)
+    }
 }
 
 impl<A, G, L, P, C> CognitiveHttpBackend for RuntimeHttpBackend<A, G, L, P, C>
