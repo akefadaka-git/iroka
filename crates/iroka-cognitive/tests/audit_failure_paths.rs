@@ -153,12 +153,7 @@ fn execute(
 ) -> Result<iroka_cognitive::RuntimeResult, RuntimeError> {
     let auth = Auth;
     let governance = Governance(governance);
-    let runtime = CognitiveRuntime::new_for_test(
-        &auth,
-        &governance,
-        audit,
-        "iroka-app",
-    );
+    let runtime = CognitiveRuntime::new_for_test(&auth, &governance, audit, "iroka-app");
     runtime.run(request, provider, None)
 }
 
@@ -297,12 +292,7 @@ fn audit_store_failure_when_stop_activates_after_acceptance_prevents_dispatch() 
     let governance = StopAfterFirstCheck {
         checks: AtomicUsize::new(0),
     };
-    let runtime = CognitiveRuntime::new_for_test(
-        &auth,
-        &governance,
-        &audit,
-        "iroka-app",
-    );
+    let runtime = CognitiveRuntime::new_for_test(&auth, &governance, &audit, "iroka-app");
 
     assert_eq!(
         runtime.run(&request(), &provider, None),
