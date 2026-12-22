@@ -16,7 +16,9 @@ use native_tls::TlsConnector;
 use postgres::{config::SslMode, Client, Config};
 use postgres_native_tls::MakeTlsConnector;
 
-use crate::{EmergencyStopCoordinator, EmergencyStopError, PrincipalContext, ProviderDispatchPermit};
+use crate::{
+    EmergencyStopCoordinator, EmergencyStopError, PrincipalContext, ProviderDispatchPermit,
+};
 use iroka_kernel::VerifiedPrincipal;
 
 const SCHEMA_VERSION: i32 = 1;
@@ -158,10 +160,14 @@ impl PostgresEmergencyStop {
         };
         append_lifecycle_event(
             &mut client,
-            if active { "activation_already_active" } else { "activation_committed" },
+            if active {
+                "activation_already_active"
+            } else {
+                "activation_committed"
+            },
             actor,
             reason,
-            generation,
+            next_generation,
         )?;
         client
             .batch_execute("COMMIT")
