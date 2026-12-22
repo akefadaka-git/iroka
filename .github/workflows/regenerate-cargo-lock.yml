@@ -1,7 +1,7 @@
-name: Regenerate Rust dependency lockfile
+name: Generate Rust dependency lockfile artifact
 
+# Generates a reviewable lockfile artifact; never writes repository contents.
 on:
-  workflow_dispatch:
   push:
     branches:
       - feat/iroka-cognitive-runtime
@@ -11,35 +11,40 @@ on:
       - ".github/workflows/regenerate-cargo-lock.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: iroka-cargo-lock-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  regenerate:
+  generate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Checkout exact triggering revision
-        uses: actions/checkout@v4
+      - name: Checkout triggering revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          persist-credentials: false
+
       - name: Install stable Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Regenerate workspace lockfile
-        run: cargo generate-lockfile
-      - name: Validate locked dependency graph
-        run: cargo metadata --all-features --locked --format-version 1 > /tmp/iroka-metadata.json
-      - name: Commit lockfile when changed
         run: |
-          if git diff --quiet -- Cargo.lock; then
-            echo "Cargo.lock is already current."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.lock
-          git commit -m "build: regenerate Cargo.lock from workspace manifests"
-          git push origin HEAD:${GITHUB_REF_NAME}
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Generate lockfile
+        run: cargo generate-lockfile
+
+      - name: Validate resolved dependency graph
+        run: cargo metadata --all-features --locked --format-version 1 > /tmp/iroka-metadata.json
+
+      - name: Publish lockfile for separate review and commit
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iroka-cargo-lockfile
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
