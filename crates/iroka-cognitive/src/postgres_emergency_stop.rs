@@ -6,8 +6,8 @@
 //! stopped when its database session disappeared.
 
 use std::{
-    str::FromStr,
     ops::{Deref, DerefMut},
+    str::FromStr,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Condvar, Mutex,
@@ -1233,10 +1233,10 @@ mod tests {
             2,
             Duration::from_millis(150),
         ).unwrap();
-        let first = pool.checkout().unwrap();
-        let second = pool.checkout().unwrap();
+        let first = pool.checkout(false).unwrap();
+        let second = pool.checkout(false).unwrap();
         assert_eq!(pool.state.lock().unwrap().total, 2);
-        assert!(pool.checkout().is_err());
+        assert!(pool.checkout(false).is_err());
         assert_eq!(pool.state.lock().unwrap().total, 2);
         drop(first);
         drop(second);
@@ -2003,6 +2003,7 @@ mod tests {
         };
         let coordinator = PostgresEmergencyStop::from_database_url(
             &url,
+            Arc::new(SqliteAuditSink::open_in_memory().unwrap()),
             Duration::from_millis(500),
             Duration::from_millis(500),
         )
