@@ -16,6 +16,8 @@ G0 requires one durable coordination domain shared by every runtime instance. Po
 
 ## Required data model
 
+The migration must create a singleton coordinator-state row and append-only lifecycle audit table. The production coordinator must also receive an explicit thread-safe G11 `AuditSink`; activation, drain outcomes, orphan detection and coordinator-unavailable conditions are appended to its hash chain. A G11 audit failure before activation prevents the state transition. The G0 PostgreSQL activation event is committed atomically with `active = true`.
+
 The migration must create a singleton coordinator-state row with:
 
 - stable singleton key and schema version;
@@ -55,11 +57,12 @@ No claim is made that PostgreSQL can cancel a provider-side operation. Cancellat
 
 - Use verified TLS; reject invalid certificates and hostname mismatch.
 - Keep credentials in the deployment secret manager; never commit them.
+- Grant the runtime role only the coordinator state/permit privileges and `SELECT, INSERT` on `iroka_g0_lifecycle_audit`; do not grant UPDATE, DELETE, TRUNCATE, ownership, or migration DDL privileges. The G0 audit trigger rejects UPDATE/DELETE, and PUBLIC is revoked from UPDATE/DELETE/TRUNCATE.
 - Use a dedicated database role with only the required table/sequence privileges.
 - Keep schema changes migration-controlled and reviewed.
 - Monitor coordinator latency, connection failures, active stop state, outstanding dispatch permits, drain duration, and uncertain outcomes.
 - Backups and point-in-time recovery must preserve the stop row. Restore procedures must default to active until authoritative state is reconciled.
-- All activation/deactivation operations and rejected/unavailable admissions must be auditable.
+- Activation requests/commits, drain completion/timeouts, orphan detection and coordinator-unavailable conditions must be auditable in G11; committed activation/drain/orphan facts are also recorded in the append-only G0 PostgreSQL ledger. Any future deactivation/reconciliation must be separately authorized and emit G0 and G11 events.
 
 ## Acceptance evidence required before G0 production readiness
 
