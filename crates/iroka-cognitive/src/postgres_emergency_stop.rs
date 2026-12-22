@@ -1963,7 +1963,7 @@ mod tests {
 
     #[test]
     fn orphan_reconciliation_denial_is_atomically_recorded_in_g0_and_g11() {
-        let Some((coordinator, config)) = test_coordinator() else {
+        let Some((coordinator, _config)) = test_coordinator() else {
             eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
             return;
         };
