@@ -7,9 +7,10 @@
 
 use std::{
     str::FromStr,
+    ops::{Deref, DerefMut},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, Condvar, Mutex,
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -39,11 +40,134 @@ pub const POSTGRES_EMERGENCY_STOP_MIGRATION: &str = concat!(
 
 #[derive(Clone)]
 pub struct PostgresEmergencyStop {
+    pool: Arc<PostgresConnectionPool>,
+    drain_timeout: Duration,
+    audit_sink: Arc<dyn AuditSink + Send + Sync>,
+}
+
+struct PoolState {
+    idle: Vec<Client>,
+    total: usize,
+}
+
+/// A small bounded pool with a strict checkout deadline. Connections are
+/// discarded rather than returned when transaction cleanup fails.
+struct PostgresConnectionPool {
     config: Config,
     tls: TlsConnector,
     connect_timeout: Duration,
-    drain_timeout: Duration,
-    audit_sink: Arc<dyn AuditSink + Send + Sync>,
+    max_size: usize,
+    checkout_timeout: Duration,
+    state: Mutex<PoolState>,
+    available: Condvar,
+}
+
+struct PooledClient {
+    client: Option<Client>,
+    pool: Arc<PostgresConnectionPool>,
+}
+
+impl Deref for PooledClient {
+    type Target = Client;
+
+    fn deref(&self) -> &Self::Target {
+        self.client.as_ref().expect("pooled client is present")
+    }
+}
+
+impl DerefMut for PooledClient {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.client.as_mut().expect("pooled client is present")
+    }
+}
+
+impl Drop for PooledClient {
+    fn drop(&mut self) {
+        let Some(mut client) = self.client.take() else {
+            return;
+        };
+        let reusable = client.batch_execute("ROLLBACK").is_ok();
+        let Ok(mut state) = self.pool.state.lock() else {
+            return;
+        };
+        if reusable {
+            state.idle.push(client);
+        } else {
+            state.total = state.total.saturating_sub(1);
+        }
+        self.pool.available.notify_one();
+    }
+}
+
+impl PostgresConnectionPool {
+    fn new(
+        config: Config,
+        tls: TlsConnector,
+        connect_timeout: Duration,
+        max_size: usize,
+        checkout_timeout: Duration,
+    ) -> Result<Arc<Self>, EmergencyStopError> {
+        if connect_timeout.is_zero() || checkout_timeout.is_zero() || max_size == 0 {
+            return Err(EmergencyStopError::Unavailable);
+        }
+        Ok(Arc::new(Self {
+            config,
+            tls,
+            connect_timeout,
+            max_size,
+            checkout_timeout,
+            state: Mutex::new(PoolState { idle: Vec::new(), total: 0 }),
+            available: Condvar::new(),
+        }))
+    }
+
+    fn create_connection(&self) -> Result<Client, EmergencyStopError> {
+        let mut config = self.config.clone();
+        config.connect_timeout(self.connect_timeout);
+        let connector = MakeTlsConnector::new(self.tls.clone());
+        let mut client = config
+            .connect(connector)
+            .map_err(|_| EmergencyStopError::Unavailable)?;
+        client
+            .batch_execute(STATEMENT_TIMEOUT)
+            .map_err(|_| EmergencyStopError::Unavailable)?;
+        Ok(client)
+    }
+
+    fn checkout(self: &Arc<Self>) -> Result<PooledClient, EmergencyStopError> {
+        let deadline = Instant::now() + self.checkout_timeout;
+        loop {
+            let mut state = self.state.lock().map_err(|_| EmergencyStopError::Unavailable)?;
+            if let Some(client) = state.idle.pop() {
+                return Ok(PooledClient { client: Some(client), pool: Arc::clone(self) });
+            }
+            if state.total < self.max_size {
+                state.total += 1;
+                drop(state);
+                return match self.create_connection() {
+                    Ok(client) => Ok(PooledClient { client: Some(client), pool: Arc::clone(self) }),
+                    Err(error) => {
+                        if let Ok(mut state) = self.state.lock() {
+                            state.total = state.total.saturating_sub(1);
+                            self.available.notify_one();
+                        }
+                        Err(error)
+                    }
+                };
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(EmergencyStopError::Unavailable);
+            }
+            let (next_state, timeout) = self.available
+                .wait_timeout(state, remaining)
+                .map_err(|_| EmergencyStopError::Unavailable)?;
+            state = next_state;
+            if timeout.timed_out() && state.idle.is_empty() && state.total >= self.max_size {
+                return Err(EmergencyStopError::Unavailable);
+            }
+        }
+    }
 }
 
 impl PostgresEmergencyStop {
@@ -92,13 +216,14 @@ impl PostgresEmergencyStop {
         let tls = TlsConnector::builder()
             .build()
             .map_err(|_| EmergencyStopError::Unavailable)?;
-        Ok(Self {
+        let pool = PostgresConnectionPool::new(
             config,
             tls,
             connect_timeout,
-            drain_timeout,
-            audit_sink,
-        })
+            8,
+            connect_timeout,
+        )?;
+        Ok(Self { pool, drain_timeout, audit_sink })
     }
 
     fn append_g11_event(
@@ -165,17 +290,8 @@ impl PostgresEmergencyStop {
         );
     }
 
-    fn connect(&self) -> Result<Client, EmergencyStopError> {
-        let mut config = self.config.clone();
-        config.connect_timeout(self.connect_timeout);
-        let connector = MakeTlsConnector::new(self.tls.clone());
-        let mut client = config
-            .connect(connector)
-            .map_err(|_| EmergencyStopError::Unavailable)?;
-        client
-            .batch_execute(STATEMENT_TIMEOUT)
-            .map_err(|_| EmergencyStopError::Unavailable)?;
-        Ok(client)
+    fn connect(&self) -> Result<PooledClient, EmergencyStopError> {
+        self.pool.checkout()
     }
 
     /// Activate the durable stop using an authenticated Kernel principal.
@@ -392,7 +508,7 @@ impl PostgresEmergencyStop {
 }
 
 struct PostgresDispatchPermit {
-    client: Option<Client>,
+    client: Option<PooledClient>,
     permit_id: String,
 }
 
@@ -908,9 +1024,13 @@ mod tests {
             .dbname("tls-probe")
             .ssl_mode(SslMode::Require);
         PostgresEmergencyStop {
-            config,
-            tls,
-            connect_timeout: Duration::from_secs(2),
+            pool: PostgresConnectionPool::new(
+                config,
+                tls,
+                Duration::from_secs(2),
+                1,
+                Duration::from_secs(2),
+            ).unwrap(),
             drain_timeout: Duration::from_secs(1),
             audit_sink: Arc::new(SqliteAuditSink::open_in_memory().unwrap()),
         }
@@ -954,6 +1074,54 @@ mod tests {
                 &[],
             )
             .expect("test stop deactivation");
+    }
+
+    #[test]
+    fn bounded_pool_exhaustion_times_out_without_creating_an_extra_connection() {
+        let Some((_fixture, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        let tls = TlsConnector::builder().build().unwrap();
+        let pool = PostgresConnectionPool::new(
+            config,
+            tls,
+            Duration::from_secs(2),
+            1,
+            Duration::from_millis(120),
+        ).unwrap();
+        let first = pool.checkout().unwrap();
+        let started = Instant::now();
+        assert!(pool.checkout().is_err(), "a full pool must fail closed at its checkout deadline");
+        let elapsed = started.elapsed();
+        assert!(elapsed >= Duration::from_millis(100), "checkout must wait for the configured bound");
+        assert!(elapsed < Duration::from_millis(700), "checkout must not exceed a bounded scheduling allowance");
+        drop(first);
+        assert!(pool.checkout().is_ok(), "a released slot must become reusable");
+    }
+
+    #[test]
+    fn pool_never_exceeds_its_configured_connection_limit() {
+        let Some((_fixture, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        let tls = TlsConnector::builder().build().unwrap();
+        let pool = PostgresConnectionPool::new(
+            config,
+            tls,
+            Duration::from_secs(2),
+            2,
+            Duration::from_millis(150),
+        ).unwrap();
+        let first = pool.checkout().unwrap();
+        let second = pool.checkout().unwrap();
+        assert_eq!(pool.state.lock().unwrap().total, 2);
+        assert!(pool.checkout().is_err());
+        assert_eq!(pool.state.lock().unwrap().total, 2);
+        drop(first);
+        drop(second);
+        assert_eq!(pool.state.lock().unwrap().idle.len(), 2);
     }
 
     #[test]
