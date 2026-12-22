@@ -1425,6 +1425,42 @@ mod tests {
     }
 
     #[test]
+    fn direct_runtime_unicode_resource_limits_match_openapi_code_points_and_byte_budget() {
+        let auth = TestAuthenticator;
+        let governance = TestGovernance { outcome: GovernanceOutcome::Allow };
+        let audit = TestAudit::default();
+        let runtime = CognitiveRuntime {
+            authenticator: &auth,
+            governance: &governance,
+            audit: &audit,
+            expected_audience: "iroka-app",
+        };
+        let provider = TestProvider {
+            kind: ProviderKind::Local,
+            calls: std::cell::Cell::new(0),
+        };
+
+        let mut amharic_boundary = request(DataClassification::Public);
+        amharic_boundary.resource = "ሀ".repeat(512);
+        assert!(runtime.run(&amharic_boundary, &provider, None).is_ok());
+
+        let mut over_codepoint_limit = request(DataClassification::Public);
+        over_codepoint_limit.resource = "ሀ".repeat(513);
+        assert_eq!(
+            runtime.run(&over_codepoint_limit, &provider, None),
+            Err(RuntimeError::MalformedRequest)
+        );
+
+        let mut prompt_byte_overflow = request(DataClassification::Public);
+        prompt_byte_overflow.prompt = "🌿".repeat(8_192);
+        assert_eq!(
+            runtime.run(&prompt_byte_overflow, &provider, None),
+            Err(RuntimeError::MalformedRequest)
+        );
+        assert_eq!(provider.calls.get(), 1, "only the accepted Amharic request may reach the provider");
+    }
+
+    #[test]
     fn rejects_oversized_direct_runtime_identifiers_before_authentication() {
         let auth = TestAuthenticator;
         let governance = TestGovernance {
