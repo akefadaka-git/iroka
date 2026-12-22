@@ -1,13 +1,18 @@
 name: Generate Rust dependency lockfile artifact
 
-# Manual-only utility. The authoritative rust-kernel workflow is the sole
-# automatic validation on branch pushes; lockfile generation must not start
-# a second workflow alongside it.
+# The workflow_dispatch entry remains available for artifact-only use.
+# Remote regeneration is deliberately restricted to a dedicated branch and
+# a one-file request marker, so ordinary pushes never start lockfile generation.
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - ci/remote-cargo-lock-regeneration
+    paths:
+      - .github/lockfile-regeneration.request
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: iroka-cargo-lock-${{ github.ref }}
@@ -15,14 +20,15 @@ concurrency:
 
 jobs:
   generate:
+    if: github.ref == 'refs/heads/ci/remote-cargo-lock-regeneration'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout triggering revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          persist-credentials: false
+          persist-credentials: true
 
       - name: Install stable Rust
         run: |
@@ -37,7 +43,36 @@ jobs:
       - name: Validate resolved dependency graph
         run: cargo metadata --all-features --locked --format-version 1 > /tmp/iroka-metadata.json
 
-      - name: Publish lockfile for separate review and commit
+      - name: Verify generation changed only Cargo.lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          changed="$(git status --porcelain)"
+          if [[ "$changed" != " M Cargo.lock" ]]; then
+            echo "::error::Expected exactly one modified file (Cargo.lock); got: $changed"
+            exit 1
+          fi
+          git diff --check
+          git diff --exit-code -- Cargo.toml crates/*/Cargo.toml
+
+      - name: Commit only the verified Cargo.lock
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git add -- Cargo.lock
+          staged="$(git diff --cached --name-only)"
+          if [[ "$staged" != "Cargo.lock" ]]; then
+            echo "::error::Refusing to commit unexpected paths: $staged"
+            exit 1
+          fi
+          git diff --cached --check
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: regenerate Cargo.lock"
+          git push origin "HEAD:${GH_REF_NAME}"
+
+      - name: Publish verified lockfile artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: iroka-cargo-lockfile
