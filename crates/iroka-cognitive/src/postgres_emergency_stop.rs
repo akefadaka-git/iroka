@@ -1291,8 +1291,8 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
     use iroka_kernel::{
         sign_genesis, validate_embedded_baseline, verify_genesis_with_trust_roots, Attestation,
-        Genesis, OwnerApprovalPayload, SignedOwnerApproval, SqliteSecurityStore, TrustedOwnerKey,
-        TrustRoot, TrustRootSet,
+        Genesis, OwnerApprovalPayload, SignedOwnerApproval, SqliteSecurityStore, TrustRoot,
+        TrustRootSet, TrustedOwnerKey,
     };
     use native_tls::{Certificate, Identity, TlsAcceptor};
 
@@ -1498,12 +1498,7 @@ mod tests {
         };
 
         let approval = approval_for("permit:one");
-        assert!(authorizer.authorize(
-            &actor,
-            "permit:one",
-            Some(&approval),
-            1_200,
-        ));
+        assert!(authorizer.authorize(&actor, "permit:one", Some(&approval), 1_200,));
         assert!(
             !authorizer.authorize(&actor, "permit:one", Some(&approval), 1_200),
             "the same approval ID must not authorize a replay"
@@ -1511,12 +1506,7 @@ mod tests {
 
         let wrong_resource_approval = approval_for("permit:two");
         assert!(
-            !authorizer.authorize(
-                &actor,
-                "permit:one",
-                Some(&wrong_resource_approval),
-                1_200,
-            ),
+            !authorizer.authorize(&actor, "permit:one", Some(&wrong_resource_approval), 1_200,),
             "an approval for a different permit resource must be rejected"
         );
         assert!(
