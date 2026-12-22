@@ -163,6 +163,23 @@ impl PostgresEmergencyStop {
         }
     }
 
+    fn has_orphaned_permits(&self, client: &mut Client) -> Result<bool, EmergencyStopError> {
+        let row = client
+            .query_one(
+                "SELECT EXISTS (
+                    SELECT 1
+                    FROM iroka_g0_dispatch_permits p
+                    LEFT JOIN pg_stat_activity a
+                      ON a.pid = p.backend_pid
+                     AND a.backend_start::text = p.backend_start
+                    WHERE a.pid IS NULL
+                 )",
+                &[],
+            )
+            .map_err(|_| EmergencyStopError::Unavailable)?;
+        Ok(row.get(0))
+    }
+
     fn cleanup_permit(&self, permit_id: &str) -> Result<(), EmergencyStopError> {
         let mut client = self.connect()?;
         client
@@ -220,6 +237,9 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
         if schema_version != SCHEMA_VERSION {
             return Err(EmergencyStopError::Unavailable);
         }
+        if !active && self.has_orphaned_permits(&mut client)? {
+            return Err(EmergencyStopError::Unavailable);
+        }
         Ok(active)
     }
 
@@ -252,13 +272,28 @@ impl EmergencyStopCoordinator for PostgresEmergencyStop {
             let _ = client.batch_execute("ROLLBACK");
             return Err(EmergencyStopError::Active);
         }
+        if self.has_orphaned_permits(&mut client)? {
+            let _ = client.batch_execute("ROLLBACK");
+            return Err(EmergencyStopError::Unavailable);
+        }
 
+        let backend = client
+            .query_one(
+                "SELECT pid, backend_start::text
+                 FROM pg_stat_activity
+                 WHERE pid = pg_backend_pid()",
+                &[],
+            )
+            .map_err(|_| EmergencyStopError::Unavailable)?;
+        let backend_pid: i32 = backend.get(0);
+        let backend_start: String = backend.get(1);
         let permit_id = new_permit_id();
         if client
             .execute(
-                "INSERT INTO iroka_g0_dispatch_permits (permit_id, fencing_generation, admitted_at)
-                 VALUES ($1, $2, clock_timestamp())",
-                &[&permit_id, &generation],
+                "INSERT INTO iroka_g0_dispatch_permits
+                    (permit_id, fencing_generation, admitted_at, backend_pid, backend_start)
+                 VALUES ($1, $2, clock_timestamp(), $3, $4)",
+                &[&permit_id, &generation, &backend_pid, &backend_start],
             )
             .is_err()
         {
@@ -465,16 +500,21 @@ mod tests {
         let mut client = config.connect(NoTls).unwrap();
         client
             .execute(
-                "INSERT INTO iroka_g0_dispatch_permits (permit_id, fencing_generation, admitted_at)
-                 VALUES ('orphaned-test-permit', 0, clock_timestamp())",
+                "INSERT INTO iroka_g0_dispatch_permits
+                    (permit_id, fencing_generation, admitted_at, backend_pid, backend_start)
+                 VALUES ('orphaned-test-permit', 0, clock_timestamp(), -1, 'orphaned-session')",
                 &[],
             )
             .unwrap();
+        assert_eq!(coordinator.is_active(), Err(EmergencyStopError::Unavailable));
+        assert_eq!(
+            coordinator.acquire_dispatch_permit().err().map(|_| ()),
+            Some(())
+        );
         assert_eq!(
             coordinator.activate("test-owner", "orphan record test"),
             Err(EmergencyStopError::Unavailable)
         );
-        assert_eq!(coordinator.is_active(), Ok(true));
         client
             .execute(
                 "DELETE FROM iroka_g0_dispatch_permits WHERE permit_id = 'orphaned-test-permit'",
@@ -482,6 +522,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(coordinator.activate("test-owner", "reconciled"), Ok(1));
+        assert_eq!(coordinator.is_active(), Ok(true));
     }
 
     #[test]

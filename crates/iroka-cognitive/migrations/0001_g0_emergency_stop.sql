@@ -18,7 +18,9 @@ ON CONFLICT (singleton_key) DO NOTHING;
 CREATE TABLE IF NOT EXISTS iroka_g0_dispatch_permits (
     permit_id TEXT PRIMARY KEY,
     fencing_generation BIGINT NOT NULL CHECK (fencing_generation >= 0),
-    admitted_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    admitted_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    backend_pid INTEGER NOT NULL,
+    backend_start TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS iroka_g0_dispatch_permits_generation_idx
