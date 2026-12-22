@@ -16,7 +16,7 @@ use native_tls::TlsConnector;
 use postgres::{config::SslMode, Client, Config};
 use postgres_native_tls::MakeTlsConnector;
 
-use crate::{EmergencyStopCoordinator, EmergencyStopError, ProviderDispatchPermit};
+use crate::{EmergencyStopCoordinator, EmergencyStopError, PrincipalContext, ProviderDispatchPermit};
 use iroka_kernel::VerifiedPrincipal;
 
 const SCHEMA_VERSION: i32 = 1;
