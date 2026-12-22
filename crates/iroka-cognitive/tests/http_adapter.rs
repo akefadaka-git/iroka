@@ -116,7 +116,7 @@ fn backend(
         kind,
         calls: AtomicU32::new(0),
     });
-    let backend = RuntimeHttpBackend::new(
+    let backend = RuntimeHttpBackend::new_for_test(
         Arc::new(Auth),
         Arc::new(Governance(outcome)),
         Arc::new(Audit),
