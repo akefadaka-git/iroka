@@ -90,7 +90,7 @@ impl AdapterInvocation {
                         }
                     }
                     _ => {
-                        if error_code.as_ref().is_none_or(|code| code.trim().is_empty()) {
+                        if error_code.as_ref().map_or(true, |code| code.trim().is_empty()) {
                             return Err(ResultV2ValidationError::MissingAdapterErrorCode);
                         }
                     }
@@ -151,7 +151,7 @@ pub enum ResultV2ValidationError {
 mod tests {
     use super::*;
     use crate::{
-        Answer, EpistemicStatus, ModelAttribution, ResourceUsage, TerminationReason,
+        Answer, ModelAttribution, ResourceUsage, TerminationReason,
         Verification, VerificationStatus,
     };
 
