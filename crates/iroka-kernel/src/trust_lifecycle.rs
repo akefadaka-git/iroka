@@ -214,7 +214,7 @@ pub fn verify_and_install_trust_bundle_with_roots(
 /// anti-rollback persistence complete before the active snapshot is replaced.
 pub struct TrustSnapshotManager {
     // Serialize verification, durable anti-rollback persistence and publication
-    // as one manager operation. The database high-water mark and active snapshot
+    // as one manager operation. The durable high-water mark and active snapshot
     // must never be published in different orders.
     installation: Mutex<()>,
     current: RwLock<Arc<TrustStore>>,
