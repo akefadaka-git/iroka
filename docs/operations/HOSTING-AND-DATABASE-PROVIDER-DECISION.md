@@ -13,7 +13,7 @@ This record deliberately separates two decisions that must not be conflated:
 
 | Concern | Current disposition | Confidence | Operational status |
 |---|---|---:|---|
-| Transactional database provider | **Neon PostgreSQL is the selected/intended provider in project records.** | High for recorded intent; not proof of a live production database | Existing Neon project was found, but its discovered branches were archived. No production connection was verified. |
+| Transactional database provider | **Neon PostgreSQL — Owner-ratified intended provider.** | High for the architectural choice; not proof of a live production database | Existing Neon project was found, but its discovered branches were archived. No production connection was verified. |
 | Application/runtime hosting | **No provider selected.** | High | No approved application host, production service, deployment target, or host-specific release configuration was established by this review. |
 
 **Binding interpretation:** Neon is the database-provider decision recorded by the project. The application host remains an open Owner decision. A Neon database selection does not imply that the application runs on Neon, nor does it select Render, Fly.io, Railway, Vercel, a VPS, Plesk, or any other compute provider.
