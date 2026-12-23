@@ -11,6 +11,8 @@ use crate::security_store::{
 };
 
 /// Internal contract for single-node and shared-database security adapters.
+/// Revocation lookups are inherited from `RevocationChecker` so every adapter
+/// must implement credential and key revocation checks as part of this boundary.
 pub(crate) trait SecurityStore: RevocationChecker + Send + Sync {
     fn install_trust_bundle(
         &self,
