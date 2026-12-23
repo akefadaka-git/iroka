@@ -9,7 +9,8 @@ use std::str::FromStr;
 use std::sync::Mutex;
 
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode, SslVersion};
-use postgres::{Client, Config, SslMode};
+use postgres::config::SslMode;
+use postgres::{Client, Config};
 use postgres_openssl::MakeTlsConnector;
 
 use crate::identity_crypto::{RevocationChecker, RevocationError};
