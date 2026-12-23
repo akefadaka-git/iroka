@@ -26,7 +26,7 @@ pub const D1_NETWORK_ID: &str = "inga.synthetic.weighted-mean.v1";
 pub const INGA_SOURCE_COMMIT: &str =
     "80ac0530bbe44065c7ab6a18d745f8dbd7f61e49";
 pub const INGA_BUILD_DIGEST: &str =
-    "git-commit-sha1:80ac0530bbe44065c7ab6a18d745f8dbd7f61e49";
+    "git-blob-sha1:01c9875e523b8ab740fd9e5d48f42eb324d8228b";
 pub const CIRCUIT_MANIFEST_BLOB: &str =
     "git-blob-sha1:c4251e43a5575870b3114b7eed01dc14b5a83d82";
 const MAX_REQUEST_BYTES: usize = 1024;
