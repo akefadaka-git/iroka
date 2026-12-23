@@ -13,6 +13,7 @@ mod identity_crypto;
 mod igacms;
 mod owner_approval;
 mod policy;
+mod persistence;
 mod request;
 mod security_store;
 mod service;
