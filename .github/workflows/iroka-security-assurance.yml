@@ -1,12 +1,11 @@
 name: IROKA exact-SHA security assurance
 
 on:
-  workflow_dispatch:
-    inputs:
-      target_sha:
-        description: "Full 40-character commit SHA to scan (must be in this branch history)"
-        required: true
-        type: string
+  push:
+    branches:
+      - security/iroka-exact-sha-assurance
+    paths:
+      - .github/workflows/iroka-security-assurance.yml
 
 permissions:
   contents: read
