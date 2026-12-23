@@ -106,14 +106,16 @@ impl PostgresSecurityStore {
             .query_one(
                 "SELECT has_schema_privilege(current_user, $1, 'USAGE'),
                         has_schema_privilege(current_user, $1, 'CREATE'),
+                        has_database_privilege(current_user, current_database(), 'CREATE'),
                         has_database_privilege(current_user, current_database(), 'TEMP')",
                 &[&schema],
             )
             .map_err(|_| SecurityStoreError::Unavailable)?;
         let can_use: bool = privileges.get(0);
         let can_create: bool = privileges.get(1);
-        let can_temp: bool = privileges.get(2);
-        if !can_use || can_create || can_temp {
+        let can_create_schema: bool = privileges.get(2);
+        let can_temp: bool = privileges.get(3);
+        if !can_use || can_create || can_create_schema || can_temp {
             return Err(SecurityStoreError::Unavailable);
         }
         let required_tables = [
