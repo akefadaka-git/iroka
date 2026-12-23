@@ -5,6 +5,7 @@ on:
     branches: [feat/igacms-a3-implementation, feat/control-plane-postgres-adapter, feat/security-store-verifier-lifecycle, feat/security-store-postgres-adapter, feat/security-store-postgres-hardening]
     paths:
       - "Cargo.toml"
+      - "Cargo.lock"
       - "crates/**"
       - "docs/constitutional/IGACMS-A3-IMPLEMENTATION-RECORD.md"
       - "docs/testing/POSTGRES-INTEGRATION.md"
@@ -93,3 +94,15 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
+
+      - name: Upload resolved Cargo lockfile
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iroka-cargo-lockfile
+          path: Cargo.lock
+          if-no-files-found: error
+
+      - name: Stop PostgreSQL container
+        if: always()
+        run: docker rm -f iroka-postgres || true
