@@ -608,8 +608,8 @@ fn postgres_approval_receipt_rejects_invalid_time_window() {
     );
 
     let mut overflowing = receipt("approval:overflowing-window", "owner-key");
-    overflowing.issued_at = i64::MIN;
-    overflowing.expires_at = i64::MAX;
+    overflowing.issued_at = 0;
+    overflowing.expires_at = u64::MAX;
     overflowing.consumed_at = 0;
     assert_eq!(
         harness.store().consume_approval(overflowing),
