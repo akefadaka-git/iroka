@@ -48,9 +48,13 @@ pub use owner_approval::{
     OwnerApprovalError, OwnerApprovalPayload, OwnerApprovalVerifier, OwnerSecurityAction,
     OwnerSecurityCommandPayload, SignedOwnerApproval, SignedOwnerSecurityCommand, TrustedOwnerKey,
 };
+pub use persistence::SecurityStore;
 pub use policy::{Policy, RiskLevel};
 pub use request::AuthorizationRequest;
-pub use security_store::{SecurityStoreError, SqliteSecurityStore};
+pub use security_store::{
+    ApprovalConsumptionError, ApprovalReceipt, RevocationTarget, SecurityStoreError,
+    SqliteSecurityStore,
+};
 pub use service::authorize_authenticated_with_owner_approval;
 #[cfg(test)]
 pub(crate) use service::{authorize, authorize_authenticated};
