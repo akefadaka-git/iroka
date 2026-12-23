@@ -31,7 +31,7 @@ jobs:
       - name: Apply canonical Rust formatting
         run: cargo fmt --all
 
-      - name: Remove temporary lock-generation workflow step
+      - name: Remove temporary lock-generation workflow step from working tree
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -39,18 +39,16 @@ jobs:
           text = path.read_text()
           start = text.index("      - name: Resolve PostgreSQL feature dependencies and compile adapter\n")
           end = text.index("      - name: Check formatting\n", start)
-          text = text[:start] + text[end:]
-          path.write_text(text)
+          path.write_text(text[:start] + text[end:])
           PY
 
-      - name: Commit only reconciled Step 4 files
+      - name: Commit reconciled source and lockfile
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.lock crates/iroka-kernel/src/postgres_security_store.rs crates/iroka-kernel/tests/postgres_security_store.rs .github/workflows/rust-kernel.yml
-          git rm .github/workflows/step4-reconcile.yml
+          git add Cargo.lock crates/iroka-kernel/src/postgres_security_store.rs crates/iroka-kernel/tests/postgres_security_store.rs
           git commit -m "Reconcile PostgreSQL security store lock and formatting"
           git push origin HEAD:feat/security-store-postgres-adapter
           gh api --method POST repos/akefadaka-git/iroka/actions/workflows/rust-kernel.yml/dispatches -f ref=feat/security-store-postgres-adapter
