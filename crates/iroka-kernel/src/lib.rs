@@ -12,8 +12,8 @@ mod identity;
 mod identity_crypto;
 mod igacms;
 mod owner_approval;
-mod policy;
 mod persistence;
+mod policy;
 mod request;
 mod security_store;
 mod service;
@@ -345,6 +345,7 @@ mod tests {
         assert_eq!(d.code(), DecisionCode::Escalate);
         assert_eq!(d.reason(), DecisionReason::AuditUnavailable);
     }
+
     #[test]
     fn production_pipeline_requires_and_consumes_signed_owner_approval() {
         use ed25519_dalek::{Signer, SigningKey};
