@@ -301,17 +301,3 @@ Ratifying D1 and completing this analysis do not authorize infrastructure provis
 | Production changes performed for this record | NONE |
 
 Next step: obtain Owner acceptance of the persistence contract, then define the runnable service/API contract and Neon region/topology evidence. Only after those inputs exist should a host scorecard be populated and a separate host decision proposed.
-
-## 7. Current status
-
-| Item | Status |
-|---|---|
-| Neon as intended database provider | RECORDED — Owner ratification and operational verification pending |
-| Application hosting provider | OPEN — not selected |
-| Current SQLite/PostgreSQL boundary | UNRESOLVED |
-| Neon production branch/database readiness | UNVERIFIED; discovered branches archived |
-| Application deployment target | NOT ESTABLISHED |
-| Production provisioning/deployment authorization | NOT GRANTED |
-| Production changes performed for this record | NONE |
-
-**Next step:** complete the A2 persistence-boundary and host-options reconciliation, then obtain explicit Owner decisions. No infrastructure work is part of this record.
