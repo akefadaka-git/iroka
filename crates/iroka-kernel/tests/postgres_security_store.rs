@@ -8,28 +8,65 @@ use iroka_kernel::{
     ApprovalConsumptionError, ApprovalReceipt, PostgresSecurityStore, RevocationChecker,
     RevocationTarget, SecurityStore, SecurityStoreError,
 };
-use postgres::{Client, NoTls};
+use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode, SslVersion};
+use postgres::{Client, Config, SslMode};
+use postgres_openssl::MakeTlsConnector;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+fn tls_client(database_url: &str, ca_certificate: &Path) -> Result<Client, postgres::Error> {
+    let mut builder = SslConnector::builder(SslMethod::tls()).expect("create TLS connector");
+    builder.set_ca_file(ca_certificate).expect("load trusted CA");
+    builder.set_verify(SslVerifyMode::PEER);
+    builder.set_min_proto_version(Some(SslVersion::TLS1_2)).expect("require TLS 1.2+");
+    let mut tls = MakeTlsConnector::new(builder.build());
+    tls.set_callback(|configuration, _domain| {
+        configuration.set_verify(SslVerifyMode::PEER);
+        configuration.set_verify_hostname(true);
+        configuration.set_use_server_name_indication(true);
+        Ok(())
+    });
+    let mut config = Config::from_str(database_url).expect("parse test database URL");
+    config.ssl_mode(SslMode::Require);
+    config.connect(tls)
+}
 
 struct Harness {
     store: Option<PostgresSecurityStore>,
     database_url: String,
+    admin_database_url: String,
+    ca_certificate: PathBuf,
     schema: String,
 }
 
 impl Harness {
     fn new() -> Self {
         let database_url = std::env::var("IROKA_TEST_DATABASE_URL")
-            .expect("IROKA_TEST_DATABASE_URL must point to the disposable CI PostgreSQL database");
+            .expect("IROKA_TEST_DATABASE_URL must point to the least-privilege CI PostgreSQL role");
+        let admin_database_url = std::env::var("IROKA_TEST_ADMIN_DATABASE_URL")
+            .expect("IROKA_TEST_ADMIN_DATABASE_URL must point to the disposable CI PostgreSQL owner");
+        let ca_certificate = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT")
+            .expect("IROKA_TEST_CA_CERT must point to the CI PostgreSQL CA certificate"));
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock must be after UNIX epoch")
             .as_nanos();
         let schema = format!("test_{}_{}", std::process::id(), nonce);
-        let store = PostgresSecurityStore::connect_with_schema(&database_url, &schema)
-            .expect("create isolated PostgreSQL test schema");
+        PostgresSecurityStore::initialize_schema(&admin_database_url, &schema, &ca_certificate)
+            .expect("initialize isolated PostgreSQL test schema");
+        let mut admin = tls_client(&admin_database_url, &ca_certificate)
+            .expect("connect migration role with verified TLS");
+        admin.batch_execute(&format!(
+            "GRANT USAGE ON SCHEMA {schema} TO iroka_runtime; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} TO iroka_runtime;"
+        )).expect("grant runtime DML privileges");
+        drop(admin);
+        let store = PostgresSecurityStore::connect_with_schema(&database_url, &schema, &ca_certificate)
+            .expect("connect least-privilege runtime role to initialized schema");
         Self {
             store: Some(store),
             database_url,
+            admin_database_url,
+            ca_certificate,
             schema,
         }
     }
@@ -39,7 +76,7 @@ impl Harness {
     }
 
     fn another_connection(&self) -> PostgresSecurityStore {
-        PostgresSecurityStore::connect_with_schema(&self.database_url, &self.schema)
+        PostgresSecurityStore::connect_with_schema(&self.database_url, &self.schema, &self.ca_certificate)
             .expect("open independent PostgreSQL connection")
     }
 }
@@ -47,7 +84,7 @@ impl Harness {
 impl Drop for Harness {
     fn drop(&mut self) {
         drop(self.store.take());
-        if let Ok(mut client) = Client::connect(&self.database_url, NoTls) {
+        if let Ok(mut client) = tls_client(&self.admin_database_url, &self.ca_certificate) {
             let _ = client.batch_execute(&format!(
                 "DROP SCHEMA IF EXISTS \"{}\" CASCADE",
                 self.schema
@@ -234,7 +271,7 @@ fn postgres_transaction_failure_rolls_back_replay_marker_and_revocation() {
     let harness = Harness::new();
     {
         let mut client =
-            Client::connect(&harness.database_url, NoTls).expect("connect test client");
+            tls_client(&harness.admin_database_url, &harness.ca_certificate).expect("connect test client");
         client
             .batch_execute(&format!("SET search_path TO \"{}\"", harness.schema))
             .expect("select isolated schema");
