@@ -249,7 +249,7 @@ mod tests {
             let decoded: ResultEnvelopeV2 = serde_json::from_str(&encoded).unwrap();
             assert_eq!(decoded, envelope);
             assert!(encoded.contains(&format!(
-                "\\"outcome\\":\\"{}\\"",
+                "\"outcome\":\"{}\"",
                 match outcome {
                     AdapterOutcome::Completed => "completed",
                     AdapterOutcome::Rejected => "rejected",
