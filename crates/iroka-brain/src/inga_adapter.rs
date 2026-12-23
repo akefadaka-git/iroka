@@ -5,8 +5,8 @@
 
 use crate::neurogenetic::{
     ActivationFunction, BrainRegion, CellInput, CellKind, CellStatus, CircuitEvaluation,
-    ComputationalCell, NeuralCircuit, NeuralNetwork, NetworkTopology, PlasticityPolicy,
-    Synapse, SynapsePolarity, NEUROGENETIC_CONTRACT_VERSION, WEIGHT_SCALE,
+    ComputationalCell, NetworkTopology, NeuralCircuit, NeuralNetwork, PlasticityPolicy, Synapse,
+    SynapsePolarity, NEUROGENETIC_CONTRACT_VERSION, WEIGHT_SCALE,
 };
 use crate::{
     critique, validate_plan, AdapterInvocation, AdapterOutcome, Answer, CriticRecommendation,
@@ -23,12 +23,9 @@ pub const D1_CONTRACT_VERSION: &str = "1.0.0";
 pub const D1_REQUEST_SCHEMA_ID: &str = "iroka.inga.adapter.request.v1";
 pub const D1_CIRCUIT_ID: &str = "inga.synthetic.two-input-one-output.v1";
 pub const D1_NETWORK_ID: &str = "inga.synthetic.weighted-mean.v1";
-pub const INGA_SOURCE_COMMIT: &str =
-    "80ac0530bbe44065c7ab6a18d745f8dbd7f61e49";
-pub const INGA_BUILD_DIGEST: &str =
-    "git-blob-sha1:01c9875e523b8ab740fd9e5d48f42eb324d8228b";
-pub const CIRCUIT_MANIFEST_BLOB: &str =
-    "git-blob-sha1:c4251e43a5575870b3114b7eed01dc14b5a83d82";
+pub const INGA_SOURCE_COMMIT: &str = "80ac0530bbe44065c7ab6a18d745f8dbd7f61e49";
+pub const INGA_BUILD_DIGEST: &str = "git-blob-sha1:01c9875e523b8ab740fd9e5d48f42eb324d8228b";
+pub const CIRCUIT_MANIFEST_BLOB: &str = "git-blob-sha1:c4251e43a5575870b3114b7eed01dc14b5a83d82";
 const MAX_REQUEST_BYTES: usize = 1024;
 const MAX_RESPONSE_BYTES: usize = 4096;
 const MAX_CELLS: usize = 3;
@@ -251,8 +248,7 @@ impl PinnedIngaAdapter {
                     && cell.contract_version == NEUROGENETIC_CONTRACT_VERSION
             })
             && self.network.synapses.iter().all(|edge| {
-                edge.plasticity == PlasticityPolicy::Frozen
-                    && edge.weight_micros <= WEIGHT_SCALE
+                edge.plasticity == PlasticityPolicy::Frozen && edge.weight_micros <= WEIGHT_SCALE
             })
     }
 }
@@ -521,9 +517,7 @@ pub fn run_with_inga_v2(
     if let Err(error) = adapter.negotiate(&negotiation) {
         let reason = match error {
             AdapterNegotiationError::UnsupportedContract => "UNSUPPORTED_ADAPTER_CONTRACT",
-            AdapterNegotiationError::UnsupportedMajorVersion => {
-                "UNSUPPORTED_ADAPTER_MAJOR_VERSION"
-            }
+            AdapterNegotiationError::UnsupportedMajorVersion => "UNSUPPORTED_ADAPTER_MAJOR_VERSION",
             AdapterNegotiationError::UnsupportedContractVersion => {
                 "UNSUPPORTED_ADAPTER_CONTRACT_VERSION"
             }
@@ -667,8 +661,8 @@ pub fn run_with_inga_v2(
 mod tests {
     use super::*;
     use crate::{
-        Capability, Constraints, Locale, Objective, RequiredEvidence, TaskClass,
-        TASK_SCHEMA_ID, RESULT_SCHEMA_ID,
+        Capability, Constraints, Locale, Objective, RequiredEvidence, TaskClass, RESULT_SCHEMA_ID,
+        TASK_SCHEMA_ID,
     };
 
     fn task() -> TaskEnvelope {
@@ -778,7 +772,9 @@ mod tests {
     #[test]
     fn pinned_circuit_computes_two_input_weighted_mean() {
         let adapter = PinnedIngaAdapter::new();
-        let validated = adapter.validate_request(&task(), &request(200_000, 600_000)).unwrap();
+        let validated = adapter
+            .validate_request(&task(), &request(200_000, 600_000))
+            .unwrap();
         let output = adapter.execute(&validated, &ExecutionControl::default());
         assert_eq!(output.outcome, AdapterOutcome::Completed);
         assert_eq!(
@@ -793,7 +789,9 @@ mod tests {
     #[test]
     fn pinned_circuit_is_deterministic_for_negative_and_positive_values() {
         let adapter = PinnedIngaAdapter::new();
-        let validated = adapter.validate_request(&task(), &request(-600_000, 200_000)).unwrap();
+        let validated = adapter
+            .validate_request(&task(), &request(-600_000, 200_000))
+            .unwrap();
         let first = adapter.execute(&validated, &ExecutionControl::default());
         let second = adapter.execute(&validated, &ExecutionControl::default());
         assert_eq!(first, second);
@@ -821,7 +819,9 @@ mod tests {
     fn validation_rejects_out_of_range_and_unrecognized_inputs() {
         let adapter = PinnedIngaAdapter::new();
         assert_eq!(
-            adapter.validate_request(&task(), &request(1_000_001, 0)).unwrap_err(),
+            adapter
+                .validate_request(&task(), &request(1_000_001, 0))
+                .unwrap_err(),
             AdapterRequestError::InputOutOfRange
         );
         let mut unknown = request(0, 0);
@@ -841,7 +841,10 @@ mod tests {
             &ExecutionControl::default(),
         );
         result.validate().unwrap();
-        assert_eq!(result.adapter_invocation.state(), crate::AdapterInvocationState::Invoked);
+        assert_eq!(
+            result.adapter_invocation.state(),
+            crate::AdapterInvocationState::Invoked
+        );
         assert!(matches!(
             result.adapter_invocation,
             AdapterInvocation::Invoked {
@@ -863,7 +866,10 @@ mod tests {
             &ExecutionControl::default(),
         );
         result.validate().unwrap();
-        assert_eq!(result.adapter_invocation.state(), crate::AdapterInvocationState::NotInvoked);
+        assert_eq!(
+            result.adapter_invocation.state(),
+            crate::AdapterInvocationState::NotInvoked
+        );
     }
 
     #[test]
@@ -871,12 +877,7 @@ mod tests {
         let cancellation = crate::CancellationToken::new();
         cancellation.cancel();
         let control = ExecutionControl::new(cancellation, None);
-        let result = run_with_inga_v2(
-            &task(),
-            &request(0, 0),
-            &PinnedIngaAdapter::new(),
-            &control,
-        );
+        let result = run_with_inga_v2(&task(), &request(0, 0), &PinnedIngaAdapter::new(), &control);
         result.validate().unwrap();
         assert_eq!(result.adapter_invocation.state(), crate::AdapterInvocationState::NotInvoked);
     }
