@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: rust-kernel-${{ github.event.pull_request.number || github.ref }}
@@ -120,6 +120,22 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
+
+      - name: Commit resolved Cargo.lock for reproducible verification
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/feat/security-store-postgres-hardening'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- Cargo.lock; then
+            echo "Cargo.lock is already current"
+            exit 0
+          fi
+          file_sha=$(gh api "repos/akefadaka-git/iroka/contents/Cargo.lock?ref=$GITHUB_REF_NAME" --jq .sha)
+          content=$(base64 -w0 Cargo.lock)
+          gh api --method PUT "repos/akefadaka-git/iroka/contents/Cargo.lock" \
+            -f message="build: lock verified PostgreSQL TLS dependencies" \
+            -f content="$content" -f sha="$file_sha" -f branch="$GITHUB_REF_NAME"
 
       - name: Upload resolved Cargo lockfile
         if: always()
