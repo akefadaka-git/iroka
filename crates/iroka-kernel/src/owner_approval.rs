@@ -310,7 +310,7 @@ impl OwnerApprovalVerifier {
     }
 
     /// Apply an Owner-signed, replay-protected revocation command. The command
-    /// record and revocation effect commit in one SQLite transaction.
+    /// record and revocation effect commit in one authoritative store transaction.
     pub fn apply_security_command(
         &self,
         command: &SignedOwnerSecurityCommand,
@@ -428,10 +428,15 @@ impl OwnerApprovalVerifier {
 mod tests {
     use super::*;
     use crate::RiskLevel;
-    use ed25519_dalek::{Signer, SigningKey};
     use crate::SqliteSecurityStore;
+    use ed25519_dalek::{Signer, SigningKey};
 
-    fn fixture() -> (SigningKey, OwnerApprovalVerifier, AuthorizationRequest, Arc<SqliteSecurityStore>) {
+    fn fixture() -> (
+        SigningKey,
+        OwnerApprovalVerifier,
+        AuthorizationRequest,
+        Arc<SqliteSecurityStore>,
+    ) {
         let signer = SigningKey::from_bytes(&[51u8; 32]);
         let store = Arc::new(SqliteSecurityStore::open_in_memory().unwrap());
         let verifier = OwnerApprovalVerifier::new(
