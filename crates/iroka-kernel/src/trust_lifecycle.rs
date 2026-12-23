@@ -432,7 +432,7 @@ mod tests {
         let (_, _, newest_bundle) = fixture(3);
         let store = Arc::new(SqliteSecurityStore::open_in_memory().unwrap());
         let initial =
-            verify_and_install_trust_bundle(&initial_bundle, &root, &store, 1_100).unwrap();
+            verify_and_install_trust_bundle(&initial_bundle, &root, store.as_ref(), 1_100).unwrap();
         let manager = Arc::new(TrustSnapshotManager::new(initial));
 
         // Pause the first installer after its durable version-2 write but before
@@ -513,7 +513,7 @@ mod tests {
         let (_, _, next_bundle) = fixture(2);
         let store = Arc::new(SqliteSecurityStore::open_in_memory().unwrap());
         let initial =
-            verify_and_install_trust_bundle(&initial_bundle, &root, &store, 1_100).unwrap();
+            verify_and_install_trust_bundle(&initial_bundle, &root, store.as_ref(), 1_100).unwrap();
         let manager = Arc::new(TrustSnapshotManager::new(initial));
 
         let poison_manager = Arc::clone(&manager);
@@ -524,7 +524,7 @@ mod tests {
         assert!(poisoned.join().is_err());
 
         assert_eq!(
-            manager.install(&next_bundle, &root, &store, 1_200),
+            manager.install(&next_bundle, &root, store.as_ref(), 1_200),
             Err(TrustBundleError::StoreUnavailable)
         );
         assert_eq!(store.highest_trust_bundle_version(), Ok(Some(1)));
