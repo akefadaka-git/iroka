@@ -26,8 +26,6 @@ pub const D1_NETWORK_ID: &str = "inga.synthetic.weighted-mean.v1";
 pub const INGA_SOURCE_COMMIT: &str = "80ac0530bbe44065c7ab6a18d745f8dbd7f61e49";
 pub const INGA_BUILD_DIGEST: &str = "git-blob-sha1:01c9875e523b8ab740fd9e5d48f42eb324d8228b";
 pub const CIRCUIT_MANIFEST_BLOB: &str = "git-blob-sha1:c4251e43a5575870b3114b7eed01dc14b5a83d82";
-const MAX_REQUEST_BYTES: usize = 1024;
-const MAX_RESPONSE_BYTES: usize = 4096;
 const MAX_CELLS: usize = 3;
 const MAX_SYNAPSES: usize = 2;
 const INPUT_LEFT: &str = "input_left";
@@ -105,6 +103,7 @@ pub struct ValidatedAdapterRequest {
     request_id: String,
     inputs: [CellInput; 2],
     input_bytes: usize,
+    max_output_bytes: usize,
 }
 
 impl ValidatedAdapterRequest {
@@ -350,13 +349,14 @@ impl NeuralModelAdapter for PinnedIngaAdapter {
         let input_bytes = serde_json::to_vec(request)
             .map_err(|_| AdapterRequestError::InputTooLarge)?
             .len();
-        if input_bytes > MAX_REQUEST_BYTES {
+        if input_bytes > task.constraints.max_input_bytes {
             return Err(AdapterRequestError::InputTooLarge);
         }
         Ok(ValidatedAdapterRequest {
             request_id: request.request_id.clone(),
             inputs,
             input_bytes,
+            max_output_bytes: task.constraints.max_output_tokens.saturating_mul(32),
         })
     }
 
@@ -413,7 +413,7 @@ impl NeuralModelAdapter for PinnedIngaAdapter {
         }
 
         let output_bytes = serde_json::to_vec(&output).map_or(usize::MAX, |bytes| bytes.len());
-        if output_bytes > MAX_RESPONSE_BYTES {
+        if output_bytes > request.max_output_bytes {
             return result(
                 AdapterOutcome::Failed,
                 None,
