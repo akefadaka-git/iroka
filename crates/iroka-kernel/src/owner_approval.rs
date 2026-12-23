@@ -490,7 +490,7 @@ mod tests {
 
     #[test]
     fn rejects_tampering_wrong_scope_and_unknown_key() {
-        let (signer, verifier, request, store) = fixture();
+        let (signer, verifier, request, _store) = fixture();
         let mut tampered = signed(&signer, 1_500);
         tampered.payload.resource = "ledger:other".into();
         assert_eq!(
@@ -515,7 +515,7 @@ mod tests {
 
     #[test]
     fn rejects_expired_and_overlong_approvals() {
-        let (signer, verifier, request, store) = fixture();
+        let (signer, verifier, request, _store) = fixture();
         assert_eq!(
             verifier.verify_and_consume(&signed(&signer, 1_150), &request, "policy-v1", 1_200),
             Err(OwnerApprovalError::Expired)
