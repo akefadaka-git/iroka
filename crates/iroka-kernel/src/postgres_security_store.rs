@@ -14,7 +14,7 @@ use crate::security_store::{
     ApprovalConsumptionError, ApprovalReceipt, RevocationTarget, SecurityStoreError,
 };
 
-const SECURITY_WRITE_LOCK: i64 = 0x4952_4f4b_4153_4b;
+const SECURITY_WRITE_LOCK: i64 = 0x0049_524f_4b41_534b;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS trust_bundle_history (
