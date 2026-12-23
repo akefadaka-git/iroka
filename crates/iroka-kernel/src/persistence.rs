@@ -10,11 +10,10 @@ use crate::security_store::{
     SqliteSecurityStore,
 };
 
-/// Internal contract for single-node and shared-database security adapters.
+/// Contract for single-node and shared-database security adapters.
 /// Revocation lookups are inherited from `RevocationChecker` so every adapter
 /// must implement credential and key revocation checks as part of this boundary.
-#[allow(dead_code)]
-pub(crate) trait SecurityStore: RevocationChecker + Send + Sync {
+pub trait SecurityStore: RevocationChecker + Send + Sync {
     fn install_trust_bundle(
         &self,
         version: u64,

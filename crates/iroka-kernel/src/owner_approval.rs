@@ -7,9 +7,9 @@ use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::persistence::SecurityStore;
 use crate::security_store::{ApprovalConsumptionError, ApprovalReceipt, RevocationTarget};
-use crate::RevocationChecker;
-use crate::{AuthorizationRequest, SecurityStoreError, SqliteSecurityStore};
+use crate::{AuthorizationRequest, SecurityStoreError};
 
 const MAX_APPROVAL_TTL_SECS: u64 = 900;
 const CLOCK_SKEW_SECS: u64 = 30;
@@ -170,13 +170,13 @@ impl SignedOwnerSecurityCommand {
 /// automatic privilege inheritance. Private keys remain in an offline signer/HSM.
 pub struct OwnerApprovalVerifier {
     keys: HashMap<String, OwnerKeyRecord>,
-    store: Arc<SqliteSecurityStore>,
+    store: Arc<dyn SecurityStore>,
 }
 
 impl OwnerApprovalVerifier {
     pub fn new(
         keys: Vec<TrustedOwnerKey>,
-        store: Arc<SqliteSecurityStore>,
+        store: Arc<dyn SecurityStore>,
     ) -> Result<Self, OwnerApprovalError> {
         if keys.is_empty() {
             return Err(OwnerApprovalError::UnknownOwnerKey);
@@ -309,7 +309,7 @@ impl OwnerApprovalVerifier {
     }
 
     /// Apply an Owner-signed, replay-protected revocation command. The command
-    /// record and revocation effect commit in one SQLite transaction.
+    /// record and revocation effect commit in one authoritative store transaction.
     pub fn apply_security_command(
         &self,
         command: &SignedOwnerSecurityCommand,
@@ -426,10 +426,17 @@ impl OwnerApprovalVerifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity_crypto::RevocationChecker;
     use crate::RiskLevel;
+    use crate::SqliteSecurityStore;
     use ed25519_dalek::{Signer, SigningKey};
 
-    fn fixture() -> (SigningKey, OwnerApprovalVerifier, AuthorizationRequest) {
+    fn fixture() -> (
+        SigningKey,
+        OwnerApprovalVerifier,
+        AuthorizationRequest,
+        Arc<SqliteSecurityStore>,
+    ) {
         let signer = SigningKey::from_bytes(&[51u8; 32]);
         let store = Arc::new(SqliteSecurityStore::open_in_memory().unwrap());
         let verifier = OwnerApprovalVerifier::new(
@@ -440,7 +447,7 @@ mod tests {
                 not_before: 900,
                 not_after: 5_000,
             }],
-            store,
+            store.clone(),
         )
         .unwrap();
         let request = AuthorizationRequest::new(
@@ -449,7 +456,7 @@ mod tests {
             "ledger:2026-001",
             RiskLevel::High,
         );
-        (signer, verifier, request)
+        (signer, verifier, request, store)
     }
 
     fn signed(signer: &SigningKey, expires_at: u64) -> SignedOwnerApproval {
@@ -473,7 +480,7 @@ mod tests {
 
     #[test]
     fn verifies_owner_signature_and_consumes_approval_once() {
-        let (signer, verifier, request) = fixture();
+        let (signer, verifier, request, store) = fixture();
         let approval = signed(&signer, 1_500);
         assert_eq!(
             verifier.verify_and_consume(&approval, &request, "policy-v1", 1_200),
@@ -483,12 +490,12 @@ mod tests {
             verifier.verify_and_consume(&approval, &request, "policy-v1", 1_201),
             Err(OwnerApprovalError::Replay)
         );
-        assert_eq!(verifier.store.approval_receipt_count(), Ok(1));
+        assert_eq!(store.approval_receipt_count(), Ok(1));
     }
 
     #[test]
     fn rejects_tampering_wrong_scope_and_unknown_key() {
-        let (signer, verifier, request) = fixture();
+        let (signer, verifier, request, _store) = fixture();
         let mut tampered = signed(&signer, 1_500);
         tampered.payload.resource = "ledger:other".into();
         assert_eq!(
@@ -513,7 +520,7 @@ mod tests {
 
     #[test]
     fn rejects_expired_and_overlong_approvals() {
-        let (signer, verifier, request) = fixture();
+        let (signer, verifier, request, _store) = fixture();
         assert_eq!(
             verifier.verify_and_consume(&signed(&signer, 1_150), &request, "policy-v1", 1_200),
             Err(OwnerApprovalError::Expired)
@@ -526,9 +533,8 @@ mod tests {
 
     #[test]
     fn rejects_revoked_owner_key_and_approval() {
-        let (signer, verifier, request) = fixture();
-        verifier
-            .store
+        let (signer, verifier, request, store) = fixture();
+        store
             .revoke_key(OWNER_ISSUER, "owner-key-01", 1_150, "key compromise")
             .unwrap();
         assert_eq!(
@@ -538,7 +544,7 @@ mod tests {
     }
     #[test]
     fn owner_signed_revocation_is_atomic_and_replay_protected() {
-        let (signer, verifier, _request) = fixture();
+        let (signer, verifier, _request, store) = fixture();
         let payload = OwnerSecurityCommandPayload {
             command_id: "command:revoke-credential-1".into(),
             owner_subject: "owner:akefa".into(),
@@ -558,15 +564,13 @@ mod tests {
         let command = SignedOwnerSecurityCommand::from_signature(payload, signature);
         assert_eq!(verifier.apply_security_command(&command, 1_200), Ok(()));
         assert_eq!(
-            verifier
-                .store
-                .credential_revoked("issuer:service", "credential:compromised"),
+            store.credential_revoked("issuer:service", "credential:compromised"),
             Ok(true)
         );
         assert_eq!(
             verifier.apply_security_command(&command, 1_201),
             Err(OwnerApprovalError::Replay)
         );
-        assert_eq!(verifier.store.security_command_count(), Ok(1));
+        assert_eq!(store.security_command_count(), Ok(1));
     }
 }
