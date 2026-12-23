@@ -53,8 +53,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo fmt --all -- --check
-          cargo check --workspace --all-targets --locked
-          cargo test --workspace --locked
+          cargo check --workspace --all-targets --features iroka-cognitive/test-support --locked
+          cargo test --workspace --features iroka-cognitive/test-support --locked
 
       - name: Commit refreshed lockfile
         shell: bash
