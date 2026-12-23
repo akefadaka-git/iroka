@@ -1,7 +1,7 @@
 # IROKA Hosting and Database Provider Decision Record
 
 **Record ID:** IROKA-ADR-OPS-001  
-**Status:** D1 DATABASE PROVIDER RATIFIED; A2 PERSISTENCE/HOSTING ANALYSIS COMPLETE AS A PROPOSED ARCHITECTURE; APPLICATION HOST OPEN  
+**Status:** D1 DATABASE PROVIDER RATIFIED; A2 PERSISTENCE BASELINE ACCEPTED; SERVICE/API CONTRACT DEFINED; APPLICATION HOST OPEN  
 **Date:** 2026-12-23 (A2 review update)  
 **Scope:** Application hosting provider and transactional database provider  
 **Repository baseline:** `main` at review time  
@@ -250,10 +250,10 @@ This architecture is a qualification target only. It does not authorize creating
 | D1 | Neon PostgreSQL as intended managed database provider | RATIFIED by Owner instruction on 2026-12-23 |
 | D2 | Application host and region | OPEN — no provider selected |
 | A2-P1 | SQLite/local vs shared PostgreSQL ownership model | PROPOSED above; requires Owner acceptance and contract/test closure |
-| A2-P2 | PostgreSQL driver, pool, TLS and migration design | OPEN — no adapter implemented |
+| A2-P2 | PostgreSQL driver, pool, TLS and migration design | OPEN — service/API contract defines requirements; implementation choices remain pending |
 | A2-P3 | Neon environment topology, region, roles, backup and restore | OPEN — no provisioning authorized |
-| A2-H1 | Deployable application/service contract | BLOCKED — no runnable service in current main tree |
-| A2-H2 | Provider/region scorecard with measured Neon network path | BLOCKED — depends on H1 and Neon region decision |
+| A2-H1 | Deployable application/service contract | **DEFINED** in `docs/architecture/DEPLOYABLE-SERVICE-AND-API-CONTRACT.md`; runnable service implementation pending |
+| A2-H2 | Provider/region scorecard with measured Neon network path | **BLOCKED** until service acceptance tests, Neon region and measured workload/network evidence exist |
 | A2-R1 | Ethiopia/African legal, residency and cross-border review | OPEN — qualified review required |
 | A2-O1 | Availability, RTO/RPO, budget and operations model | OPEN — Owner/product inputs required |
 
@@ -292,12 +292,12 @@ Ratifying D1 and completing this analysis do not authorize infrastructure provis
 |---|---|
 | Neon as intended database provider | RATIFIED — operational readiness unverified |
 | Application hosting provider | OPEN — not selected |
-| Persistence ownership model | PROPOSED — Owner acceptance pending |
+| Persistence ownership model | ACCEPTED — A2 architecture baseline; implementation/tests pending |
 | PostgreSQL adapter and migration strategy | NOT IMPLEMENTED |
 | Neon production branch/database readiness | UNVERIFIED; discovered branches archived |
-| Deployable application service | NOT PRESENT IN CURRENT MAIN TREE |
+| Service/API contract | DEFINED; runnable service not present in current main tree |
 | Regional/legal data-governance review | OPEN |
 | Production provisioning/deployment authorization | NOT GRANTED |
 | Production changes performed for this record | NONE |
 
-Next step: obtain Owner acceptance of the persistence contract, then define the runnable service/API contract and Neon region/topology evidence. Only after those inputs exist should a host scorecard be populated and a separate host decision proposed.
+Next step: implement the service/API and PostgreSQL adapter against the accepted contracts, then prove the security, isolation, failure and recovery gates. Host scoring remains blocked until the runnable workload and Neon region/network evidence exist.
