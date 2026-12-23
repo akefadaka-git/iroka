@@ -96,6 +96,7 @@ pub enum OwnerApprovalError {
     ScopeMismatch,
     Revoked,
     Replay,
+    CommandConflict,
     StoreUnavailable,
 }
 
@@ -103,6 +104,8 @@ impl From<SecurityStoreError> for OwnerApprovalError {
     fn from(error: SecurityStoreError) -> Self {
         match error {
             SecurityStoreError::InvalidVersion => Self::Malformed,
+            SecurityStoreError::SignerRevoked => Self::Revoked,
+            SecurityStoreError::CommandConflict => Self::CommandConflict,
             _ => Self::StoreUnavailable,
         }
     }
