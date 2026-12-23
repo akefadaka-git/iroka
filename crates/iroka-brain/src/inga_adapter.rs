@@ -10,7 +10,7 @@ use crate::neurogenetic::{
 };
 use crate::{
     critique, validate_plan, AdapterInvocation, AdapterOutcome, Answer, CriticRecommendation,
-    EpistemicStatus, ExecutionControl, ModelAttribution, ModelOutput, ResourceUsage, ResultEnvelope,
+    ExecutionControl, ModelAttribution, ModelOutput, ResourceUsage, ResultEnvelope,
     ResultEnvelopeV2, ResultStatus, TaskEnvelope, TerminationReason, Verification,
     VerificationStatus, RESULT_V2_CONTRACT_VERSION, RESULT_V2_SCHEMA_ID,
 };
@@ -106,8 +106,6 @@ pub enum AdapterRequestError {
 #[derive(Debug, Clone)]
 pub struct ValidatedAdapterRequest {
     request_id: String,
-    task_id: String,
-    correlation_id: String,
     inputs: [CellInput; 2],
     input_bytes: usize,
 }
@@ -361,8 +359,6 @@ impl NeuralModelAdapter for PinnedIngaAdapter {
         }
         Ok(ValidatedAdapterRequest {
             request_id: request.request_id.clone(),
-            task_id: request.task_id.clone(),
-            correlation_id: request.correlation_id.clone(),
             inputs,
             input_bytes,
         })
@@ -375,7 +371,7 @@ impl NeuralModelAdapter for PinnedIngaAdapter {
     ) -> AdapterResult {
         let started = Instant::now();
         let provenance = self.provenance();
-        let mut result = |outcome, output, error_code, output_bytes| AdapterResult {
+        let result = |outcome, output, error_code, output_bytes| AdapterResult {
             outcome,
             output,
             error_code,
@@ -671,7 +667,7 @@ pub fn run_with_inga_v2(
 mod tests {
     use super::*;
     use crate::{
-        Capability, Classification, Constraints, Locale, Objective, RequiredEvidence, TaskClass,
+        Capability, Constraints, Locale, Objective, RequiredEvidence, TaskClass,
         TASK_SCHEMA_ID, RESULT_SCHEMA_ID,
     };
 
