@@ -1,3 +1,5 @@
+#![cfg(feature = "postgres-integration")]
+
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
