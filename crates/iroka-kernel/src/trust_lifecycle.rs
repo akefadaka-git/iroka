@@ -465,7 +465,12 @@ mod tests {
         let second = std::thread::spawn(move || {
             second_manager.install_using(3, || {
                 second_entered_tx.send(()).unwrap();
-                verify_and_install_trust_bundle(&newest_bundle, &second_root, second_store.as_ref(), 1_300)
+                verify_and_install_trust_bundle(
+                    &newest_bundle,
+                    &second_root,
+                    second_store.as_ref(),
+                    1_300,
+                )
             })
         });
 
