@@ -7,7 +7,8 @@ use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{SecurityStoreError, SqliteSecurityStore, TrustConfigError, TrustStore, TrustedKey};
+use crate::persistence::SecurityStore;
+use crate::{TrustConfigError, TrustStore, TrustedKey};
 
 const MAX_BUNDLE_LIFETIME_SECS: u64 = 31_536_000;
 const MAX_CLOCK_SKEW_SECS: u64 = 30;
@@ -139,7 +140,7 @@ impl TrustRootSet {
 pub fn verify_and_install_trust_bundle(
     bundle: &SignedTrustBundle,
     root: &TrustRoot,
-    store: &SqliteSecurityStore,
+    store: &dyn SecurityStore,
     now: u64,
 ) -> Result<TrustStore, TrustBundleError> {
     if root.key_id.trim().is_empty()
@@ -202,7 +203,7 @@ pub fn verify_and_install_trust_bundle(
 pub fn verify_and_install_trust_bundle_with_roots(
     bundle: &SignedTrustBundle,
     roots: &TrustRootSet,
-    store: &SqliteSecurityStore,
+    store: &dyn SecurityStore,
     now: u64,
 ) -> Result<TrustStore, TrustBundleError> {
     let root = roots.get(&bundle.root_key_id)?;
@@ -258,7 +259,7 @@ impl TrustSnapshotManager {
         &self,
         bundle: &SignedTrustBundle,
         root: &TrustRoot,
-        store: &SqliteSecurityStore,
+        store: &dyn SecurityStore,
         now: u64,
     ) -> Result<u64, TrustBundleError> {
         self.install_using(bundle.payload.version, || {
@@ -270,7 +271,7 @@ impl TrustSnapshotManager {
         &self,
         bundle: &SignedTrustBundle,
         roots: &TrustRootSet,
-        store: &SqliteSecurityStore,
+        store: &dyn SecurityStore,
         now: u64,
     ) -> Result<u64, TrustBundleError> {
         self.install_using(bundle.payload.version, || {
