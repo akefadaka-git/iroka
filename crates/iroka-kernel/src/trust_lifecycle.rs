@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::persistence::SecurityStore;
-use crate::{TrustConfigError, TrustStore, TrustedKey};
+use crate::{SecurityStoreError, TrustConfigError, TrustStore, TrustedKey};
 
 const MAX_BUNDLE_LIFETIME_SECS: u64 = 31_536_000;
 const MAX_CLOCK_SKEW_SECS: u64 = 30;
@@ -283,6 +283,7 @@ impl TrustSnapshotManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SqliteSecurityStore;
     use ed25519_dalek::{Signer, SigningKey};
 
     fn fixture(version: u64) -> (SigningKey, TrustRoot, SignedTrustBundle) {
@@ -447,7 +448,7 @@ mod tests {
                 let trust = verify_and_install_trust_bundle(
                     &middle_bundle,
                     &first_root,
-                    &first_store,
+                    first_store.as_ref(),
                     1_200,
                 )?;
                 persisted_tx.send(()).unwrap();
@@ -464,7 +465,7 @@ mod tests {
         let second = std::thread::spawn(move || {
             second_manager.install_using(3, || {
                 second_entered_tx.send(()).unwrap();
-                verify_and_install_trust_bundle(&newest_bundle, &second_root, &second_store, 1_300)
+                verify_and_install_trust_bundle(&newest_bundle, &second_root, second_store.as_ref(), 1_300)
             })
         });
 
