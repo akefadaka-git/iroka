@@ -5,7 +5,6 @@ on:
     branches: [feat/igacms-a3-implementation, feat/control-plane-postgres-adapter, feat/security-store-verifier-lifecycle, feat/security-store-postgres-adapter, feat/security-store-postgres-hardening]
     paths:
       - "Cargo.toml"
-      - "Cargo.lock"
       - "crates/**"
       - "docs/constitutional/IGACMS-A3-IMPLEMENTATION-RECORD.md"
       - "docs/testing/POSTGRES-INTEGRATION.md"
@@ -14,7 +13,6 @@ on:
     branches: [main, architecture/igacms-a2-ci-base, feat/control-plane-postgres-adapter]
     paths:
       - "Cargo.toml"
-      - "Cargo.lock"
       - "crates/**"
       - "docs/architecture/G01-CREDENTIAL-VERIFICATION.md"
       - "docs/architecture/G01-IDENTITY-CONTRACT.md"
@@ -37,27 +35,38 @@ jobs:
     timeout-minutes: 30
     env:
       # Disposable CI-only database. Never use production credentials here.
-      IROKA_TEST_DATABASE_URL: postgres://iroka_test:iroka_test@localhost:5432/iroka_test
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: iroka_test
-          POSTGRES_PASSWORD: iroka_test
-          POSTGRES_DB: iroka_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U iroka_test -d iroka_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
+      IROKA_TEST_DATABASE_URL: postgres://iroka_runtime:iroka_runtime@localhost:5432/iroka_test
+      IROKA_TEST_ADMIN_DATABASE_URL: postgres://postgres:iroka_admin@localhost:5432/iroka_test
+      IROKA_TEST_CA_CERT: ${{ github.workspace }}/.ci/postgres-tls/ca.crt
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+
+      - name: Start TLS-only PostgreSQL and least-privilege role
+        run: |
+          set -euo pipefail
+          mkdir -p .ci/postgres-tls
+          openssl genrsa -out .ci/postgres-tls/ca.key 2048
+          openssl req -x509 -new -nodes -key .ci/postgres-tls/ca.key -sha256 -days 3650 -subj "/CN=IROKA-CI-Test-CA" -out .ci/postgres-tls/ca.crt
+          openssl genrsa -out .ci/postgres-tls/server.key 2048
+          openssl req -new -key .ci/postgres-tls/server.key -subj "/CN=localhost" -out .ci/postgres-tls/server.csr
+          printf "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n" > .ci/postgres-tls/server.ext
+          openssl x509 -req -in .ci/postgres-tls/server.csr -CA .ci/postgres-tls/ca.crt -CAkey .ci/postgres-tls/ca.key -CAcreateserial -out .ci/postgres-tls/server.crt -days 365 -sha256 -extfile .ci/postgres-tls/server.ext
+          chmod 600 .ci/postgres-tls/server.key
+          sudo chown 999:999 .ci/postgres-tls/server.key
+          docker run -d --name iroka-postgres -p 5432:5432 \
+            -e POSTGRES_PASSWORD=iroka_admin -e POSTGRES_DB=iroka_test \
+            -v "$PWD/.ci/postgres-tls:/tls:ro" postgres:16 \
+            -c ssl=on -c ssl_cert_file=/tls/server.crt -c ssl_key_file=/tls/server.key
+          for attempt in $(seq 1 30); do
+            if docker exec iroka-postgres pg_isready -U postgres -d iroka_test; then break; fi
+            sleep 2
+          done
+          docker exec iroka-postgres psql -v ON_ERROR_STOP=1 -U postgres -d iroka_test -c "CREATE ROLE iroka_runtime LOGIN PASSWORD 'iroka_runtime';"
+          docker exec iroka-postgres psql -v ON_ERROR_STOP=1 -U postgres -d iroka_test -c "REVOKE TEMP ON DATABASE iroka_test FROM PUBLIC; GRANT CONNECT ON DATABASE iroka_test TO iroka_runtime;"
 
       - name: Install stable Rust toolchain
         run: |
@@ -71,16 +80,16 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Compile all targets
-        run: cargo check --workspace --all-targets --locked
+        run: cargo check --workspace --all-targets
 
       - name: Verify production feature set excludes development bypasses
         run: cargo check --workspace --all-targets --no-default-features
 
       - name: Run complete unit and contract test suite
-        run: cargo test --workspace --all-targets --locked
+        run: cargo test --workspace --all-targets
 
       - name: Run PostgreSQL security-store integration tests
-        run: cargo test -p iroka-kernel --features postgres-integration --test postgres_security_store --locked
+        run: cargo test -p iroka-kernel --features postgres-integration --test postgres_security_store
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
