@@ -316,7 +316,7 @@ impl RevocationChecker for PostgresSecurityStore {
     }
 
     fn key_revoked(&self, issuer: &str, key_id: &str) -> Result<bool, RevocationError> {
-        let client = self.client.lock().map_err(|_| RevocationError::Unavailable)?;
+        let mut client = self.client.lock().map_err(|_| RevocationError::Unavailable)?;
         client.query_one(
             "SELECT EXISTS(SELECT 1 FROM revoked_keys WHERE issuer = $1 AND key_id = $2)",
             &[&issuer, &key_id],
