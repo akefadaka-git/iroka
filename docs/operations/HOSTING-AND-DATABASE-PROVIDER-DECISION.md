@@ -249,7 +249,7 @@ This architecture is a qualification target only. It does not authorize creating
 |---|---|---|
 | D1 | Neon PostgreSQL as intended managed database provider | RATIFIED by Owner instruction on 2026-12-23 |
 | D2 | Application host and region | OPEN — no provider selected |
-| A2-P1 | SQLite/local vs shared PostgreSQL ownership model | PROPOSED above; requires Owner acceptance and contract/test closure |
+| A2-P1 | SQLite/local vs shared PostgreSQL ownership model | **ACCEPTED by Owner instruction on 2026-12-23 as the A2 architecture baseline; implementation and security tests pending** |
 | A2-P2 | PostgreSQL driver, pool, TLS and migration design | OPEN — service/API contract defines requirements; implementation choices remain pending |
 | A2-P3 | Neon environment topology, region, roles, backup and restore | OPEN — no provisioning authorized |
 | A2-H1 | Deployable application/service contract | **DEFINED** in `docs/architecture/DEPLOYABLE-SERVICE-AND-API-CONTRACT.md`; runnable service implementation pending |
@@ -259,7 +259,7 @@ This architecture is a qualification target only. It does not authorize creating
 
 ## 9. Prohibited actions and authorization boundary
 
-Until A2 contracts are accepted and the relevant action is separately authorized, do not:
+Until implementation and operational gates close, and each action is separately authorized, do not:
 - create, restore, wake, delete or resize Neon branches or computes;
 - create databases, roles, credentials, secrets or connection strings;
 - run migrations, seed data, write SQL or modify production data;
@@ -275,16 +275,15 @@ Read-only repository and provider metadata inspection may continue if it does no
 
 D1 is ratified. The database-provider selection is closed as an architectural decision, but operational readiness remains unverified.
 
-The hosting/persistence A2 work is analysis-complete, implementation-contract-pending. It may be closed only after:
-- Owner accepts or amends the proposed persistence ownership and consistency model;
-- the API/service runtime and PostgreSQL adapter contracts are defined and reviewed;
-- Neon region/topology/roles/backup/restore are documented using read-only evidence and separately authorized changes;
-- a runnable service and measurable workload profile exist;
-- host candidates are scored against measured network, cost, regional/legal and operational evidence;
-- a separate Owner decision explicitly selects application host and region;
-- exact-SHA tests prove the critical transaction, isolation, failure and recovery invariants.
+The persistence ownership baseline is accepted, and the deployable service/API contract is defined. The remaining A2 implementation and host-qualification gates are:
+- implement and review the service runtime, API schemas and PostgreSQL adapters;
+- prove critical transaction, idempotency, tenant isolation, audit integrity, fail-closed and recovery invariants with exact-SHA tests;
+- establish Neon region/topology/roles/backup/restore using read-only evidence and separately authorized changes;
+- establish a runnable workload profile and measure candidate-region network behavior to Neon;
+- complete qualified regional/legal review and operational/budget inputs;
+- only then score host candidates and submit a separate Owner decision selecting application host and region.
 
-Ratifying D1 and completing this analysis do not authorize infrastructure provisioning, migration, merge or deployment.
+These architecture decisions do not authorize infrastructure provisioning, SQL, migrations, secrets, merge or deployment.
 
 ## 11. Current status
 
