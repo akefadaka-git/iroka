@@ -25,14 +25,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: true
 
-      - name: Install Rust 1.89
+      - name: Install Rust 1.89 with rustfmt
         shell: bash
         run: |
           set -euo pipefail
           rustup toolchain install 1.89.0 --profile minimal
+          rustup component add rustfmt --toolchain 1.89.0
           rustup default 1.89.0
           rustc --version
           cargo --version
+          cargo fmt --version
 
       - name: Resolve patched dependency graph
         shell: bash
