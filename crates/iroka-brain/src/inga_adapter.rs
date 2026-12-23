@@ -879,7 +879,10 @@ mod tests {
         let control = ExecutionControl::new(cancellation, None);
         let result = run_with_inga_v2(&task(), &request(0, 0), &PinnedIngaAdapter::new(), &control);
         result.validate().unwrap();
-        assert_eq!(result.adapter_invocation.state(), crate::AdapterInvocationState::NotInvoked);
+        assert_eq!(
+            result.adapter_invocation.state(),
+            crate::AdapterInvocationState::NotInvoked
+        );
     }
 
     #[test]
