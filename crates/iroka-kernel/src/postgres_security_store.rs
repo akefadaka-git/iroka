@@ -78,10 +78,10 @@ impl PostgresSecurityStore {
         }
         let mut client = connect_tls(database_url, ca_certificate)?;
         client
-            .batch_execute(&format!("CREATE SCHEMA IF NOT EXISTS \\"{schema}\\""))
+            .batch_execute(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\""))
             .map_err(|_| SecurityStoreError::Unavailable)?;
         let mut tx = client.transaction().map_err(|_| SecurityStoreError::Unavailable)?;
-        tx.batch_execute(&format!("SET LOCAL search_path TO \\"{schema}\\""))
+        tx.batch_execute(&format!("SET LOCAL search_path TO \"{schema}\""))
             .map_err(|_| SecurityStoreError::Unavailable)?;
         tx.batch_execute(SCHEMA).map_err(|_| SecurityStoreError::Unavailable)?;
         tx.commit().map_err(|_| SecurityStoreError::Unavailable)
@@ -99,7 +99,7 @@ impl PostgresSecurityStore {
         }
         let mut client = connect_tls(database_url, ca_certificate)?;
         client
-            .batch_execute(&format!("SET search_path TO \\"{schema}\\""))
+            .batch_execute(&format!("SET search_path TO \"{schema}\""))
             .map_err(|_| SecurityStoreError::Unavailable)?;
         let privileges = client
             .query_one(
