@@ -606,6 +606,16 @@ fn postgres_approval_receipt_rejects_invalid_time_window() {
         harness.store().consume_approval(invalid),
         Err(ApprovalConsumptionError::Store(SecurityStoreError::InvalidVersion))
     );
+
+    let mut overflowing = receipt("approval:overflowing-window", "owner-key");
+    overflowing.issued_at = i64::MIN;
+    overflowing.expires_at = i64::MAX;
+    overflowing.consumed_at = 0;
+    assert_eq!(
+        harness.store().consume_approval(overflowing),
+        Err(ApprovalConsumptionError::Store(SecurityStoreError::InvalidVersion)),
+        "extreme timestamp values must fail closed without arithmetic overflow"
+    );
 }
 
 #[test]
