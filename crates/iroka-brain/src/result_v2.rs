@@ -85,12 +85,18 @@ impl AdapterInvocation {
                 }
                 match outcome {
                     AdapterOutcome::Completed => {
-                        if error_code.as_ref().is_some_and(|code| !code.trim().is_empty()) {
+                        if error_code
+                            .as_ref()
+                            .is_some_and(|code| !code.trim().is_empty())
+                        {
                             return Err(ResultV2ValidationError::UnexpectedErrorCode);
                         }
                     }
                     _ => {
-                        if error_code.as_ref().map_or(true, |code| code.trim().is_empty()) {
+                        if error_code
+                            .as_ref()
+                            .map_or(true, |code| code.trim().is_empty())
+                        {
                             return Err(ResultV2ValidationError::MissingAdapterErrorCode);
                         }
                     }
@@ -151,8 +157,8 @@ pub enum ResultV2ValidationError {
 mod tests {
     use super::*;
     use crate::{
-        Answer, ModelAttribution, ResourceUsage, TerminationReason,
-        Verification, VerificationStatus,
+        Answer, ModelAttribution, ResourceUsage, TerminationReason, Verification,
+        VerificationStatus,
     };
 
     fn base_result(status: ResultStatus) -> ResultEnvelope {
@@ -202,11 +208,31 @@ mod tests {
     fn all_six_d1_terminal_outcomes_round_trip_without_loss() {
         let cases = [
             (AdapterOutcome::Completed, ResultStatus::Completed, None),
-            (AdapterOutcome::Rejected, ResultStatus::Denied, Some("ADAPTER_REJECTED")),
-            (AdapterOutcome::Failed, ResultStatus::Failed, Some("ADAPTER_FAILED")),
-            (AdapterOutcome::TimedOut, ResultStatus::TimedOut, Some("ADAPTER_TIMEOUT")),
-            (AdapterOutcome::Cancelled, ResultStatus::Cancelled, Some("ADAPTER_CANCELLED")),
-            (AdapterOutcome::Unsupported, ResultStatus::Denied, Some("ADAPTER_UNSUPPORTED")),
+            (
+                AdapterOutcome::Rejected,
+                ResultStatus::Denied,
+                Some("ADAPTER_REJECTED"),
+            ),
+            (
+                AdapterOutcome::Failed,
+                ResultStatus::Failed,
+                Some("ADAPTER_FAILED"),
+            ),
+            (
+                AdapterOutcome::TimedOut,
+                ResultStatus::TimedOut,
+                Some("ADAPTER_TIMEOUT"),
+            ),
+            (
+                AdapterOutcome::Cancelled,
+                ResultStatus::Cancelled,
+                Some("ADAPTER_CANCELLED"),
+            ),
+            (
+                AdapterOutcome::Unsupported,
+                ResultStatus::Denied,
+                Some("ADAPTER_UNSUPPORTED"),
+            ),
         ];
 
         for (outcome, status, error_code) in cases {
