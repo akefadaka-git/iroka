@@ -519,7 +519,7 @@ impl SqliteSecurityStore {
             || receipt.issued_at >= receipt.expires_at
             || receipt.consumed_at < receipt.issued_at
             || receipt.consumed_at >= receipt.expires_at
-            || receipt.expires_at - receipt.issued_at > 900
+            || receipt.expires_at.checked_sub(receipt.issued_at).map_or(true, |lifetime| lifetime > 900)
         {
             return Err(ApprovalConsumptionError::Store(
                 SecurityStoreError::InvalidVersion,
