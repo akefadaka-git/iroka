@@ -507,7 +507,20 @@ impl SqliteSecurityStore {
         &self,
         receipt: ApprovalReceipt<'_>,
     ) -> Result<bool, ApprovalConsumptionError> {
-        if receipt.approval_id.trim().is_empty() || receipt.payload_digest.len() != 32 {
+        if receipt.approval_id.trim().is_empty()
+            || receipt.payload_digest.len() != 32
+            || receipt.owner_subject.trim().is_empty()
+            || receipt.signer_issuer.trim().is_empty()
+            || receipt.signer_key_id.trim().is_empty()
+            || receipt.request_subject.trim().is_empty()
+            || receipt.capability.trim().is_empty()
+            || receipt.resource.trim().is_empty()
+            || receipt.policy_version.trim().is_empty()
+            || receipt.issued_at >= receipt.expires_at
+            || receipt.consumed_at < receipt.issued_at
+            || receipt.consumed_at >= receipt.expires_at
+            || receipt.expires_at - receipt.issued_at > 900
+        {
             return Err(ApprovalConsumptionError::Store(
                 SecurityStoreError::InvalidVersion,
             ));
