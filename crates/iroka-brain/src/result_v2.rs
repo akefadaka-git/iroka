@@ -248,14 +248,17 @@ mod tests {
             let encoded = serde_json::to_string(&envelope).unwrap();
             let decoded: ResultEnvelopeV2 = serde_json::from_str(&encoded).unwrap();
             assert_eq!(decoded, envelope);
-            assert!(encoded.contains(&format!("\"outcome\":\"{}\"", match outcome {
-                AdapterOutcome::Completed => "completed",
-                AdapterOutcome::Rejected => "rejected",
-                AdapterOutcome::Failed => "failed",
-                AdapterOutcome::TimedOut => "timed_out",
-                AdapterOutcome::Cancelled => "cancelled",
-                AdapterOutcome::Unsupported => "unsupported",
-            })));
+            assert!(encoded.contains(&format!(
+                "\\"outcome\\":\\"{}\\"",
+                match outcome {
+                    AdapterOutcome::Completed => "completed",
+                    AdapterOutcome::Rejected => "rejected",
+                    AdapterOutcome::Failed => "failed",
+                    AdapterOutcome::TimedOut => "timed_out",
+                    AdapterOutcome::Cancelled => "cancelled",
+                    AdapterOutcome::Unsupported => "unsupported",
+                }
+            )));
         }
     }
 
