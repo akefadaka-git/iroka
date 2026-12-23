@@ -1,8 +1,9 @@
 name: Rust kernel verification
+# Trigger full hardening acceptance on the final implementation revision.
 
 on:
   push:
-    branches: [feat/igacms-a3-implementation, feat/control-plane-postgres-adapter, feat/security-store-verifier-lifecycle, feat/security-store-postgres-adapter]
+    branches: [feat/igacms-a3-implementation, feat/control-plane-postgres-adapter, feat/security-store-verifier-lifecycle, feat/security-store-postgres-adapter, feat/security-store-postgres-hardening]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -14,7 +15,6 @@ on:
     branches: [main, architecture/igacms-a2-ci-base, feat/control-plane-postgres-adapter]
     paths:
       - "Cargo.toml"
-      - "Cargo.lock"
       - "crates/**"
       - "docs/architecture/G01-CREDENTIAL-VERIFICATION.md"
       - "docs/architecture/G01-IDENTITY-CONTRACT.md"
@@ -37,27 +37,61 @@ jobs:
     timeout-minutes: 30
     env:
       # Disposable CI-only database. Never use production credentials here.
-      IROKA_TEST_DATABASE_URL: postgres://iroka_test:iroka_test@localhost:5432/iroka_test
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: iroka_test
-          POSTGRES_PASSWORD: iroka_test
-          POSTGRES_DB: iroka_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U iroka_test -d iroka_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
+      IROKA_TEST_DATABASE_URL: postgres://iroka_runtime:iroka_runtime@localhost:5432/iroka_test
+      IROKA_TEST_ADMIN_DATABASE_URL: postgres://postgres:iroka_admin@localhost:5432/iroka_test
+      IROKA_TEST_CA_CERT: ${{ github.workspace }}/.ci/postgres-tls/ca.crt
+      IROKA_TEST_UNTRUSTED_CA_CERT: ${{ github.workspace }}/.ci/postgres-tls/untrusted-ca.crt
+      IROKA_TEST_PLAINTEXT_DATABASE_URL: postgres://postgres:iroka_admin@localhost:5433/iroka_test
+      IROKA_TEST_EXPIRED_DATABASE_URL: postgres://postgres:iroka_admin@localhost:5434/iroka_test
+      IROKA_TEST_ROTATED_DATABASE_URL: postgres://postgres:iroka_admin@localhost:5435/iroka_test
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+
+      - name: Start TLS-only PostgreSQL and least-privilege role
+        run: |
+          set -euo pipefail
+          mkdir -p .ci/postgres-tls
+          openssl genrsa -out .ci/postgres-tls/ca.key 2048
+          openssl req -x509 -new -nodes -key .ci/postgres-tls/ca.key -sha256 -days 3650 -subj "/CN=IROKA-CI-Test-CA" -out .ci/postgres-tls/ca.crt
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout .ci/postgres-tls/untrusted-ca.key -sha256 -days 3650 -subj "/CN=IROKA-Untrusted-Test-CA" -out .ci/postgres-tls/untrusted-ca.crt
+          openssl genrsa -out .ci/postgres-tls/server.key 2048
+          openssl req -new -key .ci/postgres-tls/server.key -subj "/CN=localhost" -out .ci/postgres-tls/server.csr
+          printf "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n" > .ci/postgres-tls/server.ext
+          openssl x509 -req -in .ci/postgres-tls/server.csr -CA .ci/postgres-tls/ca.crt -CAkey .ci/postgres-tls/ca.key -CAcreateserial -out .ci/postgres-tls/server.crt -days 365 -sha256 -extfile .ci/postgres-tls/server.ext
+          openssl genrsa -out .ci/postgres-tls/expired.key 2048
+          openssl req -new -key .ci/postgres-tls/expired.key -subj "/CN=localhost" -out .ci/postgres-tls/expired.csr
+          openssl x509 -req -in .ci/postgres-tls/expired.csr -CA .ci/postgres-tls/ca.crt -CAkey .ci/postgres-tls/ca.key -CAcreateserial -out .ci/postgres-tls/expired.crt -days 0 -sha256 -extfile .ci/postgres-tls/server.ext
+          openssl genrsa -out .ci/postgres-tls/rotated.key 2048
+          openssl req -new -key .ci/postgres-tls/rotated.key -subj "/CN=localhost" -out .ci/postgres-tls/rotated.csr
+          openssl x509 -req -in .ci/postgres-tls/rotated.csr -CA .ci/postgres-tls/ca.crt -CAkey .ci/postgres-tls/ca.key -CAcreateserial -out .ci/postgres-tls/rotated.crt -days 365 -sha256 -extfile .ci/postgres-tls/server.ext
+          chmod 600 .ci/postgres-tls/server.key .ci/postgres-tls/expired.key .ci/postgres-tls/rotated.key
+          sudo chown 999:999 .ci/postgres-tls/server.key .ci/postgres-tls/expired.key .ci/postgres-tls/rotated.key
+          docker run -d --name iroka-postgres -p 5432:5432 \
+            -e POSTGRES_PASSWORD=iroka_admin -e POSTGRES_DB=iroka_test \
+            -v "$PWD/.ci/postgres-tls:/tls:ro" postgres:16 \
+            -c ssl=on -c ssl_cert_file=/tls/server.crt -c ssl_key_file=/tls/server.key
+          docker run -d --name iroka-postgres-plaintext -p 5433:5432 \
+            -e POSTGRES_PASSWORD=iroka_admin -e POSTGRES_DB=iroka_test postgres:16
+          docker run -d --name iroka-postgres-expired -p 5434:5432 \
+            -e POSTGRES_PASSWORD=iroka_admin -e POSTGRES_DB=iroka_test \
+            -v "$PWD/.ci/postgres-tls:/tls:ro" postgres:16 \
+            -c ssl=on -c ssl_cert_file=/tls/expired.crt -c ssl_key_file=/tls/expired.key
+          docker run -d --name iroka-postgres-rotated -p 5435:5432 \
+            -e POSTGRES_PASSWORD=iroka_admin -e POSTGRES_DB=iroka_test \
+            -v "$PWD/.ci/postgres-tls:/tls:ro" postgres:16 \
+            -c ssl=on -c ssl_cert_file=/tls/rotated.crt -c ssl_key_file=/tls/rotated.key
+          for port in 5432 5433 5434 5435; do
+            for attempt in $(seq 1 30); do
+              if pg_isready -h localhost -p "$port" -U postgres -d iroka_test; then break; fi
+              sleep 2
+            done
+          done
+          docker exec iroka-postgres psql -v ON_ERROR_STOP=1 -U postgres -d iroka_test -c "CREATE ROLE iroka_runtime LOGIN PASSWORD 'iroka_runtime';"
+          docker exec iroka-postgres psql -v ON_ERROR_STOP=1 -U postgres -d iroka_test -c "REVOKE TEMP ON DATABASE iroka_test FROM PUBLIC; GRANT CONNECT ON DATABASE iroka_test TO iroka_runtime;"
 
       - name: Install stable Rust toolchain
         run: |
@@ -83,4 +117,16 @@ jobs:
         run: cargo test -p iroka-kernel --features postgres-integration --test postgres_security_store --locked
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -A clippy::pedantic
+
+      - name: Upload resolved Cargo lockfile
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iroka-cargo-lockfile
+          path: Cargo.lock
+          if-no-files-found: error
+
+      - name: Stop PostgreSQL container
+        if: always()
+        run: docker rm -f iroka-postgres iroka-postgres-plaintext iroka-postgres-expired iroka-postgres-rotated || true

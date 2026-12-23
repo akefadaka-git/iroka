@@ -17,6 +17,8 @@ pub enum SecurityStoreError {
     Rollback,
     ConflictingVersion,
     InvalidVersion,
+    SignerRevoked,
+    CommandConflict,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +112,10 @@ impl SqliteSecurityStore {
              CREATE TABLE IF NOT EXISTS trust_bundle_history (
                version INTEGER PRIMARY KEY, digest BLOB NOT NULL, issued_at INTEGER NOT NULL,
                expires_at INTEGER NOT NULL, installed_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS security_command_replays (
+               command_id TEXT PRIMARY KEY, digest BLOB NOT NULL, owner_subject TEXT NOT NULL,
+               signer_key_id TEXT NOT NULL, consumed_at INTEGER NOT NULL
              );
              CREATE TABLE IF NOT EXISTS security_command_log (
                command_id TEXT PRIMARY KEY, digest BLOB NOT NULL, owner_subject TEXT NOT NULL,
@@ -345,13 +351,38 @@ impl SqliteSecurityStore {
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| SecurityStoreError::Unavailable)?;
-        let changed = tx.execute(
-            "INSERT OR IGNORE INTO approval_consumptions(approval_id, scope_digest, consumed_at) VALUES(?1, ?2, ?3)",
-            params![format!("security-command:{command_id}"), digest, i64::try_from(at).map_err(|_| SecurityStoreError::InvalidVersion)?]
-        ).map_err(|_| SecurityStoreError::Unavailable)?;
-        if changed == 0 {
-            return Ok(false);
+        let at_i = i64::try_from(at).map_err(|_| SecurityStoreError::InvalidVersion)?;
+        let signer_revoked: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM revoked_keys WHERE issuer=?1 AND key_id=?2)",
+                params!["iroka:owner-authority", signer_key_id],
+                |row| row.get(0),
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        if signer_revoked {
+            return Err(SecurityStoreError::SignerRevoked);
         }
+        let existing: Option<Vec<u8>> = tx
+            .query_row(
+                "SELECT digest FROM security_command_replays WHERE command_id=?1",
+                [command_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        if let Some(existing_digest) = existing {
+            return if existing_digest == digest {
+                Ok(false)
+            } else {
+                Err(SecurityStoreError::CommandConflict)
+            };
+        }
+        tx.execute(
+            "INSERT INTO security_command_replays(command_id, digest, owner_subject, signer_key_id, consumed_at)
+             VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![command_id, digest, owner_subject, signer_key_id, at_i],
+        )
+        .map_err(|_| SecurityStoreError::Unavailable)?;
         let (action_name, target_name, reason_text) = match &target {
             RevocationTarget::Credential {
                 issuer,
@@ -476,7 +507,23 @@ impl SqliteSecurityStore {
         &self,
         receipt: ApprovalReceipt<'_>,
     ) -> Result<bool, ApprovalConsumptionError> {
-        if receipt.approval_id.trim().is_empty() || receipt.payload_digest.len() != 32 {
+        if receipt.approval_id.trim().is_empty()
+            || receipt.payload_digest.len() != 32
+            || receipt.owner_subject.trim().is_empty()
+            || receipt.signer_issuer.trim().is_empty()
+            || receipt.signer_key_id.trim().is_empty()
+            || receipt.request_subject.trim().is_empty()
+            || receipt.capability.trim().is_empty()
+            || receipt.resource.trim().is_empty()
+            || receipt.policy_version.trim().is_empty()
+            || receipt.issued_at >= receipt.expires_at
+            || receipt.consumed_at < receipt.issued_at
+            || receipt.consumed_at >= receipt.expires_at
+            || receipt
+                .expires_at
+                .checked_sub(receipt.issued_at)
+                .map_or(true, |lifetime| lifetime > 900)
+        {
             return Err(ApprovalConsumptionError::Store(
                 SecurityStoreError::InvalidVersion,
             ));

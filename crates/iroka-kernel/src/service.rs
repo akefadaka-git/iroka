@@ -253,7 +253,9 @@ pub fn authorize_authenticated_with_owner_approval<S: AuditSink>(
                         }
                         OwnerApprovalError::ScopeMismatch => DecisionReason::ApprovalScopeMismatch,
                         OwnerApprovalError::UnknownOwnerKey => DecisionReason::ApprovalUnauthorized,
-                        OwnerApprovalError::Revoked | OwnerApprovalError::Replay => {
+                        OwnerApprovalError::Revoked
+                        | OwnerApprovalError::Replay
+                        | OwnerApprovalError::CommandConflict => {
                             DecisionReason::ApprovalRevokedOrUnknown
                         }
                         OwnerApprovalError::InvalidSignature

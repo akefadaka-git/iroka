@@ -4,9 +4,14 @@
 //! gives independent processes a single serialization order for trust updates,
 //! signed revocations and approval consumption without relying on a Rust mutex.
 
+use std::path::Path;
+use std::str::FromStr;
 use std::sync::Mutex;
 
-use postgres::{Client, NoTls};
+use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode, SslVersion};
+use postgres::config::SslMode;
+use postgres::{Client, Config};
+use postgres_openssl::MakeTlsConnector;
 
 use crate::identity_crypto::{RevocationChecker, RevocationError};
 use crate::persistence::SecurityStore;
@@ -20,6 +25,10 @@ const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS trust_bundle_history (
     version BIGINT PRIMARY KEY, digest BYTEA NOT NULL, issued_at BIGINT NOT NULL,
     expires_at BIGINT NOT NULL, installed_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS security_command_replays (
+    command_id TEXT PRIMARY KEY, digest BYTEA NOT NULL, owner_subject TEXT NOT NULL,
+    signer_key_id TEXT NOT NULL, consumed_at BIGINT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS security_command_log (
     command_id TEXT PRIMARY KEY, digest BYTEA NOT NULL, owner_subject TEXT NOT NULL,
@@ -53,42 +62,85 @@ CREATE TABLE IF NOT EXISTS approval_consumptions (
 );";
 
 /// PostgreSQL-backed implementation of the SecurityStore contract.
-///
-/// Each instance owns a database connection. Multiple instances/processes may
-/// safely share the same database; write serialization is enforced by a
-/// transaction-scoped PostgreSQL advisory lock, not by this instance's mutex.
 pub struct PostgresSecurityStore {
     client: Mutex<Client>,
 }
 
 impl PostgresSecurityStore {
-    /// Connect to PostgreSQL and initialize tables in the public schema.
-    pub fn connect(database_url: &str) -> Result<Self, SecurityStoreError> {
-        Self::connect_with_schema(database_url, "public")
-    }
-
-    /// Connect and initialize tables in a validated schema.
-    ///
-    /// The schema is created if absent. Restricting identifiers to a simple
-    /// ASCII form prevents SQL identifier injection in SET search_path.
-    pub fn connect_with_schema(
+    /// Provision the schema using a migration/owner connection. This is the only
+    /// adapter entry point that creates schemas or tables.
+    pub fn initialize_schema(
         database_url: &str,
         schema: &str,
-    ) -> Result<Self, SecurityStoreError> {
-        if !valid_schema_name(schema) {
+        ca_certificate: &Path,
+    ) -> Result<(), SecurityStoreError> {
+        if !valid_schema_name(schema) || !ca_certificate.is_file() {
             return Err(SecurityStoreError::Unavailable);
         }
-        let mut client =
-            Client::connect(database_url, NoTls).map_err(|_| SecurityStoreError::Unavailable)?;
+        let mut client = connect_tls(database_url, ca_certificate)?;
         client
             .batch_execute(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\""))
             .map_err(|_| SecurityStoreError::Unavailable)?;
+        let mut tx = client
+            .transaction()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        tx.batch_execute(&format!("SET LOCAL search_path TO \"{schema}\""))
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        tx.batch_execute(SCHEMA)
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        tx.commit().map_err(|_| SecurityStoreError::Unavailable)
+    }
+
+    /// Connect with verified TLS to a pre-provisioned schema using a least-privilege
+    /// runtime role. This method performs no DDL and rejects CREATE/TEMP privileges.
+    pub fn connect_with_schema(
+        database_url: &str,
+        schema: &str,
+        ca_certificate: &Path,
+    ) -> Result<Self, SecurityStoreError> {
+        if !valid_schema_name(schema) || !ca_certificate.is_file() {
+            return Err(SecurityStoreError::Unavailable);
+        }
+        let mut client = connect_tls(database_url, ca_certificate)?;
         client
             .batch_execute(&format!("SET search_path TO \"{schema}\""))
             .map_err(|_| SecurityStoreError::Unavailable)?;
-        client
-            .batch_execute(SCHEMA)
+        let privileges = client
+            .query_one(
+                "SELECT has_schema_privilege(current_user, $1, 'USAGE'),
+                        has_schema_privilege(current_user, $1, 'CREATE'),
+                        has_database_privilege(current_user, current_database(), 'CREATE'),
+                        has_database_privilege(current_user, current_database(), 'TEMP')",
+                &[&schema],
+            )
             .map_err(|_| SecurityStoreError::Unavailable)?;
+        let can_use: bool = privileges.get(0);
+        let can_create: bool = privileges.get(1);
+        let can_create_schema: bool = privileges.get(2);
+        let can_temp: bool = privileges.get(3);
+        if !can_use || can_create || can_create_schema || can_temp {
+            return Err(SecurityStoreError::Unavailable);
+        }
+        let required_tables = [
+            "trust_bundle_history",
+            "security_command_replays",
+            "security_command_log",
+            "approval_receipts",
+            "trust_bundle_state",
+            "revoked_credentials",
+            "revoked_keys",
+            "revoked_approvals",
+            "approval_consumptions",
+        ];
+        for table in required_tables {
+            let exists: bool = client
+                .query_one("SELECT to_regclass($1) IS NOT NULL", &[&table])
+                .map_err(|_| SecurityStoreError::Unavailable)?
+                .get(0);
+            if !exists {
+                return Err(SecurityStoreError::Unavailable);
+            }
+        }
         Ok(Self {
             client: Mutex::new(client),
         })
@@ -99,6 +151,33 @@ impl PostgresSecurityStore {
             .lock()
             .map_err(|_| SecurityStoreError::Unavailable)
     }
+}
+
+fn connect_tls(database_url: &str, ca_certificate: &Path) -> Result<Client, SecurityStoreError> {
+    if !ca_certificate.is_file() {
+        return Err(SecurityStoreError::Unavailable);
+    }
+    let mut builder =
+        SslConnector::builder(SslMethod::tls()).map_err(|_| SecurityStoreError::Unavailable)?;
+    builder
+        .set_ca_file(ca_certificate)
+        .map_err(|_| SecurityStoreError::Unavailable)?;
+    builder.set_verify(SslVerifyMode::PEER);
+    builder
+        .set_min_proto_version(Some(SslVersion::TLS1_2))
+        .map_err(|_| SecurityStoreError::Unavailable)?;
+    let mut tls = MakeTlsConnector::new(builder.build());
+    tls.set_callback(|configuration, _domain| {
+        configuration.set_verify(SslVerifyMode::PEER);
+        configuration.set_verify_hostname(true);
+        configuration.set_use_server_name_indication(true);
+        Ok(())
+    });
+    let mut config = Config::from_str(database_url).map_err(|_| SecurityStoreError::Unavailable)?;
+    config.ssl_mode(SslMode::Require);
+    config
+        .connect(tls)
+        .map_err(|_| SecurityStoreError::Unavailable)
 }
 
 fn valid_schema_name(schema: &str) -> bool {
@@ -207,7 +286,23 @@ impl SecurityStore for PostgresSecurityStore {
         &self,
         receipt: ApprovalReceipt<'_>,
     ) -> Result<bool, ApprovalConsumptionError> {
-        if receipt.approval_id.trim().is_empty() || receipt.payload_digest.len() != 32 {
+        if receipt.approval_id.trim().is_empty()
+            || receipt.payload_digest.len() != 32
+            || receipt.owner_subject.trim().is_empty()
+            || receipt.signer_issuer.trim().is_empty()
+            || receipt.signer_key_id.trim().is_empty()
+            || receipt.request_subject.trim().is_empty()
+            || receipt.capability.trim().is_empty()
+            || receipt.resource.trim().is_empty()
+            || receipt.policy_version.trim().is_empty()
+            || receipt.issued_at >= receipt.expires_at
+            || receipt.consumed_at < receipt.issued_at
+            || receipt.consumed_at >= receipt.expires_at
+            || receipt
+                .expires_at
+                .checked_sub(receipt.issued_at)
+                .map_or(true, |lifetime| lifetime > 900)
+        {
             return Err(ApprovalConsumptionError::Store(
                 SecurityStoreError::InvalidVersion,
             ));
@@ -301,16 +396,37 @@ impl SecurityStore for PostgresSecurityStore {
             .map_err(|_| SecurityStoreError::Unavailable)?;
         lock_writes(&mut tx).map_err(|_| SecurityStoreError::Unavailable)?;
 
-        let inserted = tx
-            .execute(
-                "INSERT INTO approval_consumptions(approval_id, scope_digest, consumed_at)
-             VALUES($1, $2, $3) ON CONFLICT(approval_id) DO NOTHING",
-                &[&format!("security-command:{command_id}"), &digest, &at],
+        let signer_revoked: bool = tx
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM revoked_keys WHERE issuer = $1 AND key_id = $2)",
+                &[&"iroka:owner-authority", &signer_key_id],
             )
-            .map_err(|_| SecurityStoreError::Unavailable)?;
-        if inserted == 0 {
-            return Ok(false);
+            .map_err(|_| SecurityStoreError::Unavailable)?
+            .get(0);
+        if signer_revoked {
+            return Err(SecurityStoreError::SignerRevoked);
         }
+
+        if let Some(row) = tx
+            .query_opt(
+                "SELECT digest FROM security_command_replays WHERE command_id = $1",
+                &[&command_id],
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?
+        {
+            let existing_digest: Vec<u8> = row.get(0);
+            return if existing_digest == digest {
+                Ok(false)
+            } else {
+                Err(SecurityStoreError::CommandConflict)
+            };
+        }
+        tx.execute(
+            "INSERT INTO security_command_replays(command_id, digest, owner_subject, signer_key_id, consumed_at)
+             VALUES($1, $2, $3, $4, $5)",
+            &[&command_id, &digest, &owner_subject, &signer_key_id, &at],
+        )
+        .map_err(|_| SecurityStoreError::Unavailable)?;
 
         let (action, target_name, reason) = match &target {
             RevocationTarget::Credential {

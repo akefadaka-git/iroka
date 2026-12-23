@@ -8,7 +8,7 @@ rust-version.workspace = true
 
 [features]
 dev-no-revocations = []
-postgres-integration = ["dep:postgres"]
+postgres-integration = ["dep:postgres", "dep:openssl", "dep:postgres-openssl"]
 
 [dependencies]
 base64 = "=0.22.1"
@@ -20,6 +20,8 @@ sha1 = "=0.10.6"
 sha2 = "=0.10.9"
 rusqlite = { version = "=0.32.1", features = ["bundled"] }
 postgres = { version = "=0.19.9", optional = true }
+openssl = { version = "=0.10.81", optional = true }
+postgres-openssl = { version = "=0.5.3", optional = true }
 
 [lints]
 workspace = true
