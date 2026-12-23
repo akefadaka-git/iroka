@@ -67,18 +67,6 @@ jobs:
           cargo --version
 
 
-      - name: Resolve PostgreSQL feature dependencies and compile adapter
-        run: cargo check --workspace --all-targets --features postgres-integration
-
-      - name: Preserve generated dependency lock for review
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: step4-generated-cargo-lock
-          path: Cargo.lock
-          if-no-files-found: error
-          retention-days: 3
-
       - name: Check formatting
         run: cargo fmt --all -- --check
 
