@@ -427,3 +427,149 @@ fn postgres_signed_command_rejects_previously_revoked_signer() {
         Err(SecurityStoreError::SignerRevoked)
     );
 }
+
+#[test]
+fn postgres_tls_accepts_trusted_server_certificate() {
+    let harness = Harness::new();
+    let mut client = tls_client(&harness.database_url, &harness.ca_certificate)
+        .expect("trusted CA and matching localhost SAN must connect");
+    let tls_active: bool = client
+        .query_one(
+            "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()",
+            &[],
+        )
+        .expect("inspect current TLS session")
+        .get(0);
+    assert!(tls_active, "PostgreSQL session must be encrypted");
+}
+
+#[test]
+fn postgres_tls_rejects_untrusted_ca() {
+    let harness = Harness::new();
+    let untrusted = PathBuf::from(std::env::var("IROKA_TEST_UNTRUSTED_CA_CERT")
+        .expect("CI must provide a separate, untrusted CA certificate"));
+    assert_ne!(untrusted, harness.ca_certificate);
+    assert_eq!(
+        PostgresSecurityStore::connect_with_schema(
+            &harness.database_url,
+            &harness.schema,
+            &untrusted,
+        )
+        .err(),
+        Some(SecurityStoreError::Unavailable)
+    );
+}
+
+#[test]
+fn postgres_tls_rejects_hostname_mismatch() {
+    let harness = Harness::new();
+    let wrong_host = harness.database_url.replace("localhost", "127.0.0.1");
+    assert_ne!(wrong_host, harness.database_url);
+    assert_eq!(
+        PostgresSecurityStore::connect_with_schema(
+            &wrong_host,
+            &harness.schema,
+            &harness.ca_certificate,
+        )
+        .err(),
+        Some(SecurityStoreError::Unavailable)
+    );
+}
+
+#[test]
+fn postgres_tls_rejects_missing_trust_configuration() {
+    let harness = Harness::new();
+    let missing = harness.ca_certificate.with_file_name("missing-ca.pem");
+    assert_eq!(
+        PostgresSecurityStore::connect_with_schema(
+            &harness.database_url,
+            &harness.schema,
+            &missing,
+        )
+        .err(),
+        Some(SecurityStoreError::Unavailable)
+    );
+}
+
+#[test]
+fn postgres_runtime_role_cannot_create_schema_or_tables_or_temp_objects() {
+    let harness = Harness::new();
+    let mut runtime = tls_client(&harness.database_url, &harness.ca_certificate)
+        .expect("runtime role connects with verified TLS");
+    assert!(runtime.batch_execute("CREATE SCHEMA forbidden_schema").is_err());
+    assert!(runtime.batch_execute("CREATE TABLE forbidden_table(id INT)").is_err());
+    assert!(runtime.batch_execute("CREATE TEMP TABLE shadow_revoked_keys(id INT)").is_err());
+}
+
+#[test]
+fn postgres_runtime_role_can_execute_required_security_operations() {
+    let harness = Harness::new();
+    let store = harness.store();
+    assert_eq!(store.install_trust_bundle(1, &[51; 32], 10, 100, 11), Ok(()));
+    assert_eq!(store.consume_approval(receipt("approval:least-privilege", "runtime-owner")), Ok(true));
+    assert_eq!(
+        store.apply_signed_revocation(
+            "command:least-privilege",
+            "owner:test",
+            "runtime-owner",
+            &[52; 32],
+            21,
+            RevocationTarget::Credential {
+                issuer: "issuer:runtime".into(),
+                credential_id: "credential:runtime".into(),
+                reason: "test".into(),
+            },
+        ),
+        Ok(true)
+    );
+}
+
+#[test]
+fn postgres_schema_isolation_prevents_cross_schema_reads() {
+    let harness = Harness::new();
+    let other_schema = format!("other_{}", harness.schema);
+    PostgresSecurityStore::initialize_schema(
+        &harness.admin_database_url,
+        &other_schema,
+        &harness.ca_certificate,
+    ).expect("initialize separate schema");
+    let mut admin = tls_client(&harness.admin_database_url, &harness.ca_certificate)
+        .expect("admin TLS connection");
+    admin.batch_execute(&format!(
+        "GRANT USAGE ON SCHEMA {other_schema} TO iroka_runtime; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {other_schema} TO iroka_runtime;"
+    )).expect("grant limited access for isolation assertion");
+    let other = PostgresSecurityStore::connect_with_schema(
+        &harness.database_url,
+        &other_schema,
+        &harness.ca_certificate,
+    ).expect("connect to the explicitly selected second schema");
+    other.install_trust_bundle(2, &[53; 32], 20, 200, 21).unwrap();
+    assert_eq!(harness.store().highest_trust_bundle_version(), Ok(None));
+    assert_eq!(other.highest_trust_bundle_version(), Ok(Some(2)));
+    drop(other);
+    admin.batch_execute(&format!("DROP SCHEMA {other_schema} CASCADE"))
+        .expect("remove second test schema");
+}
+
+#[test]
+fn postgres_search_path_cannot_redirect_security_queries() {
+    let harness = Harness::new();
+    let mut runtime = tls_client(&harness.database_url, &harness.ca_certificate)
+        .expect("runtime TLS connection");
+    let current_schema: String = runtime.query_one("SELECT current_schema()", &[])
+        .expect("read selected schema").get(0);
+    assert_eq!(current_schema, harness.schema);
+    assert!(runtime.batch_execute("CREATE TEMP TABLE revoked_keys(issuer TEXT, key_id TEXT)").is_err());
+    assert_eq!(harness.store().key_revoked("issuer:none", "key:none"), Ok(false));
+}
+
+#[test]
+fn postgres_approval_receipt_rejects_invalid_time_window() {
+    let harness = Harness::new();
+    let mut invalid = receipt("approval:bad-window", "owner-key");
+    invalid.expires_at = invalid.issued_at;
+    assert_eq!(
+        harness.store().consume_approval(invalid),
+        Err(ApprovalConsumptionError::Store(SecurityStoreError::InvalidVersion))
+    );
+}
