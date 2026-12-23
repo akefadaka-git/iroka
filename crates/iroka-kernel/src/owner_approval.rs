@@ -426,8 +426,8 @@ impl OwnerApprovalVerifier {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RiskLevel;
     use crate::identity_crypto::RevocationChecker;
+    use crate::RiskLevel;
     use crate::SqliteSecurityStore;
     use ed25519_dalek::{Signer, SigningKey};
 
