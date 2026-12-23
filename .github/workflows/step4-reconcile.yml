@@ -1,0 +1,56 @@
+name: Step 4 one-time lock and formatting reconciliation
+
+on:
+  push:
+    branches: [feat/security-store-postgres-adapter]
+    paths:
+      - ".github/workflows/step4-reconcile.yml"
+
+permissions: {}
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Step 4 branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: feat/security-store-postgres-adapter
+          persist-credentials: true
+
+      - name: Install stable Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+
+      - name: Reconcile lockfile from declared workspace dependencies
+        run: cargo check --workspace --all-targets --features postgres-integration
+
+      - name: Apply canonical Rust formatting
+        run: cargo fmt --all
+
+      - name: Remove temporary lock-generation workflow step
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path(".github/workflows/rust-kernel.yml")
+          text = path.read_text()
+          start = text.index("      - name: Resolve PostgreSQL feature dependencies and compile adapter\n")
+          end = text.index("      - name: Check formatting\n", start)
+          text = text[:start] + text[end:]
+          path.write_text(text)
+          PY
+
+      - name: Commit only reconciled Step 4 files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock crates/iroka-kernel/src/postgres_security_store.rs crates/iroka-kernel/tests/postgres_security_store.rs .github/workflows/rust-kernel.yml
+          git rm .github/workflows/step4-reconcile.yml
+          git commit -m "Reconcile PostgreSQL security store lock and formatting"
+          git push origin HEAD:feat/security-store-postgres-adapter
+          gh api --method POST repos/akefadaka-git/iroka/actions/workflows/rust-kernel.yml/dispatches -f ref=feat/security-store-postgres-adapter
