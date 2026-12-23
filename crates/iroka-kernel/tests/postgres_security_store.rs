@@ -578,11 +578,22 @@ fn postgres_search_path_cannot_redirect_security_queries() {
     let harness = Harness::new();
     let mut runtime = tls_client(&harness.database_url, &harness.ca_certificate)
         .expect("runtime TLS connection");
+    runtime
+        .batch_execute(&format!("SET search_path TO \"{}\"", harness.schema))
+        .expect("select only the configured schema");
     let current_schema: String = runtime.query_one("SELECT current_schema()", &[])
         .expect("read selected schema").get(0);
     assert_eq!(current_schema, harness.schema);
     assert!(runtime.batch_execute("CREATE TEMP TABLE revoked_keys(issuer TEXT, key_id TEXT)").is_err());
-    assert_eq!(harness.store().key_revoked("issuer:none", "key:none"), Ok(false));
+
+    let mut admin = tls_client(&harness.admin_database_url, &harness.ca_certificate)
+        .expect("admin TLS connection");
+    admin.batch_execute(
+        "CREATE TABLE public.revoked_keys(issuer TEXT, key_id TEXT, revoked_at BIGINT, reason TEXT, PRIMARY KEY(issuer,key_id));
+         INSERT INTO public.revoked_keys VALUES('issuer:shadow','key:shadow',1,'shadow');"
+    ).expect("create a public-schema shadow relation");
+    assert_eq!(harness.store().key_revoked("issuer:shadow", "key:shadow"), Ok(false));
+    admin.batch_execute("DROP TABLE public.revoked_keys").expect("remove public shadow relation");
 }
 
 #[test]
