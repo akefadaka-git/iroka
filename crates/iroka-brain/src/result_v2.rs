@@ -119,7 +119,7 @@ impl ResultEnvelopeV2 {
         }
         self.adapter_invocation.validate()?;
 
-        if let AdapterInvocation::Invoked { outcome, .. } = self.adapter_invocation {
+        if let AdapterInvocation::Invoked { outcome, .. } = &self.adapter_invocation {
             let compatible = match outcome {
                 AdapterOutcome::Completed => true,
                 AdapterOutcome::Rejected | AdapterOutcome::Unsupported => {
