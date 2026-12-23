@@ -9,7 +9,8 @@ use iroka_kernel::{
     RevocationTarget, SecurityStore, SecurityStoreError,
 };
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode, SslVersion};
-use postgres::{Client, Config, SslMode};
+use postgres::config::SslMode;
+use postgres::{Client, Config};
 use postgres_openssl::MakeTlsConnector;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
