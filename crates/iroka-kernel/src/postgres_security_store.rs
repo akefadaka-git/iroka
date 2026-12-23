@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS trust_bundle_history (
     version BIGINT PRIMARY KEY, digest BYTEA NOT NULL, issued_at BIGINT NOT NULL,
     expires_at BIGINT NOT NULL, installed_at BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS security_command_replays (
+    command_id TEXT PRIMARY KEY, digest BYTEA NOT NULL, owner_subject TEXT NOT NULL,
+    signer_key_id TEXT NOT NULL, consumed_at BIGINT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS security_command_log (
     command_id TEXT PRIMARY KEY, digest BYTEA NOT NULL, owner_subject TEXT NOT NULL,
     signer_key_id TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL,
@@ -301,16 +305,37 @@ impl SecurityStore for PostgresSecurityStore {
             .map_err(|_| SecurityStoreError::Unavailable)?;
         lock_writes(&mut tx).map_err(|_| SecurityStoreError::Unavailable)?;
 
-        let inserted = tx
-            .execute(
-                "INSERT INTO approval_consumptions(approval_id, scope_digest, consumed_at)
-             VALUES($1, $2, $3) ON CONFLICT(approval_id) DO NOTHING",
-                &[&format!("security-command:{command_id}"), &digest, &at],
+        let signer_revoked: bool = tx
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM revoked_keys WHERE issuer = $1 AND key_id = $2)",
+                &[&"iroka:owner-authority", &signer_key_id],
             )
-            .map_err(|_| SecurityStoreError::Unavailable)?;
-        if inserted == 0 {
-            return Ok(false);
+            .map_err(|_| SecurityStoreError::Unavailable)?
+            .get(0);
+        if signer_revoked {
+            return Err(SecurityStoreError::SignerRevoked);
         }
+
+        if let Some(row) = tx
+            .query_opt(
+                "SELECT digest FROM security_command_replays WHERE command_id = $1",
+                &[&command_id],
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?
+        {
+            let existing_digest: Vec<u8> = row.get(0);
+            return if existing_digest == digest {
+                Ok(false)
+            } else {
+                Err(SecurityStoreError::CommandConflict)
+            };
+        }
+        tx.execute(
+            "INSERT INTO security_command_replays(command_id, digest, owner_subject, signer_key_id, consumed_at)
+             VALUES($1, $2, $3, $4, $5)",
+            &[&command_id, &digest, &owner_subject, &signer_key_id, &at],
+        )
+        .map_err(|_| SecurityStoreError::Unavailable)?;
 
         let (action, target_name, reason) = match &target {
             RevocationTarget::Credential {
