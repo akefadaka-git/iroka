@@ -51,9 +51,9 @@ pub use owner_approval::{
     OwnerSecurityCommandPayload, SignedOwnerApproval, SignedOwnerSecurityCommand, TrustedOwnerKey,
 };
 pub use persistence::SecurityStore;
+pub use policy::{Policy, RiskLevel};
 #[cfg(feature = "postgres-integration")]
 pub use postgres_security_store::PostgresSecurityStore;
-pub use policy::{Policy, RiskLevel};
 pub use request::AuthorizationRequest;
 pub use security_store::{
     ApprovalConsumptionError, ApprovalReceipt, RevocationTarget, SecurityStoreError,
