@@ -1,8 +1,8 @@
 # IROKA Hosting and Database Provider Decision Record
 
 **Record ID:** IROKA-ADR-OPS-001  
-**Status:** Proposed evidence-backed disposition; Owner ratification required  
-**Date:** 2026-12-23  
+**Status:** D1 DATABASE PROVIDER RATIFIED; A2 PERSISTENCE/HOSTING ANALYSIS COMPLETE AS A PROPOSED ARCHITECTURE; APPLICATION HOST OPEN  
+**Date:** 2026-12-23 (A2 review update)  
 **Scope:** Application hosting provider and transactional database provider  
 **Repository baseline:** `main` at review time  
 **Change class:** Documentation only
@@ -74,7 +74,7 @@ The repository preflight currently expects a direct endpoint. That requirement m
 
 ### D1 — Database provider: Neon PostgreSQL
 
-**Disposition:** Retain Neon PostgreSQL as the selected/intended managed PostgreSQL provider in project records, subject to A2 architecture and operational acceptance.
+**Disposition:** RATIFIED — retain Neon PostgreSQL as IROKA's intended managed PostgreSQL provider. This is a provider-selection decision only; it is not operational acceptance, environment activation, or permission to provision.
 
 Rationale:
 - The production read-only preflight is explicitly designed around Neon-specific PostgreSQL checks.
@@ -126,17 +126,181 @@ Until the gates above are reconciled and the Owner separately authorizes the rel
 
 Read-only inspection of existing repository and provider metadata may continue, provided it does not wake or modify archived infrastructure.
 
-## 6. Acceptance criteria for closing this record
+## 6. A2 persistence-boundary analysis and proposed disposition
 
-This record may be marked **RATIFIED / RECONCILED** only when:
-- the Owner confirms Neon PostgreSQL as the database-provider choice or approves a documented replacement;
-- SQLite/PostgreSQL ownership and migration architecture are resolved;
-- the application-host provider and region are explicitly selected in a separate decision;
-- the deployment profile's data-governance and legal prerequisites are reviewed;
-- the environment topology, role model, backup/restore and release controls are documented;
-- evidence is reviewed against exact repository SHAs and provider metadata.
+### 6.1 Verified implementation facts
 
-Closing this record is not deployment authorization. Provisioning, migration and release each require their own explicit authorization and gates.
+The current main tree contains a Cargo workspace with exactly one member, crates/iroka-kernel. The crate is a Rust library; the workspace contains no binary target, HTTP server, listener, web framework, client application, or runnable deployment service. The tracked tree contains no Dockerfile, Compose file, Kubernetes/Helm package, Terraform module, or host-specific manifest.
+
+The Kernel's current storage implementation is local SQLite:
+
+- crates/iroka-kernel/Cargo.toml pins rusqlite 0.32.1 with bundled SQLite (blob 6c507b54f48180f565d008bfb9c75cebdc3f178e).
+- src/security_store.rs defines SqliteSecurityStore, stores trust-bundle version state, revocations, Owner approval consumption and security command records, and explicitly says the adapter is intended for a single-node authority service; multi-node deployments require a shared transactional adapter (blob bc989b99fc923aa0320ba5d072db6060fae72f40).
+- src/audit_store.rs defines an append-only SQLite audit sink with a local SHA-256 event chain and explicitly says production must externally anchor signed checkpoints (blob 8d0a976c0a6bf1616e3a72c558965fdf153a868d).
+- src/service.rs composes authorization through an abstract AuditSink; it does not itself implement a network service or a PostgreSQL adapter (blob 20a978bbd5b7bf6e0eaf38d92a4e10c5c7ee9682).
+- The README describes hybrid cloud/local operation as an architectural goal, not a currently deployed product topology.
+
+### 6.2 Proposed persistence ownership
+
+Adopt the following as the A2 target contract for implementation planning, subject to Owner approval of the security-critical semantics:
+
+| Data class | Proposed authoritative location | Local SQLite role | Required invariant |
+|---|---|---|---|
+| Device/local working state, offline drafts, local caches | Local device/service SQLite | Primary local store | Offline availability; encrypted device storage; explicit sync lifecycle |
+| Shared tenant, account, organization and cross-device records | Neon PostgreSQL | Bounded cache/read replica only; never an independent writer | PostgreSQL is canonical; tenant scope enforced in every query and transaction |
+| Shared identity/trust registry, revocations, monotonic trust-bundle version and approval-consumption receipts | Neon PostgreSQL for a multi-node/shared authority; SQLite only in a deliberately single-node deployment | Local replica/cache or single-node authority only | Atomic uniqueness/consumption, monotonic versioning, fail-closed on store unavailability |
+| Shared audit/event ledger | Neon PostgreSQL as transactional event store, with independent signed checkpoint anchoring and immutable export/backup | Local append buffer only when offline, with sequence/provenance and replay controls | No silent loss, reordering, duplicate acceptance or unanchored claims of tamper-proof history |
+| Large original files and derived artifacts | Separate object-storage contract/provider, not SQLite blobs or assumed PostgreSQL payload storage | Local encrypted staging/cache | Content hash, tenant/access classification, retention, immutable provenance and recoverable references |
+| Search indexes, embeddings and derived caches | Rebuildable derived stores selected later by workload | Local cache where useful | Source-of-truth remains the canonical record; derived data is permission-filtered and reproducible |
+
+Important boundary: Do not mechanically migrate every SQLite table to PostgreSQL or dual-write the same record to both systems. The adapter boundary must be explicit. Local-first state and globally authoritative security state have different consistency requirements.
+
+### 6.3 Required transaction and synchronization semantics
+
+1. Single writer per authoritative record: every record class has one canonical writer. SQLite and PostgreSQL must not accept concurrent independent writes to the same logical record.
+2. Offline sync: local mutations are versioned and queued in a transactional outbox. The server deduplicates by stable operation/idempotency ID and records accepted/rejected/conflicted outcomes. Retries are safe and do not duplicate effects.
+3. Conflict policy: merge only where the domain defines a deterministic, lossless merge. Identity, governance, trust, revocation, approval and audit conflicts must fail closed or require authorized resolution; last-write-wins is prohibited for these classes.
+4. Security atomicity: verify-and-consume of an Owner approval, revocation checks, and monotonic trust-version updates must be transactionally atomic in the canonical shared store. A stale replica cannot authorize protected work.
+5. Audit ordering: audit event IDs are unique; ordering/correlation is durable; signed checkpoints are exported to an independent trust boundary. A local hash chain alone is not external tamper resistance.
+6. Tenant isolation: tenant identity comes from the verified principal and policy context, not caller-controlled query parameters. Database constraints/RLS or an equivalently proven isolation layer must be tested against cross-tenant access.
+7. Migration discipline: schema changes are versioned, forward/backward compatibility is declared, migration identity is separate from runtime identity, and rollback is a tested compensating plan—not an assumption that destructive DDL can be reversed.
+8. Failure behavior: unavailable PostgreSQL, stale security state, failed audit append, or uncertain commit outcome must not result in an implicit ALLOW. Mutations use idempotency/status lookup after ambiguous network failures.
+9. Local protection: SQLite database, WAL/SHM files, backups and parent directories receive restrictive permissions and encryption at rest appropriate to the device threat model. File-level permissions alone are not encryption.
+10. Recovery: backup and point-in-time recovery are tested for PostgreSQL; local SQLite recovery is tested separately. Restores must preserve monotonic security state and audit evidence.
+
+### 6.4 PostgreSQL integration decision gates
+
+The current repository has no PostgreSQL Rust driver or adapter. Before implementation, A2 must choose and test:
+
+- A maintained Rust PostgreSQL driver compatible with the eventual service runtime (candidate evaluation may include sqlx or tokio-postgres; neither is adopted by this record).
+- Connection pooling for application request traffic versus direct connections for migrations and session-dependent operations, consistent with Neon's documented connection guidance.
+- TLS certificate validation, hostname verification, secret delivery, connection limits, timeouts, cancellation and bounded retry behavior.
+- Schema ownership, migration runner, lock strategy, expand/contract migrations, rollback/forward-fix policy and compatibility with active application versions.
+- Whether row-level security is used, how tenant context is set safely, and how privileged paths are separately constrained.
+- Integration tests for concurrent approval consumption, duplicate/replayed events, revocation races, failover, stale reads, tenant isolation and restore.
+
+Neon remains the selected database provider, but its branch topology, compute, region, database/schema names, roles, endpoint, backup/PITR policy and live readiness remain unverified. The previously observed Neon branches remain archived and untouched.
+
+## 7. A2 application-hosting options analysis (no selection)
+
+### 7.1 Workload readiness gate
+
+A provider comparison cannot be converted into a host selection until IROKA has a deployable workload. The current repository is a Rust library and contracts, not an HTTP service or user-facing application. It has no stable process entrypoint, API listener, health/readiness endpoint, background-worker contract, container image, static frontend, object-storage integration or runtime configuration schema.
+
+Therefore, the hosting options below are a shortlist for later qualification, not approved providers or deployment instructions.
+
+### 7.2 Candidate comparison
+
+| Candidate | Evidence-backed fit | Material constraints / risks | A2 disposition |
+|---|---|---|---|
+| Render | Managed web/private services, Rust Rocket quickstart, Docker deploy, private networking, persistent disks. | Published regions are Oregon, Ohio, Virginia, Frankfurt and Singapore; no Africa region in the current regions list. A persistent disk is single-instance and prevents multi-instance scaling/zero-downtime deploys. Existing connected Render workspace had no IROKA service. | Keep as a PaaS comparator; not selected. SQLite-backed single-node deployment would be a poor fit for horizontal scaling. |
+| Fly.io | Rust/container-oriented Machines; regions include Johannesburg; managed Postgres is available only in a subset of regions. | Johannesburg is listed as an app region but not as a Managed Postgres region. Volumes are host-local, one volume attaches to one Machine, and are not replicated automatically. With Neon external DB, measure cross-region latency and private-network/security path. | Keep as a regional compute comparator; not selected. |
+| Railway | Application deployment, private networking, volumes and deployment regions including Amsterdam and Singapore. | Current published region list does not show an Africa region. Volumes are region-bound and moving a volume requires migration/downtime. Neon remains external; network path and egress cost require measurement. | Keep as a PaaS comparator; not selected. |
+| AWS (ECS/Fargate or EC2, with supporting managed services) | Broad control over runtime, networking, IAM, secrets, observability and regional architecture; Africa (Cape Town), af-south-1, is a generally available opt-in region. | Greater operational complexity and cost-model burden; Cape Town is not Ethiopia. Need service-by-service regional availability, Neon connectivity, backups, key custody, support and skills assessment. | Keep as the higher-control regional-cloud comparator; not selected. |
+| Independently managed VPS / regional provider | Potential flexibility and direct control over OS, network and data placement; may permit a provider closer to Ethiopia if a qualifying facility exists. | Highest burden for patching, hardening, HA, backups, monitoring, incident response, secrets, DDoS protection, recovery and 24/7 operations. No specific vendor or qualifying region has been evidenced. | Keep as a research category only; no vendor identified or selected. |
+
+Official capability references checked for this comparison:
+- Render regions: https://render.com/docs/regions
+- Render web services and Rust/Docker deployment: https://render.com/docs/web-services and https://render.com/docs/docker
+- Render persistent-disk constraints: https://render.com/docs/disks
+- Fly.io regions: https://docs.fly.io/reference/regions
+- Fly volumes and replication constraints: https://fly.io/volumes/
+- Railway regions: https://docs.railway.com/deployments/regions
+- Railway private networking: https://docs.railway.com/networking/private-networking
+- Railway volumes: https://docs.railway.com/volumes/reference
+- AWS Africa region availability: https://docs.aws.amazon.com/accounts/latest/reference/manage-acct-regions.html
+
+These are provider capability statements, not endorsements, price quotes, legal opinions, service-level guarantees for IROKA, or proof of account-specific availability.
+
+### 7.3 Qualification scorecard required before selection
+
+Score each candidate only after the deployable service and Neon region are known. Required dimensions:
+
+1. Workload fit: Rust runtime, process model, API ingress, workers, scheduled jobs, WebSockets/streaming if needed, container/build support.
+2. Data path: measured RTT and packet loss to the chosen Neon region; TLS; private connectivity where available; egress charges; failure behavior on DB disconnect.
+3. Regional governance: actual physical processing and backup locations; jurisdiction; cross-border transfer; subprocessors; retention/deletion; legal review. A nearby region is not automatically a lawful region.
+4. Security: workload identity, least-privilege secrets, network policy, encryption, audit export, vulnerability response and independent assurance.
+5. Availability and recovery: multi-zone/instance design, health checks, graceful shutdown, deploy rollback, backup/restore ownership, tested RTO/RPO and incident escalation.
+6. Stateful storage: no dependence on ephemeral root filesystems; explicit object storage and volume semantics; no shared SQLite file across replicas.
+7. Operations: observability, logs/metrics/traces, access control, support coverage, runbooks and operator skills.
+8. Cost and portability: realistic baseline and peak estimate including compute, egress, storage, logs, backups, support and tax; reproducible builds and provider-exit path.
+
+No numeric score is assigned because workload scale, region, availability target, RTO/RPO, budget and legal/data-residency constraints are not yet established. Assigning weights now would create false precision.
+
+### 7.4 Provisional architectural recommendation (not a provider choice)
+
+For the first networked IROKA service, prefer a stateless or minimally stateful Rust application service connecting to Neon PostgreSQL as the shared system of record, with local SQLite reserved for explicitly local/offline state and caches. Keep original files in an object-storage abstraction. Avoid multi-replica deployment until the shared security/audit adapters, idempotency, session handling and recovery tests prove safe operation.
+
+This architecture is a qualification target only. It does not authorize creating a service, container, volume, bucket, database branch, secret or DNS record.
+
+### 7.5 Host-selection blockers
+
+- No runnable service or client exists in the current main tree.
+- No finalized API/process/worker boundary or runtime configuration contract.
+- Neon region and production database readiness are unknown; discovered branches are archived.
+- No measured network latency or egress model between candidate compute regions and Neon.
+- Ethiopia data-governance and cross-border policy references remain unresolved in the regional profile.
+- Availability target, RTO/RPO, budget, expected traffic, storage volume and operator support model are unspecified.
+- No object-storage provider or file-retention contract has been selected.
+
+## 8. Decision and action register
+
+| ID | Decision / action | Status |
+|---|---|---|
+| D1 | Neon PostgreSQL as intended managed database provider | RATIFIED by Owner instruction on 2026-12-23 |
+| D2 | Application host and region | OPEN — no provider selected |
+| A2-P1 | SQLite/local vs shared PostgreSQL ownership model | PROPOSED above; requires Owner acceptance and contract/test closure |
+| A2-P2 | PostgreSQL driver, pool, TLS and migration design | OPEN — no adapter implemented |
+| A2-P3 | Neon environment topology, region, roles, backup and restore | OPEN — no provisioning authorized |
+| A2-H1 | Deployable application/service contract | BLOCKED — no runnable service in current main tree |
+| A2-H2 | Provider/region scorecard with measured Neon network path | BLOCKED — depends on H1 and Neon region decision |
+| A2-R1 | Ethiopia/African legal, residency and cross-border review | OPEN — qualified review required |
+| A2-O1 | Availability, RTO/RPO, budget and operations model | OPEN — Owner/product inputs required |
+
+## 9. Prohibited actions and authorization boundary
+
+Until A2 contracts are accepted and the relevant action is separately authorized, do not:
+- create, restore, wake, delete or resize Neon branches or computes;
+- create databases, roles, credentials, secrets or connection strings;
+- run migrations, seed data, write SQL or modify production data;
+- create or configure application-host services, containers, domains, DNS, networking, volumes or object storage;
+- enable or dispatch production deployment workflows;
+- merge a release candidate or deploy any environment;
+- treat a secret name in workflow source as proof that the secret is configured;
+- use project-admin credentials as a substitute for least-privilege runtime or read-only assurance identities.
+
+Read-only repository and provider metadata inspection may continue if it does not wake or modify archived infrastructure. Plesk/Ethiotelecom remains excluded unless the Owner explicitly changes that separate IROKA boundary.
+
+## 10. Closure criteria
+
+D1 is ratified. The database-provider selection is closed as an architectural decision, but operational readiness remains unverified.
+
+The hosting/persistence A2 work is analysis-complete, implementation-contract-pending. It may be closed only after:
+- Owner accepts or amends the proposed persistence ownership and consistency model;
+- the API/service runtime and PostgreSQL adapter contracts are defined and reviewed;
+- Neon region/topology/roles/backup/restore are documented using read-only evidence and separately authorized changes;
+- a runnable service and measurable workload profile exist;
+- host candidates are scored against measured network, cost, regional/legal and operational evidence;
+- a separate Owner decision explicitly selects application host and region;
+- exact-SHA tests prove the critical transaction, isolation, failure and recovery invariants.
+
+Ratifying D1 and completing this analysis do not authorize infrastructure provisioning, migration, merge or deployment.
+
+## 11. Current status
+
+| Item | Status |
+|---|---|
+| Neon as intended database provider | RATIFIED — operational readiness unverified |
+| Application hosting provider | OPEN — not selected |
+| Persistence ownership model | PROPOSED — Owner acceptance pending |
+| PostgreSQL adapter and migration strategy | NOT IMPLEMENTED |
+| Neon production branch/database readiness | UNVERIFIED; discovered branches archived |
+| Deployable application service | NOT PRESENT IN CURRENT MAIN TREE |
+| Regional/legal data-governance review | OPEN |
+| Production provisioning/deployment authorization | NOT GRANTED |
+| Production changes performed for this record | NONE |
+
+Next step: obtain Owner acceptance of the persistence contract, then define the runnable service/API contract and Neon region/topology evidence. Only after those inputs exist should a host scorecard be populated and a separate host decision proposed.
 
 ## 7. Current status
 
