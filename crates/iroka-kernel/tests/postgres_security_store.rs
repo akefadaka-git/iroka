@@ -237,3 +237,40 @@ fn postgres_transaction_failure_rolls_back_replay_marker_and_revocation() {
         "the earlier replay-marker and revocation writes must roll back"
     );
 }
+
+#[test]
+fn postgres_credential_and_approval_revocations_are_visible_through_contract() {
+    let harness = Harness::new();
+    let store = harness.store();
+    assert_eq!(
+        store.apply_signed_revocation(
+            "command:credential-revoke",
+            "owner:test",
+            "owner-key",
+            &[11; 32],
+            31,
+            RevocationTarget::Credential {
+                issuer: "issuer:test".into(),
+                credential_id: "credential:revoked".into(),
+                reason: "compromised".into(),
+            },
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        store.apply_signed_revocation(
+            "command:approval-revoke",
+            "owner:test",
+            "owner-key",
+            &[12; 32],
+            32,
+            RevocationTarget::Approval {
+                approval_id: "approval:withdrawn".into(),
+                reason: "withdrawn".into(),
+            },
+        ),
+        Ok(true)
+    );
+    assert_eq!(store.credential_revoked("issuer:test", "credential:revoked"), Ok(true));
+    assert_eq!(store.approval_is_revoked("approval:withdrawn"), Ok(true));
+}
