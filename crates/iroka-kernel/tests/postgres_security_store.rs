@@ -312,3 +312,81 @@ fn postgres_credential_and_approval_revocations_are_visible_through_contract() {
     );
     assert_eq!(store.approval_is_revoked("approval:withdrawn"), Ok(true));
 }
+
+#[test]
+fn postgres_signed_command_replay_uses_dedicated_namespace_and_digest_conflicts() {
+    let harness = Harness::new();
+    let store = harness.store();
+    assert_eq!(
+        store.apply_signed_revocation(
+            "approval:looks-like-an-approval",
+            "owner:test",
+            "owner-key",
+            &[31; 32],
+            40,
+            RevocationTarget::Credential {
+                issuer: "issuer:test".into(),
+                credential_id: "credential:first".into(),
+                reason: "first".into(),
+            },
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        store.consume_approval(receipt("approval:looks-like-an-approval", "owner-key")),
+        Ok(true),
+        "a command identifier must not consume the approval namespace"
+    );
+    assert_eq!(
+        store.apply_signed_revocation(
+            "approval:looks-like-an-approval",
+            "owner:test",
+            "owner-key",
+            &[32; 32],
+            41,
+            RevocationTarget::Credential {
+                issuer: "issuer:test".into(),
+                credential_id: "credential:second".into(),
+                reason: "second".into(),
+            },
+        ),
+        Err(SecurityStoreError::CommandConflict)
+    );
+}
+
+#[test]
+fn postgres_signed_command_rejects_previously_revoked_signer() {
+    let harness = Harness::new();
+    let store = harness.store();
+    assert_eq!(
+        store.apply_signed_revocation(
+            "command:self-revoke",
+            "owner:test",
+            "owner-key",
+            &[33; 32],
+            42,
+            RevocationTarget::Key {
+                issuer: "iroka:owner-authority".into(),
+                key_id: "owner-key".into(),
+                reason: "retire signer".into(),
+            },
+        ),
+        Ok(true),
+        "the command that revokes its own signer is allowed to commit"
+    );
+    assert_eq!(
+        store.apply_signed_revocation(
+            "command:after-self-revoke",
+            "owner:test",
+            "owner-key",
+            &[34; 32],
+            43,
+            RevocationTarget::Credential {
+                issuer: "issuer:test".into(),
+                credential_id: "credential:blocked".into(),
+                reason: "must be blocked".into(),
+            },
+        ),
+        Err(SecurityStoreError::SignerRevoked)
+    );
+}
