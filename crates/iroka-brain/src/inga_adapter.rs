@@ -425,8 +425,7 @@ impl NeuralModelAdapter for PinnedIngaAdapter {
     }
 }
 
-fn base_result(
-    task: &TaskEnvelope,
+struct ResultDetails {
     status: ResultStatus,
     answer: Option<Answer>,
     termination: TerminationReason,
@@ -434,31 +433,33 @@ fn base_result(
     output_units: usize,
     elapsed_ms: u64,
     unresolved: Vec<String>,
-) -> ResultEnvelope {
+}
+
+fn base_result(task: &TaskEnvelope, details: ResultDetails) -> ResultEnvelope {
     ResultEnvelope {
         schema_id: RESULT_V2_SCHEMA_ID.to_owned(),
         contract_version: RESULT_V2_CONTRACT_VERSION.to_owned(),
         task_id: task.task_id.clone(),
         correlation_id: task.correlation_id.clone(),
-        status,
-        answer,
+        status: details.status,
+        answer: details.answer,
         claims: Vec::new(),
         assumptions: vec![
             "The selected INGA circuit computes a deterministic weighted mean of two explicit fixed-point inputs.".to_owned(),
             "No natural-language encoding, semantic reasoning, memory access, learning, persistence or protected effect is performed.".to_owned(),
         ],
-        unresolved_questions: unresolved,
+        unresolved_questions: details.unresolved,
         uncertainty: "Numeric output is deterministic within the pinned synthetic circuit; it is not a semantic or factual answer.".to_owned(),
         model_attribution: ModelAttribution {
             adapter_id: D1_ADAPTER_ID.to_owned(),
             model_id: D1_CIRCUIT_ID.to_owned(),
             model_version: INGA_BUILD_DIGEST.to_owned(),
         },
-        termination,
+        termination: details.termination,
         resource_usage: ResourceUsage {
-            input_units,
-            output_units,
-            elapsed_ms,
+            input_units: details.input_units,
+            output_units: details.output_units,
+            elapsed_ms: details.elapsed_ms,
         },
         verification: Verification {
             status: VerificationStatus::NotVerified,
@@ -471,13 +472,15 @@ fn not_invoked(task: &TaskEnvelope, reason_code: &str) -> ResultEnvelopeV2 {
     ResultEnvelopeV2 {
         result: base_result(
             task,
-            ResultStatus::Denied,
-            None,
-            TerminationReason::ValidationError,
-            0,
-            0,
-            0,
-            vec![reason_code.to_owned()],
+            ResultDetails {
+                status: ResultStatus::Denied,
+                answer: None,
+                termination: TerminationReason::ValidationError,
+                input_units: 0,
+                output_units: 0,
+                elapsed_ms: 0,
+                unresolved: vec![reason_code.to_owned()],
+            },
         ),
         adapter_invocation: AdapterInvocation::NotInvoked {
             reason_code: reason_code.to_owned(),
@@ -572,13 +575,15 @@ pub fn run_with_inga_v2(
         };
         let mut result = base_result(
             task,
-            status,
-            None,
-            termination,
-            adapter_result.resource_usage.input_bytes,
-            0,
-            adapter_result.resource_usage.elapsed_ms,
-            adapter_result.error_code.iter().cloned().collect(),
+            ResultDetails {
+                status,
+                answer: None,
+                termination,
+                input_units: adapter_result.resource_usage.input_bytes,
+                output_units: 0,
+                elapsed_ms: adapter_result.resource_usage.elapsed_ms,
+                unresolved: adapter_result.error_code.iter().cloned().collect(),
+            },
         );
         result.model_attribution.model_version = adapter_result.provenance.inga_build_digest;
         return ResultEnvelopeV2 {
@@ -591,13 +596,15 @@ pub fn run_with_inga_v2(
         return ResultEnvelopeV2 {
             result: base_result(
                 task,
-                ResultStatus::Failed,
-                None,
-                TerminationReason::ProviderError,
-                adapter_result.resource_usage.input_bytes,
-                0,
-                adapter_result.resource_usage.elapsed_ms,
-                vec!["ADAPTER_COMPLETED_WITHOUT_OUTPUT".to_owned()],
+                ResultDetails {
+                    status: ResultStatus::Failed,
+                    answer: None,
+                    termination: TerminationReason::ProviderError,
+                    input_units: adapter_result.resource_usage.input_bytes,
+                    output_units: 0,
+                    elapsed_ms: adapter_result.resource_usage.elapsed_ms,
+                    unresolved: vec!["ADAPTER_COMPLETED_WITHOUT_OUTPUT".to_owned()],
+                },
             ),
             adapter_invocation: AdapterInvocation::Invoked {
                 identity: crate::AdapterIdentity {
@@ -641,13 +648,15 @@ pub fn run_with_inga_v2(
     };
     let result = base_result(
         task,
-        status,
-        answer,
-        termination,
-        adapter_result.resource_usage.input_bytes,
-        adapter_result.resource_usage.output_bytes,
-        adapter_result.resource_usage.elapsed_ms,
-        Vec::new(),
+        ResultDetails {
+            status,
+            answer,
+            termination,
+            input_units: adapter_result.resource_usage.input_bytes,
+            output_units: adapter_result.resource_usage.output_bytes,
+            elapsed_ms: adapter_result.resource_usage.elapsed_ms,
+            unresolved: Vec::new(),
+        },
     );
     let envelope = ResultEnvelopeV2 {
         result,
