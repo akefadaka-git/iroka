@@ -1,6 +1,11 @@
 name: IROKA exact-SHA security assurance
 
 on:
+  push:
+    branches:
+      - security/iroka-exact-sha-assurance
+    paths:
+      - ".github/workflows/iroka-security-assurance.yml"
   workflow_dispatch:
     inputs:
       target_sha:
@@ -249,6 +254,7 @@ jobs:
         env:
           CODEQL_OUTCOME: ${{ steps.codeql.outcome }}
           AUDIT_OUTCOME: ${{ steps.audit.outcome }}
+          METADATA_OUTCOME: ${{ steps.metadata.outcome }}
           GITLEAKS_OUTCOME: ${{ steps.gitleaks.outcome }}
           LICENSE_OUTCOME: ${{ steps.license.outcome }}
           SBOM_OUTCOME: ${{ steps.sbom.outcome }}
