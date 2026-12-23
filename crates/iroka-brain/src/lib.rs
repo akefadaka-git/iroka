@@ -13,9 +13,8 @@
 mod result_v2;
 
 pub use result_v2::{
-    AdapterIdentity, AdapterInvocation, AdapterInvocationState, AdapterOutcome,
-    ResultEnvelopeV2, ResultV2ValidationError, RESULT_V2_CONTRACT_VERSION,
-    RESULT_V2_SCHEMA_ID,
+    AdapterIdentity, AdapterInvocation, AdapterInvocationState, AdapterOutcome, ResultEnvelopeV2,
+    ResultV2ValidationError, RESULT_V2_CONTRACT_VERSION, RESULT_V2_SCHEMA_ID,
 };
 
 use serde::{Deserialize, Serialize};
