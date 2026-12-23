@@ -9,7 +9,6 @@ use sha2::{Digest, Sha256};
 
 use crate::persistence::SecurityStore;
 use crate::security_store::{ApprovalConsumptionError, ApprovalReceipt, RevocationTarget};
-use crate::RevocationChecker;
 use crate::{AuthorizationRequest, SecurityStoreError};
 
 const MAX_APPROVAL_TTL_SECS: u64 = 900;
@@ -447,7 +446,7 @@ mod tests {
                 not_before: 900,
                 not_after: 5_000,
             }],
-            Arc::clone(&store),
+            store.clone(),
         )
         .unwrap();
         let request = AuthorizationRequest::new(
