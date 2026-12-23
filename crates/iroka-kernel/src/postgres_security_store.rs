@@ -4,9 +4,13 @@
 //! gives independent processes a single serialization order for trust updates,
 //! signed revocations and approval consumption without relying on a Rust mutex.
 
+use std::path::Path;
+use std::str::FromStr;
 use std::sync::Mutex;
 
-use postgres::{Client, NoTls};
+use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode, SslVersion};
+use postgres::{Client, Config, SslMode};
+use postgres_openssl::MakeTlsConnector;
 
 use crate::identity_crypto::{RevocationChecker, RevocationError};
 use crate::persistence::SecurityStore;
@@ -57,45 +61,75 @@ CREATE TABLE IF NOT EXISTS approval_consumptions (
 );";
 
 /// PostgreSQL-backed implementation of the SecurityStore contract.
-///
-/// Each instance owns a database connection. Multiple instances/processes may
-/// safely share the same database; write serialization is enforced by a
-/// transaction-scoped PostgreSQL advisory lock, not by this instance's mutex.
 pub struct PostgresSecurityStore {
     client: Mutex<Client>,
 }
 
 impl PostgresSecurityStore {
-    /// Connect to PostgreSQL and initialize tables in the public schema.
-    pub fn connect(database_url: &str) -> Result<Self, SecurityStoreError> {
-        Self::connect_with_schema(database_url, "public")
+    /// Provision the schema using a migration/owner connection. This is the only
+    /// adapter entry point that creates schemas or tables.
+    pub fn initialize_schema(
+        database_url: &str,
+        schema: &str,
+        ca_certificate: &Path,
+    ) -> Result<(), SecurityStoreError> {
+        if !valid_schema_name(schema) || !ca_certificate.is_file() {
+            return Err(SecurityStoreError::Unavailable);
+        }
+        let mut client = connect_tls(database_url, ca_certificate)?;
+        client
+            .batch_execute(&format!("CREATE SCHEMA IF NOT EXISTS \\"{schema}\\""))
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        let mut tx = client.transaction().map_err(|_| SecurityStoreError::Unavailable)?;
+        tx.batch_execute(&format!("SET LOCAL search_path TO \\"{schema}\\""))
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        tx.batch_execute(SCHEMA).map_err(|_| SecurityStoreError::Unavailable)?;
+        tx.commit().map_err(|_| SecurityStoreError::Unavailable)
     }
 
-    /// Connect and initialize tables in a validated schema.
-    ///
-    /// The schema is created if absent. Restricting identifiers to a simple
-    /// ASCII form prevents SQL identifier injection in SET search_path.
+    /// Connect with verified TLS to a pre-provisioned schema using a least-privilege
+    /// runtime role. This method performs no DDL and rejects CREATE/TEMP privileges.
     pub fn connect_with_schema(
         database_url: &str,
         schema: &str,
+        ca_certificate: &Path,
     ) -> Result<Self, SecurityStoreError> {
-        if !valid_schema_name(schema) {
+        if !valid_schema_name(schema) || !ca_certificate.is_file() {
             return Err(SecurityStoreError::Unavailable);
         }
-        let mut client =
-            Client::connect(database_url, NoTls).map_err(|_| SecurityStoreError::Unavailable)?;
+        let mut client = connect_tls(database_url, ca_certificate)?;
         client
-            .batch_execute(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\""))
+            .batch_execute(&format!("SET search_path TO \\"{schema}\\""))
             .map_err(|_| SecurityStoreError::Unavailable)?;
-        client
-            .batch_execute(&format!("SET search_path TO \"{schema}\""))
+        let privileges = client
+            .query_one(
+                "SELECT has_schema_privilege(current_user, $1, 'USAGE'),
+                        has_schema_privilege(current_user, $1, 'CREATE'),
+                        has_database_privilege(current_user, current_database(), 'TEMP')",
+                &[&schema],
+            )
             .map_err(|_| SecurityStoreError::Unavailable)?;
-        client
-            .batch_execute(SCHEMA)
-            .map_err(|_| SecurityStoreError::Unavailable)?;
-        Ok(Self {
-            client: Mutex::new(client),
-        })
+        let can_use: bool = privileges.get(0);
+        let can_create: bool = privileges.get(1);
+        let can_temp: bool = privileges.get(2);
+        if !can_use || can_create || can_temp {
+            return Err(SecurityStoreError::Unavailable);
+        }
+        let required_tables = [
+            "trust_bundle_history", "security_command_replays", "security_command_log",
+            "approval_receipts", "trust_bundle_state", "revoked_credentials",
+            "revoked_keys", "revoked_approvals", "approval_consumptions",
+        ];
+        for table in required_tables {
+            let exists: bool = client
+                .query_one("SELECT to_regclass($1) IS NOT NULL", &[&table])
+                .map_err(|_| SecurityStoreError::Unavailable)?
+                .get(0);
+            if !exists {
+                return Err(SecurityStoreError::Unavailable);
+            }
+        }
+        Ok(Self { client: Mutex::new(client) })
     }
 
     fn lock_client(&self) -> Result<std::sync::MutexGuard<'_, Client>, SecurityStoreError> {
@@ -103,6 +137,31 @@ impl PostgresSecurityStore {
             .lock()
             .map_err(|_| SecurityStoreError::Unavailable)
     }
+}
+
+fn connect_tls(database_url: &str, ca_certificate: &Path) -> Result<Client, SecurityStoreError> {
+    if !ca_certificate.is_file() {
+        return Err(SecurityStoreError::Unavailable);
+    }
+    let mut builder = SslConnector::builder(SslMethod::tls())
+        .map_err(|_| SecurityStoreError::Unavailable)?;
+    builder.set_ca_file(ca_certificate).map_err(|_| SecurityStoreError::Unavailable)?;
+    builder.set_verify(SslVerifyMode::PEER);
+    builder
+        .set_min_proto_version(Some(SslVersion::TLS1_2))
+        .map_err(|_| SecurityStoreError::Unavailable)?;
+    let mut tls = MakeTlsConnector::new(builder.build());
+    tls.set_callback(|configuration, _domain| {
+        configuration.set_verify(SslVerifyMode::PEER);
+        configuration.set_verify_hostname(true);
+        configuration.set_use_server_name_indication(true);
+        Ok(())
+    });
+    let mut config = Config::from_str(database_url).map_err(|_| SecurityStoreError::Unavailable)?;
+    config.ssl_mode(SslMode::Require);
+    config
+        .connect(tls)
+        .map_err(|_| SecurityStoreError::Unavailable)
 }
 
 fn valid_schema_name(schema: &str) -> bool {
