@@ -308,6 +308,28 @@ fn postgres_transaction_failure_rolls_back_replay_marker_and_revocation() {
         Ok(false),
         "the earlier replay-marker and revocation writes must roll back"
     );
+    {
+        let mut admin = tls_client(&harness.admin_database_url, &harness.ca_certificate)
+            .expect("connect admin TLS client");
+        admin.batch_execute(&format!("SET search_path TO \\"{}\\"; DROP TRIGGER reject_security_log_insert ON security_command_log; DROP FUNCTION reject_security_log();", harness.schema))
+            .expect("remove injected failure");
+    }
+    assert_eq!(
+        harness.store().apply_signed_revocation(
+            "command:rollback",
+            "owner:test",
+            "owner-key",
+            &[10; 32],
+            30,
+            RevocationTarget::Key {
+                issuer: "iroka:owner-authority".into(),
+                key_id: "must-not-be-revoked".into(),
+                reason: "retry after rollback".into(),
+            },
+        ),
+        Ok(true),
+        "the replay record must roll back with the failed command transaction"
+    );
 }
 
 #[test]
@@ -572,4 +594,66 @@ fn postgres_approval_receipt_rejects_invalid_time_window() {
         harness.store().consume_approval(invalid),
         Err(ApprovalConsumptionError::Store(SecurityStoreError::InvalidVersion))
     );
+}
+
+#[test]
+fn postgres_signer_revocation_race_serializes_with_later_signed_command() {
+    let harness = Harness::new();
+    let revoker = harness.another_connection();
+    let command = harness.another_connection();
+    let barrier = Arc::new(Barrier::new(3));
+
+    let revoke_barrier = Arc::clone(&barrier);
+    let revoke_thread = thread::spawn(move || {
+        revoke_barrier.wait();
+        revoker.apply_signed_revocation(
+            "command:revoke-command-signer",
+            "owner:test",
+            "owner-root",
+            &[61; 32],
+            60,
+            RevocationTarget::Key {
+                issuer: "iroka:owner-authority".into(),
+                key_id: "owner-command-key".into(),
+                reason: "retire command signer".into(),
+            },
+        )
+    });
+
+    let command_barrier = Arc::clone(&barrier);
+    let command_thread = thread::spawn(move || {
+        command_barrier.wait();
+        command.apply_signed_revocation(
+            "command:uses-revocable-signer",
+            "owner:test",
+            "owner-command-key",
+            &[62; 32],
+            61,
+            RevocationTarget::Credential {
+                issuer: "issuer:race".into(),
+                credential_id: "credential:race".into(),
+                reason: "race outcome".into(),
+            },
+        )
+    });
+
+    barrier.wait();
+    assert_eq!(revoke_thread.join().expect("revoker joins"), Ok(true));
+    match command_thread.join().expect("command worker joins") {
+        Ok(true) => {
+            assert_eq!(
+                harness.store().credential_revoked("issuer:race", "credential:race"),
+                Ok(true),
+                "command committed before signer revocation"
+            );
+        }
+        Err(SecurityStoreError::SignerRevoked) => {
+            assert_eq!(
+                harness.store().credential_revoked("issuer:race", "credential:race"),
+                Ok(false),
+                "signer revocation committed before command"
+            );
+        }
+        other => panic!("unexpected serialized command outcome: {other:?}"),
+    }
 }
