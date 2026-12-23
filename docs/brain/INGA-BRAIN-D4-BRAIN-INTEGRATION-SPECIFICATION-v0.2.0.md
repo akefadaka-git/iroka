@@ -2,7 +2,7 @@
 
 - **Contract ID:** `iroka.brain.inga-integration`
 - **Design revision:** `0.2.0`
-- **Status:** Reconciled draft for Owner review; design only; not accepted
+- **Status:** OWNER-ACCEPTED design baseline; design only; no implementation authorization
 - **Parent:** D1 `iroka.brain.neural-model-adapter` v`1.0.0`; D2 `iroka.g05.memory` v`1.0.0`; D3 G10 `g10.evaluation-record` v`1.0.0` / D3 design v`0.2.0`
 - **Repository:** `akefadaka-git/iroka`
 - **Branch:** `docs/inga-g05-g10-integration-design`
@@ -248,7 +248,7 @@ Retention, export, residency, sampling and deployment SLOs remain deployment/sec
 
 ## 12. D4 exit and authorization gates
 
-D4 v0.2.0 is ready for Owner review as a reconciled design proposal. Owner acceptance is still required. Acceptance would approve the D4 integration design only and authorize the next sequential design step, if any.
+D4 v0.2.0 was explicitly accepted by the Owner on 2026-12-23. This accepts the D4 integration design baseline only and permits progression to the next sequential design stage, subject to its own scope and acceptance gates.
 
 **D5 remains a separate implementation-authorization gate.** No implementation begins until the Owner explicitly authorizes D5 with a defined scope. D5 authorization must not be inferred from D4 review or acceptance.
 
@@ -261,4 +261,4 @@ D4 acceptance does not authorize:
 
 ## 13. Current disposition
 
-**D4 v0.2.0 — RECONCILED DRAFT FOR OWNER REVIEW; NOT ACCEPTED.** The D1 contract, G01/G02 authority boundary, current Kernel composition, G02 signed policy lifecycle, G05 integration amendment, and G11 audit/checkpoint constraints are reconciled. The seven blockers in §11 remain explicit. No source implementation, CI workflow, database, production configuration or runtime activation is changed by this document.
+**D4 v0.2.0 — OWNER-ACCEPTED DESIGN BASELINE (2026-12-23).** The D1 contract, G01/G02 authority boundary, current Kernel composition, G02 signed policy lifecycle, G05 integration amendment, and G11 audit/checkpoint constraints are reconciled. The seven blockers in §11 remain explicit. No source implementation, CI workflow, database, production configuration or runtime activation is changed by this document.
