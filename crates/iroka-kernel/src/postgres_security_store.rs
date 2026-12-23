@@ -81,10 +81,13 @@ impl PostgresSecurityStore {
         client
             .batch_execute(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\""))
             .map_err(|_| SecurityStoreError::Unavailable)?;
-        let mut tx = client.transaction().map_err(|_| SecurityStoreError::Unavailable)?;
+        let mut tx = client
+            .transaction()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         tx.batch_execute(&format!("SET LOCAL search_path TO \"{schema}\""))
             .map_err(|_| SecurityStoreError::Unavailable)?;
-        tx.batch_execute(SCHEMA).map_err(|_| SecurityStoreError::Unavailable)?;
+        tx.batch_execute(SCHEMA)
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         tx.commit().map_err(|_| SecurityStoreError::Unavailable)
     }
 
@@ -119,9 +122,15 @@ impl PostgresSecurityStore {
             return Err(SecurityStoreError::Unavailable);
         }
         let required_tables = [
-            "trust_bundle_history", "security_command_replays", "security_command_log",
-            "approval_receipts", "trust_bundle_state", "revoked_credentials",
-            "revoked_keys", "revoked_approvals", "approval_consumptions",
+            "trust_bundle_history",
+            "security_command_replays",
+            "security_command_log",
+            "approval_receipts",
+            "trust_bundle_state",
+            "revoked_credentials",
+            "revoked_keys",
+            "revoked_approvals",
+            "approval_consumptions",
         ];
         for table in required_tables {
             let exists: bool = client
@@ -132,7 +141,9 @@ impl PostgresSecurityStore {
                 return Err(SecurityStoreError::Unavailable);
             }
         }
-        Ok(Self { client: Mutex::new(client) })
+        Ok(Self {
+            client: Mutex::new(client),
+        })
     }
 
     fn lock_client(&self) -> Result<std::sync::MutexGuard<'_, Client>, SecurityStoreError> {
@@ -146,9 +157,11 @@ fn connect_tls(database_url: &str, ca_certificate: &Path) -> Result<Client, Secu
     if !ca_certificate.is_file() {
         return Err(SecurityStoreError::Unavailable);
     }
-    let mut builder = SslConnector::builder(SslMethod::tls())
+    let mut builder =
+        SslConnector::builder(SslMethod::tls()).map_err(|_| SecurityStoreError::Unavailable)?;
+    builder
+        .set_ca_file(ca_certificate)
         .map_err(|_| SecurityStoreError::Unavailable)?;
-    builder.set_ca_file(ca_certificate).map_err(|_| SecurityStoreError::Unavailable)?;
     builder.set_verify(SslVerifyMode::PEER);
     builder
         .set_min_proto_version(Some(SslVersion::TLS1_2))
@@ -285,7 +298,10 @@ impl SecurityStore for PostgresSecurityStore {
             || receipt.issued_at >= receipt.expires_at
             || receipt.consumed_at < receipt.issued_at
             || receipt.consumed_at >= receipt.expires_at
-            || receipt.expires_at.checked_sub(receipt.issued_at).map_or(true, |lifetime| lifetime > 900)
+            || receipt
+                .expires_at
+                .checked_sub(receipt.issued_at)
+                .map_or(true, |lifetime| lifetime > 900)
         {
             return Err(ApprovalConsumptionError::Store(
                 SecurityStoreError::InvalidVersion,

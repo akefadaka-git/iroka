@@ -17,9 +17,13 @@ use std::str::FromStr;
 
 fn tls_client(database_url: &str, ca_certificate: &Path) -> Result<Client, postgres::Error> {
     let mut builder = SslConnector::builder(SslMethod::tls()).expect("create TLS connector");
-    builder.set_ca_file(ca_certificate).expect("load trusted CA");
+    builder
+        .set_ca_file(ca_certificate)
+        .expect("load trusted CA");
     builder.set_verify(SslVerifyMode::PEER);
-    builder.set_min_proto_version(Some(SslVersion::TLS1_2)).expect("require TLS 1.2+");
+    builder
+        .set_min_proto_version(Some(SslVersion::TLS1_2))
+        .expect("require TLS 1.2+");
     let mut tls = MakeTlsConnector::new(builder.build());
     tls.set_callback(|configuration, _domain| {
         configuration.set_verify(SslVerifyMode::PEER);
@@ -44,10 +48,13 @@ impl Harness {
     fn new() -> Self {
         let database_url = std::env::var("IROKA_TEST_DATABASE_URL")
             .expect("IROKA_TEST_DATABASE_URL must point to the least-privilege CI PostgreSQL role");
-        let admin_database_url = std::env::var("IROKA_TEST_ADMIN_DATABASE_URL")
-            .expect("IROKA_TEST_ADMIN_DATABASE_URL must point to the disposable CI PostgreSQL owner");
-        let ca_certificate = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT")
-            .expect("IROKA_TEST_CA_CERT must point to the CI PostgreSQL CA certificate"));
+        let admin_database_url = std::env::var("IROKA_TEST_ADMIN_DATABASE_URL").expect(
+            "IROKA_TEST_ADMIN_DATABASE_URL must point to the disposable CI PostgreSQL owner",
+        );
+        let ca_certificate = PathBuf::from(
+            std::env::var("IROKA_TEST_CA_CERT")
+                .expect("IROKA_TEST_CA_CERT must point to the CI PostgreSQL CA certificate"),
+        );
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock must be after UNIX epoch")
@@ -61,8 +68,9 @@ impl Harness {
             "GRANT USAGE ON SCHEMA {schema} TO iroka_runtime; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} TO iroka_runtime;"
         )).expect("grant runtime DML privileges");
         drop(admin);
-        let store = PostgresSecurityStore::connect_with_schema(&database_url, &schema, &ca_certificate)
-            .expect("connect least-privilege runtime role to initialized schema");
+        let store =
+            PostgresSecurityStore::connect_with_schema(&database_url, &schema, &ca_certificate)
+                .expect("connect least-privilege runtime role to initialized schema");
         Self {
             store: Some(store),
             database_url,
@@ -77,8 +85,12 @@ impl Harness {
     }
 
     fn another_connection(&self) -> PostgresSecurityStore {
-        PostgresSecurityStore::connect_with_schema(&self.database_url, &self.schema, &self.ca_certificate)
-            .expect("open independent PostgreSQL connection")
+        PostgresSecurityStore::connect_with_schema(
+            &self.database_url,
+            &self.schema,
+            &self.ca_certificate,
+        )
+        .expect("open independent PostgreSQL connection")
     }
 }
 
@@ -271,8 +283,8 @@ fn postgres_revocation_race_is_serialized_across_independent_connections() {
 fn postgres_transaction_failure_rolls_back_replay_marker_and_revocation() {
     let harness = Harness::new();
     {
-        let mut client =
-            tls_client(&harness.admin_database_url, &harness.ca_certificate).expect("connect test client");
+        let mut client = tls_client(&harness.admin_database_url, &harness.ca_certificate)
+            .expect("connect test client");
         client
             .batch_execute(&format!("SET search_path TO \"{}\"", harness.schema))
             .expect("select isolated schema");
@@ -469,8 +481,10 @@ fn postgres_tls_accepts_trusted_server_certificate() {
 #[test]
 fn postgres_tls_rejects_untrusted_ca() {
     let harness = Harness::new();
-    let untrusted = PathBuf::from(std::env::var("IROKA_TEST_UNTRUSTED_CA_CERT")
-        .expect("CI must provide a separate, untrusted CA certificate"));
+    let untrusted = PathBuf::from(
+        std::env::var("IROKA_TEST_UNTRUSTED_CA_CERT")
+            .expect("CI must provide a separate, untrusted CA certificate"),
+    );
     assert_ne!(untrusted, harness.ca_certificate);
     assert_eq!(
         PostgresSecurityStore::connect_with_schema(
@@ -519,17 +533,29 @@ fn postgres_runtime_role_cannot_create_schema_or_tables_or_temp_objects() {
     let harness = Harness::new();
     let mut runtime = tls_client(&harness.database_url, &harness.ca_certificate)
         .expect("runtime role connects with verified TLS");
-    assert!(runtime.batch_execute("CREATE SCHEMA forbidden_schema").is_err());
-    assert!(runtime.batch_execute("CREATE TABLE forbidden_table(id INT)").is_err());
-    assert!(runtime.batch_execute("CREATE TEMP TABLE shadow_revoked_keys(id INT)").is_err());
+    assert!(runtime
+        .batch_execute("CREATE SCHEMA forbidden_schema")
+        .is_err());
+    assert!(runtime
+        .batch_execute("CREATE TABLE forbidden_table(id INT)")
+        .is_err());
+    assert!(runtime
+        .batch_execute("CREATE TEMP TABLE shadow_revoked_keys(id INT)")
+        .is_err());
 }
 
 #[test]
 fn postgres_runtime_role_can_execute_required_security_operations() {
     let harness = Harness::new();
     let store = harness.store();
-    assert_eq!(store.install_trust_bundle(1, &[51; 32], 10, 100, 11), Ok(()));
-    assert_eq!(store.consume_approval(receipt("approval:least-privilege", "runtime-owner")), Ok(true));
+    assert_eq!(
+        store.install_trust_bundle(1, &[51; 32], 10, 100, 11),
+        Ok(())
+    );
+    assert_eq!(
+        store.consume_approval(receipt("approval:least-privilege", "runtime-owner")),
+        Ok(true)
+    );
     assert_eq!(
         store.apply_signed_revocation(
             "command:least-privilege",
@@ -555,7 +581,8 @@ fn postgres_schema_isolation_prevents_cross_schema_reads() {
         &harness.admin_database_url,
         &other_schema,
         &harness.ca_certificate,
-    ).expect("initialize separate schema");
+    )
+    .expect("initialize separate schema");
     let mut admin = tls_client(&harness.admin_database_url, &harness.ca_certificate)
         .expect("admin TLS connection");
     admin.batch_execute(&format!(
@@ -565,27 +592,35 @@ fn postgres_schema_isolation_prevents_cross_schema_reads() {
         &harness.database_url,
         &other_schema,
         &harness.ca_certificate,
-    ).expect("connect to the explicitly selected second schema");
-    other.install_trust_bundle(2, &[53; 32], 20, 200, 21).unwrap();
+    )
+    .expect("connect to the explicitly selected second schema");
+    other
+        .install_trust_bundle(2, &[53; 32], 20, 200, 21)
+        .unwrap();
     assert_eq!(harness.store().highest_trust_bundle_version(), Ok(None));
     assert_eq!(other.highest_trust_bundle_version(), Ok(Some(2)));
     drop(other);
-    admin.batch_execute(&format!("DROP SCHEMA {other_schema} CASCADE"))
+    admin
+        .batch_execute(&format!("DROP SCHEMA {other_schema} CASCADE"))
         .expect("remove second test schema");
 }
 
 #[test]
 fn postgres_search_path_cannot_redirect_security_queries() {
     let harness = Harness::new();
-    let mut runtime = tls_client(&harness.database_url, &harness.ca_certificate)
-        .expect("runtime TLS connection");
+    let mut runtime =
+        tls_client(&harness.database_url, &harness.ca_certificate).expect("runtime TLS connection");
     runtime
         .batch_execute(&format!("SET search_path TO \"{}\"", harness.schema))
         .expect("select only the configured schema");
-    let current_schema: String = runtime.query_one("SELECT current_schema()", &[])
-        .expect("read selected schema").get(0);
+    let current_schema: String = runtime
+        .query_one("SELECT current_schema()", &[])
+        .expect("read selected schema")
+        .get(0);
     assert_eq!(current_schema, harness.schema);
-    assert!(runtime.batch_execute("CREATE TEMP TABLE revoked_keys(issuer TEXT, key_id TEXT)").is_err());
+    assert!(runtime
+        .batch_execute("CREATE TEMP TABLE revoked_keys(issuer TEXT, key_id TEXT)")
+        .is_err());
 
     let mut admin = tls_client(&harness.admin_database_url, &harness.ca_certificate)
         .expect("admin TLS connection");
@@ -593,8 +628,13 @@ fn postgres_search_path_cannot_redirect_security_queries() {
         "CREATE TABLE public.revoked_keys(issuer TEXT, key_id TEXT, revoked_at BIGINT, reason TEXT, PRIMARY KEY(issuer,key_id));
          INSERT INTO public.revoked_keys VALUES('issuer:shadow','key:shadow',1,'shadow');"
     ).expect("create a public-schema shadow relation");
-    assert_eq!(harness.store().key_revoked("issuer:shadow", "key:shadow"), Ok(false));
-    admin.batch_execute("DROP TABLE public.revoked_keys").expect("remove public shadow relation");
+    assert_eq!(
+        harness.store().key_revoked("issuer:shadow", "key:shadow"),
+        Ok(false)
+    );
+    admin
+        .batch_execute("DROP TABLE public.revoked_keys")
+        .expect("remove public shadow relation");
 }
 
 #[test]
@@ -604,7 +644,9 @@ fn postgres_approval_receipt_rejects_invalid_time_window() {
     invalid.expires_at = invalid.issued_at;
     assert_eq!(
         harness.store().consume_approval(invalid),
-        Err(ApprovalConsumptionError::Store(SecurityStoreError::InvalidVersion))
+        Err(ApprovalConsumptionError::Store(
+            SecurityStoreError::InvalidVersion
+        ))
     );
 
     let mut overflowing = receipt("approval:overflowing-window", "owner-key");
@@ -613,7 +655,9 @@ fn postgres_approval_receipt_rejects_invalid_time_window() {
     overflowing.consumed_at = 0;
     assert_eq!(
         harness.store().consume_approval(overflowing),
-        Err(ApprovalConsumptionError::Store(SecurityStoreError::InvalidVersion)),
+        Err(ApprovalConsumptionError::Store(
+            SecurityStoreError::InvalidVersion
+        )),
         "extreme timestamp values must fail closed without arithmetic overflow"
     );
 }
@@ -664,14 +708,18 @@ fn postgres_signer_revocation_race_serializes_with_later_signed_command() {
     match command_thread.join().expect("command worker joins") {
         Ok(true) => {
             assert_eq!(
-                harness.store().credential_revoked("issuer:race", "credential:race"),
+                harness
+                    .store()
+                    .credential_revoked("issuer:race", "credential:race"),
                 Ok(true),
                 "command committed before signer revocation"
             );
         }
         Err(SecurityStoreError::SignerRevoked) => {
             assert_eq!(
-                harness.store().credential_revoked("issuer:race", "credential:race"),
+                harness
+                    .store()
+                    .credential_revoked("issuer:race", "credential:race"),
                 Ok(false),
                 "signer revocation committed before command"
             );
@@ -684,8 +732,8 @@ fn postgres_signer_revocation_race_serializes_with_later_signed_command() {
 fn postgres_tls_rejects_plaintext_only_server_without_fallback() {
     let url = std::env::var("IROKA_TEST_PLAINTEXT_DATABASE_URL")
         .expect("CI must provide a separate plaintext-only PostgreSQL endpoint");
-    let ca = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT")
-        .expect("CI must provide the trusted CA"));
+    let ca =
+        PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("CI must provide the trusted CA"));
     assert!(
         tls_client(&url, &ca).is_err(),
         "TLS-required client must fail rather than downgrade to plaintext"
@@ -696,8 +744,8 @@ fn postgres_tls_rejects_plaintext_only_server_without_fallback() {
 fn postgres_tls_rejects_expired_server_certificate() {
     let url = std::env::var("IROKA_TEST_EXPIRED_DATABASE_URL")
         .expect("CI must provide PostgreSQL with an expired server certificate");
-    let ca = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT")
-        .expect("CI must provide the trusted CA"));
+    let ca =
+        PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("CI must provide the trusted CA"));
     assert!(
         tls_client(&url, &ca).is_err(),
         "an expired server certificate must not be accepted"
@@ -708,12 +756,15 @@ fn postgres_tls_rejects_expired_server_certificate() {
 fn postgres_tls_accepts_rotated_certificate_from_trusted_ca() {
     let url = std::env::var("IROKA_TEST_ROTATED_DATABASE_URL")
         .expect("CI must provide PostgreSQL with a rotated server certificate");
-    let ca = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT")
-        .expect("CI must provide the trusted CA"));
+    let ca =
+        PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("CI must provide the trusted CA"));
     let mut client = tls_client(&url, &ca)
         .expect("a replacement server certificate signed by the trusted CA must connect");
     let tls_active: bool = client
-        .query_one("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()", &[])
+        .query_one(
+            "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()",
+            &[],
+        )
         .expect("inspect rotated TLS session")
         .get(0);
     assert!(tls_active);
