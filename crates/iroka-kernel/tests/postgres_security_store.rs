@@ -669,3 +669,42 @@ fn postgres_signer_revocation_race_serializes_with_later_signed_command() {
         other => panic!("unexpected serialized command outcome: {other:?}"),
     }
 }
+
+#[test]
+fn postgres_tls_rejects_plaintext_only_server_without_fallback() {
+    let url = std::env::var("IROKA_TEST_PLAINTEXT_DATABASE_URL")
+        .expect("CI must provide a separate plaintext-only PostgreSQL endpoint");
+    let ca = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT")
+        .expect("CI must provide the trusted CA"));
+    assert!(
+        tls_client(&url, &ca).is_err(),
+        "TLS-required client must fail rather than downgrade to plaintext"
+    );
+}
+
+#[test]
+fn postgres_tls_rejects_expired_server_certificate() {
+    let url = std::env::var("IROKA_TEST_EXPIRED_DATABASE_URL")
+        .expect("CI must provide PostgreSQL with an expired server certificate");
+    let ca = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT")
+        .expect("CI must provide the trusted CA"));
+    assert!(
+        tls_client(&url, &ca).is_err(),
+        "an expired server certificate must not be accepted"
+    );
+}
+
+#[test]
+fn postgres_tls_accepts_rotated_certificate_from_trusted_ca() {
+    let url = std::env::var("IROKA_TEST_ROTATED_DATABASE_URL")
+        .expect("CI must provide PostgreSQL with a rotated server certificate");
+    let ca = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT")
+        .expect("CI must provide the trusted CA"));
+    let mut client = tls_client(&url, &ca)
+        .expect("a replacement server certificate signed by the trusted CA must connect");
+    let tls_active: bool = client
+        .query_one("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()", &[])
+        .expect("inspect rotated TLS session")
+        .get(0);
+    assert!(tls_active);
+}
