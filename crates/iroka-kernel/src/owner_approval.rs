@@ -564,8 +564,7 @@ mod tests {
         let command = SignedOwnerSecurityCommand::from_signature(payload, signature);
         assert_eq!(verifier.apply_security_command(&command, 1_200), Ok(()));
         assert_eq!(
-            store
-                .credential_revoked("issuer:service", "credential:compromised"),
+            store.credential_revoked("issuer:service", "credential:compromised"),
             Ok(true)
         );
         assert_eq!(
