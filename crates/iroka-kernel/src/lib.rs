@@ -14,6 +14,8 @@ mod igacms;
 mod owner_approval;
 mod persistence;
 mod policy;
+#[cfg(feature = "postgres-integration")]
+mod postgres_security_store;
 mod request;
 mod security_store;
 mod service;
@@ -49,6 +51,8 @@ pub use owner_approval::{
     OwnerSecurityCommandPayload, SignedOwnerApproval, SignedOwnerSecurityCommand, TrustedOwnerKey,
 };
 pub use persistence::SecurityStore;
+#[cfg(feature = "postgres-integration")]
+pub use postgres_security_store::PostgresSecurityStore;
 pub use policy::{Policy, RiskLevel};
 pub use request::AuthorizationRequest;
 pub use security_store::{
