@@ -2,7 +2,7 @@ name: Rust kernel verification
 
 on:
   push:
-    branches: [feat/igacms-a3-implementation, feat/control-plane-postgres-adapter, feat/security-store-verifier-lifecycle, feat/security-store-postgres-adapter]
+    branches: [feat/igacms-a3-implementation, feat/control-plane-postgres-adapter, feat/security-store-verifier-lifecycle, feat/security-store-postgres-adapter, feat/security-store-postgres-hardening]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
