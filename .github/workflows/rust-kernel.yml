@@ -1,4 +1,5 @@
 name: Rust kernel verification
+# Trigger full hardening acceptance on the final implementation revision.
 
 on:
   push:
