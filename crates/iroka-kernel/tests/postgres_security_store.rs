@@ -311,7 +311,7 @@ fn postgres_transaction_failure_rolls_back_replay_marker_and_revocation() {
     {
         let mut admin = tls_client(&harness.admin_database_url, &harness.ca_certificate)
             .expect("connect admin TLS client");
-        admin.batch_execute(&format!("SET search_path TO \\"{}\\"; DROP TRIGGER reject_security_log_insert ON security_command_log; DROP FUNCTION reject_security_log();", harness.schema))
+        admin.batch_execute(&format!("SET search_path TO \"{}\"; DROP TRIGGER reject_security_log_insert ON security_command_log; DROP FUNCTION reject_security_log();", harness.schema))
             .expect("remove injected failure");
     }
     assert_eq!(
