@@ -102,25 +102,22 @@ jobs:
 
 
       - name: Check formatting
-        run: |
-          cargo fmt --all
-          cargo fmt --all -- --check
-          git diff -- crates/iroka-kernel/src/postgres_security_store.rs crates/iroka-kernel/tests/postgres_security_store.rs
+        run: cargo fmt --all -- --check
 
       - name: Compile all targets
-        run: cargo check --workspace --all-targets
+        run: cargo check --workspace --all-targets --locked
 
       - name: Verify production feature set excludes development bypasses
         run: cargo check --workspace --all-targets --no-default-features
 
       - name: Run complete unit and contract test suite
-        run: cargo test --workspace --all-targets
+        run: cargo test --workspace --all-targets --locked
 
       - name: Run PostgreSQL security-store integration tests
-        run: cargo test -p iroka-kernel --features postgres-integration --test postgres_security_store
+        run: cargo test -p iroka-kernel --features postgres-integration --test postgres_security_store --locked
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -A clippy::pedantic
 
       - name: Commit rustfmt output and resolved Cargo.lock after successful tests
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/feat/security-store-postgres-hardening'
