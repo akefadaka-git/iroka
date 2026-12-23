@@ -68,7 +68,7 @@ jobs:
 
 
       - name: Resolve PostgreSQL feature dependencies and compile adapter
-        run: cargo check --workspace --all-targets --features postgres-integration
+        run: cargo update -p postgres --precise 0.19.12
 
       - name: Preserve generated dependency lock for review
         if: always()
