@@ -89,11 +89,15 @@ impl PostgresSecurityStore {
         client
             .batch_execute(SCHEMA)
             .map_err(|_| SecurityStoreError::Unavailable)?;
-        Ok(Self { client: Mutex::new(client) })
+        Ok(Self {
+            client: Mutex::new(client),
+        })
     }
 
     fn lock_client(&self) -> Result<std::sync::MutexGuard<'_, Client>, SecurityStoreError> {
-        self.client.lock().map_err(|_| SecurityStoreError::Unavailable)
+        self.client
+            .lock()
+            .map_err(|_| SecurityStoreError::Unavailable)
     }
 }
 
@@ -115,8 +119,12 @@ fn lock_writes(tx: &mut postgres::Transaction<'_>) -> Result<(), postgres::Error
 
 impl SecurityStore for PostgresSecurityStore {
     fn install_trust_bundle(
-        &self, version: u64, digest: &[u8], issued_at: u64,
-        expires_at: u64, installed_at: u64,
+        &self,
+        version: u64,
+        digest: &[u8],
+        issued_at: u64,
+        expires_at: u64,
+        installed_at: u64,
     ) -> Result<(), SecurityStoreError> {
         if version == 0 || issued_at >= expires_at || digest.len() != 32 {
             return Err(SecurityStoreError::InvalidVersion);
@@ -126,12 +134,17 @@ impl SecurityStore for PostgresSecurityStore {
         let expires_at = as_i64(expires_at)?;
         let installed_at = as_i64(installed_at)?;
         let mut client = self.lock_client()?;
-        let mut tx = client.transaction().map_err(|_| SecurityStoreError::Unavailable)?;
+        let mut tx = client
+            .transaction()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         lock_writes(&mut tx).map_err(|_| SecurityStoreError::Unavailable)?;
 
-        let current = tx.query_opt(
-            "SELECT version, digest FROM trust_bundle_state WHERE singleton = 1", &[],
-        ).map_err(|_| SecurityStoreError::Unavailable)?;
+        let current = tx
+            .query_opt(
+                "SELECT version, digest FROM trust_bundle_state WHERE singleton = 1",
+                &[],
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         if let Some(row) = current {
             let current_version: i64 = row.get(0);
             let current_digest: Vec<u8> = row.get(1);
@@ -154,70 +167,92 @@ impl SecurityStore for PostgresSecurityStore {
                digest=EXCLUDED.digest, issued_at=EXCLUDED.issued_at,
                expires_at=EXCLUDED.expires_at",
             &[&version, &digest, &issued_at, &expires_at],
-        ).map_err(|_| SecurityStoreError::Unavailable)?;
+        )
+        .map_err(|_| SecurityStoreError::Unavailable)?;
         tx.execute(
             "INSERT INTO trust_bundle_history(version, digest, issued_at, expires_at, installed_at)
              VALUES($1, $2, $3, $4, $5)",
             &[&version, &digest, &issued_at, &expires_at, &installed_at],
-        ).map_err(|_| SecurityStoreError::Unavailable)?;
+        )
+        .map_err(|_| SecurityStoreError::Unavailable)?;
         tx.commit().map_err(|_| SecurityStoreError::Unavailable)
     }
 
     fn highest_trust_bundle_version(&self) -> Result<Option<u64>, SecurityStoreError> {
         let mut client = self.lock_client()?;
-        let version: Option<i64> = client.query_one(
-            "SELECT (SELECT version FROM trust_bundle_state WHERE singleton = 1)", &[],
-        ).map_err(|_| SecurityStoreError::Unavailable)?.get(0);
-        version.map(|v| u64::try_from(v).map_err(|_| SecurityStoreError::Unavailable)).transpose()
+        let version: Option<i64> = client
+            .query_one(
+                "SELECT (SELECT version FROM trust_bundle_state WHERE singleton = 1)",
+                &[],
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?
+            .get(0);
+        version
+            .map(|v| u64::try_from(v).map_err(|_| SecurityStoreError::Unavailable))
+            .transpose()
     }
 
     fn approval_is_revoked(&self, approval_id: &str) -> Result<bool, SecurityStoreError> {
         let mut client = self.lock_client()?;
-        client.query_one(
-            "SELECT EXISTS(SELECT 1 FROM revoked_approvals WHERE approval_id = $1)",
-            &[&approval_id],
-        ).map(|row| row.get(0)).map_err(|_| SecurityStoreError::Unavailable)
+        client
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM revoked_approvals WHERE approval_id = $1)",
+                &[&approval_id],
+            )
+            .map(|row| row.get(0))
+            .map_err(|_| SecurityStoreError::Unavailable)
     }
 
     fn consume_approval(
-        &self, receipt: ApprovalReceipt<'_>,
+        &self,
+        receipt: ApprovalReceipt<'_>,
     ) -> Result<bool, ApprovalConsumptionError> {
         if receipt.approval_id.trim().is_empty() || receipt.payload_digest.len() != 32 {
-            return Err(ApprovalConsumptionError::Store(SecurityStoreError::InvalidVersion));
+            return Err(ApprovalConsumptionError::Store(
+                SecurityStoreError::InvalidVersion,
+            ));
         }
         let consumed_at = as_i64(receipt.consumed_at).map_err(ApprovalConsumptionError::Store)?;
         let issued_at = as_i64(receipt.issued_at).map_err(ApprovalConsumptionError::Store)?;
         let expires_at = as_i64(receipt.expires_at).map_err(ApprovalConsumptionError::Store)?;
-        let mut client = self.client.lock().map_err(|_| {
-            ApprovalConsumptionError::Store(SecurityStoreError::Unavailable)
-        })?;
-        let mut tx = client.transaction().map_err(|_| {
-            ApprovalConsumptionError::Store(SecurityStoreError::Unavailable)
-        })?;
-        lock_writes(&mut tx).map_err(|_| {
-            ApprovalConsumptionError::Store(SecurityStoreError::Unavailable)
-        })?;
+        let mut client = self
+            .client
+            .lock()
+            .map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?;
+        let mut tx = client
+            .transaction()
+            .map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?;
+        lock_writes(&mut tx)
+            .map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?;
 
-        let signer_revoked: bool = tx.query_one(
-            "SELECT EXISTS(SELECT 1 FROM revoked_keys WHERE issuer = $1 AND key_id = $2)",
-            &[&receipt.signer_issuer, &receipt.signer_key_id],
-        ).map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?.get(0);
+        let signer_revoked: bool = tx
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM revoked_keys WHERE issuer = $1 AND key_id = $2)",
+                &[&receipt.signer_issuer, &receipt.signer_key_id],
+            )
+            .map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?
+            .get(0);
         if signer_revoked {
             return Err(ApprovalConsumptionError::SigningKeyRevoked);
         }
-        let approval_revoked: bool = tx.query_one(
-            "SELECT EXISTS(SELECT 1 FROM revoked_approvals WHERE approval_id = $1)",
-            &[&receipt.approval_id],
-        ).map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?.get(0);
+        let approval_revoked: bool = tx
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM revoked_approvals WHERE approval_id = $1)",
+                &[&receipt.approval_id],
+            )
+            .map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?
+            .get(0);
         if approval_revoked {
             return Err(ApprovalConsumptionError::ApprovalRevoked);
         }
 
-        let inserted = tx.execute(
-            "INSERT INTO approval_consumptions(approval_id, scope_digest, consumed_at)
+        let inserted = tx
+            .execute(
+                "INSERT INTO approval_consumptions(approval_id, scope_digest, consumed_at)
              VALUES($1, $2, $3) ON CONFLICT(approval_id) DO NOTHING",
-            &[&receipt.approval_id, &receipt.payload_digest, &consumed_at],
-        ).map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?;
+                &[&receipt.approval_id, &receipt.payload_digest, &consumed_at],
+            )
+            .map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?;
         if inserted == 0 {
             return Ok(false);
         }
@@ -228,67 +263,114 @@ impl SecurityStore for PostgresSecurityStore {
                 issued_at, expires_at, consumed_at
              ) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             &[
-                &receipt.approval_id, &receipt.payload_digest, &receipt.owner_subject,
-                &receipt.signer_key_id, &receipt.request_subject, &receipt.capability,
-                &receipt.resource, &receipt.policy_version, &issued_at, &expires_at, &consumed_at,
+                &receipt.approval_id,
+                &receipt.payload_digest,
+                &receipt.owner_subject,
+                &receipt.signer_key_id,
+                &receipt.request_subject,
+                &receipt.capability,
+                &receipt.resource,
+                &receipt.policy_version,
+                &issued_at,
+                &expires_at,
+                &consumed_at,
             ],
-        ).map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?;
-        tx.commit().map_err(|_| {
-            ApprovalConsumptionError::Store(SecurityStoreError::Unavailable)
-        })?;
+        )
+        .map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?;
+        tx.commit()
+            .map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?;
         Ok(true)
     }
 
     fn apply_signed_revocation(
-        &self, command_id: &str, owner_subject: &str, signer_key_id: &str,
-        digest: &[u8], at: u64, target: RevocationTarget,
+        &self,
+        command_id: &str,
+        owner_subject: &str,
+        signer_key_id: &str,
+        digest: &[u8],
+        at: u64,
+        target: RevocationTarget,
     ) -> Result<bool, SecurityStoreError> {
         if command_id.trim().is_empty() || digest.len() != 32 {
             return Err(SecurityStoreError::InvalidVersion);
         }
         let at = as_i64(at)?;
         let mut client = self.lock_client()?;
-        let mut tx = client.transaction().map_err(|_| SecurityStoreError::Unavailable)?;
+        let mut tx = client
+            .transaction()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         lock_writes(&mut tx).map_err(|_| SecurityStoreError::Unavailable)?;
 
-        let inserted = tx.execute(
-            "INSERT INTO approval_consumptions(approval_id, scope_digest, consumed_at)
+        let inserted = tx
+            .execute(
+                "INSERT INTO approval_consumptions(approval_id, scope_digest, consumed_at)
              VALUES($1, $2, $3) ON CONFLICT(approval_id) DO NOTHING",
-            &[&format!("security-command:{command_id}"), &digest, &at],
-        ).map_err(|_| SecurityStoreError::Unavailable)?;
+                &[&format!("security-command:{command_id}"), &digest, &at],
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         if inserted == 0 {
             return Ok(false);
         }
 
         let (action, target_name, reason) = match &target {
-            RevocationTarget::Credential { issuer, credential_id, reason } =>
-                ("revoke_credential", format!("{issuer}:{credential_id}"), reason.clone()),
-            RevocationTarget::Key { issuer, key_id, reason } =>
-                ("revoke_signing_key", format!("{issuer}:{key_id}"), reason.clone()),
-            RevocationTarget::Approval { approval_id, reason } =>
-                ("revoke_approval", approval_id.clone(), reason.clone()),
+            RevocationTarget::Credential {
+                issuer,
+                credential_id,
+                reason,
+            } => (
+                "revoke_credential",
+                format!("{issuer}:{credential_id}"),
+                reason.clone(),
+            ),
+            RevocationTarget::Key {
+                issuer,
+                key_id,
+                reason,
+            } => (
+                "revoke_signing_key",
+                format!("{issuer}:{key_id}"),
+                reason.clone(),
+            ),
+            RevocationTarget::Approval {
+                approval_id,
+                reason,
+            } => ("revoke_approval", approval_id.clone(), reason.clone()),
         };
         match target {
-            RevocationTarget::Credential { issuer, credential_id, reason } => {
+            RevocationTarget::Credential {
+                issuer,
+                credential_id,
+                reason,
+            } => {
                 tx.execute(
                     "INSERT INTO revoked_credentials(issuer, credential_id, revoked_at, reason)
                      VALUES($1, $2, $3, $4) ON CONFLICT(issuer, credential_id) DO NOTHING",
                     &[&issuer, &credential_id, &at, &reason],
-                ).map_err(|_| SecurityStoreError::Unavailable)?;
+                )
+                .map_err(|_| SecurityStoreError::Unavailable)?;
             }
-            RevocationTarget::Key { issuer, key_id, reason } => {
+            RevocationTarget::Key {
+                issuer,
+                key_id,
+                reason,
+            } => {
                 tx.execute(
                     "INSERT INTO revoked_keys(issuer, key_id, revoked_at, reason)
                      VALUES($1, $2, $3, $4) ON CONFLICT(issuer, key_id) DO NOTHING",
                     &[&issuer, &key_id, &at, &reason],
-                ).map_err(|_| SecurityStoreError::Unavailable)?;
+                )
+                .map_err(|_| SecurityStoreError::Unavailable)?;
             }
-            RevocationTarget::Approval { approval_id, reason } => {
+            RevocationTarget::Approval {
+                approval_id,
+                reason,
+            } => {
                 tx.execute(
                     "INSERT INTO revoked_approvals(approval_id, revoked_at, reason)
                      VALUES($1, $2, $3) ON CONFLICT(approval_id) DO NOTHING",
                     &[&approval_id, &at, &reason],
-                ).map_err(|_| SecurityStoreError::Unavailable)?;
+                )
+                .map_err(|_| SecurityStoreError::Unavailable)?;
             }
         }
         tx.execute(
@@ -296,30 +378,54 @@ impl SecurityStore for PostgresSecurityStore {
                 command_id, digest, owner_subject, signer_key_id, action,
                 target, reason, occurred_at
              ) VALUES($1, $2, $3, $4, $5, $6, $7, $8)",
-            &[&command_id, &digest, &owner_subject, &signer_key_id,
-              &action, &target_name, &reason, &at],
-        ).map_err(|_| SecurityStoreError::Unavailable)?;
+            &[
+                &command_id,
+                &digest,
+                &owner_subject,
+                &signer_key_id,
+                &action,
+                &target_name,
+                &reason,
+                &at,
+            ],
+        )
+        .map_err(|_| SecurityStoreError::Unavailable)?;
         tx.commit().map_err(|_| SecurityStoreError::Unavailable)?;
         Ok(true)
     }
 }
 
 impl RevocationChecker for PostgresSecurityStore {
-    fn credential_revoked(&self, issuer: &str, credential_id: &str)
-        -> Result<bool, RevocationError> {
-        let mut client = self.client.lock().map_err(|_| RevocationError::Unavailable)?;
-        client.query_one(
-            "SELECT EXISTS(SELECT 1 FROM revoked_credentials
+    fn credential_revoked(
+        &self,
+        issuer: &str,
+        credential_id: &str,
+    ) -> Result<bool, RevocationError> {
+        let mut client = self
+            .client
+            .lock()
+            .map_err(|_| RevocationError::Unavailable)?;
+        client
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM revoked_credentials
              WHERE issuer = $1 AND credential_id = $2)",
-            &[&issuer, &credential_id],
-        ).map(|row| row.get(0)).map_err(|_| RevocationError::Unavailable)
+                &[&issuer, &credential_id],
+            )
+            .map(|row| row.get(0))
+            .map_err(|_| RevocationError::Unavailable)
     }
 
     fn key_revoked(&self, issuer: &str, key_id: &str) -> Result<bool, RevocationError> {
-        let mut client = self.client.lock().map_err(|_| RevocationError::Unavailable)?;
-        client.query_one(
-            "SELECT EXISTS(SELECT 1 FROM revoked_keys WHERE issuer = $1 AND key_id = $2)",
-            &[&issuer, &key_id],
-        ).map(|row| row.get(0)).map_err(|_| RevocationError::Unavailable)
+        let mut client = self
+            .client
+            .lock()
+            .map_err(|_| RevocationError::Unavailable)?;
+        client
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM revoked_keys WHERE issuer = $1 AND key_id = $2)",
+                &[&issuer, &key_id],
+            )
+            .map(|row| row.get(0))
+            .map_err(|_| RevocationError::Unavailable)
     }
 }
