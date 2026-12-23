@@ -164,7 +164,7 @@ impl SecurityStore for PostgresSecurityStore {
     }
 
     fn highest_trust_bundle_version(&self) -> Result<Option<u64>, SecurityStoreError> {
-        let client = self.lock_client()?;
+        let mut client = self.lock_client()?;
         let version: Option<i64> = client.query_one(
             "SELECT (SELECT version FROM trust_bundle_state WHERE singleton = 1)", &[],
         ).map_err(|_| SecurityStoreError::Unavailable)?.get(0);
@@ -172,7 +172,7 @@ impl SecurityStore for PostgresSecurityStore {
     }
 
     fn approval_is_revoked(&self, approval_id: &str) -> Result<bool, SecurityStoreError> {
-        let client = self.lock_client()?;
+        let mut client = self.lock_client()?;
         client.query_one(
             "SELECT EXISTS(SELECT 1 FROM revoked_approvals WHERE approval_id = $1)",
             &[&approval_id],
@@ -307,7 +307,7 @@ impl SecurityStore for PostgresSecurityStore {
 impl RevocationChecker for PostgresSecurityStore {
     fn credential_revoked(&self, issuer: &str, credential_id: &str)
         -> Result<bool, RevocationError> {
-        let client = self.client.lock().map_err(|_| RevocationError::Unavailable)?;
+        let mut client = self.client.lock().map_err(|_| RevocationError::Unavailable)?;
         client.query_one(
             "SELECT EXISTS(SELECT 1 FROM revoked_credentials
              WHERE issuer = $1 AND credential_id = $2)",
