@@ -2,7 +2,7 @@ name: Rust workspace verification
 
 on:
   push:
-    branches: [feat/igacms-a3-implementation, feat/brain-d5-result-v2-inga-adapter, feat/brain-d5-locked-contract-implementation]
+    branches: [feat/igacms-a3-implementation, feat/brain-d5-result-v2-inga-adapter]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
