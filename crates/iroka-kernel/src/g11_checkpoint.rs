@@ -288,6 +288,8 @@ impl SqliteCheckpointOutbox {
     pub fn publish_pending<D: ExternalCheckpointDestination>(
         &self,
         destination: &D,
+        trust: &G11CheckpointTrustSnapshot,
+        trusted_now: u64,
     ) -> Result<usize, G11CheckpointError> {
         let pending: Vec<(i64, String, Vec<u8>)> = {
             let connection = self.connection.lock().map_err(|_| G11CheckpointError::OutboxUnavailable)?;
@@ -300,6 +302,12 @@ impl SqliteCheckpointOutbox {
         };
         let mut published = 0usize;
         for (sequence, object_key, bytes) in pending {
+            let checkpoint: G11CheckpointEnvelope = serde_json::from_slice(&bytes)
+                .map_err(|_| G11CheckpointError::InvalidInput)?;
+            if checkpoint.canonical_signed_bytes()? != bytes {
+                return Err(G11CheckpointError::InvalidInput);
+            }
+            verify_g11_checkpoint(&checkpoint, trust, trusted_now)?;
             destination.put_immutable(&object_key, &bytes)?;
             let stored = destination.get(&object_key)?;
             if stored != bytes { return Err(G11CheckpointError::ReadbackMismatch); }
@@ -410,9 +418,9 @@ mod tests {
         outbox.queue(&cp).unwrap();
         assert_eq!(outbox.pending_count().unwrap(), 1);
         let destination = MemoryDestination(Mutex::new(HashMap::new()));
-        assert_eq!(outbox.publish_pending(&destination), Ok(1));
+        assert_eq!(outbox.publish_pending(&destination, &trust(&key), 1_800_000_002), Ok(1));
         assert_eq!(outbox.pending_count().unwrap(), 0);
-        assert_eq!(outbox.publish_pending(&destination), Ok(0));
+        assert_eq!(outbox.publish_pending(&destination, &trust(&key), 1_800_000_002), Ok(0));
     }
 
     #[test]
