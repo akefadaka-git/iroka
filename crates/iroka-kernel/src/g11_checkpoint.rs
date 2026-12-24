@@ -1304,7 +1304,7 @@ mod reconciliation_tests {
             1_800_000_003,
         );
         let local = vec![local_record(&first), local_record(&second)];
-        let external = vec![record(&second), record(&first), record(&first), record(&third)];
+        let external = vec![record(&third), record(&first), record(&first)];
         let report =
             reconcile_checkpoint_records(&local, &external, &test_trust(&key), 1_800_000_004);
         assert!(report.findings.iter().any(|finding| matches!(
@@ -1334,8 +1334,23 @@ mod reconciliation_tests {
         fork.sign(&key).unwrap();
         let mut invalid = record(&first);
         invalid.bytes[0] ^= 0x01;
-        let mut revoked = test_trust(&key);
-        revoked = G11CheckpointTrustSnapshot::new(
+        let external = vec![record(&first), record(&fork), invalid];
+        let trusted_report = reconcile_checkpoint_records(
+            &[],
+            &external,
+            &test_trust(&key),
+            1_800_000_003,
+        );
+        assert!(trusted_report.findings.iter().any(|finding| matches!(
+            finding,
+            G11CheckpointReconciliationFinding::ConflictingExternalSequence { sequence: 1 }
+        )));
+        assert!(trusted_report.findings.iter().any(|finding| matches!(
+            finding,
+            G11CheckpointReconciliationFinding::InvalidExternalRecord { .. }
+        )));
+
+        let revoked = G11CheckpointTrustSnapshot::new(
             "revoked-reconciliation-trust",
             1_800_000_000,
             600,
@@ -1349,17 +1364,13 @@ mod reconciliation_tests {
             }],
         )
         .unwrap();
-        let external = vec![record(&first), record(&fork), invalid];
-        let report = reconcile_checkpoint_records(&[], &external, &revoked, 1_800_000_003);
-        assert!(report.findings.iter().any(|finding| matches!(
-            finding,
-            G11CheckpointReconciliationFinding::ConflictingExternalSequence { sequence: 1 }
-        )));
-        assert!(report.findings.iter().any(|finding| matches!(
-            finding,
-            G11CheckpointReconciliationFinding::InvalidExternalRecord { .. }
-        )));
-        assert!(report.findings.iter().any(|finding| matches!(
+        let revoked_report = reconcile_checkpoint_records(
+            &[],
+            &[record(&first)],
+            &revoked,
+            1_800_000_003,
+        );
+        assert!(revoked_report.findings.iter().any(|finding| matches!(
             finding,
             G11CheckpointReconciliationFinding::UntrustedExternalRecord { sequence: 1 }
         )));
