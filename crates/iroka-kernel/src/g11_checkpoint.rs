@@ -958,6 +958,13 @@ mod tests {
             assert_eq!(attempts, 1);
             assert_eq!(outcome, "published");
         }
+        let evidence = outbox.publication_attempts().unwrap();
+        assert_eq!(evidence.len(), 1);
+        assert_eq!(evidence[0].sequence, 1);
+        assert_eq!(evidence[0].attempt_number, 1);
+        assert_eq!(evidence[0].outcome, G11CheckpointAttemptOutcome::Published);
+        assert_eq!(evidence[0].error_code, None);
+        assert!(evidence[0].completed_at.is_some());
         assert_eq!(
             outbox.publish_pending(&destination, &trust(&key), &FixedClock(1_800_000_002)),
             Ok(0)
