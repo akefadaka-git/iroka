@@ -192,18 +192,7 @@ impl SubwordTokenizer {
             let mut frequencies: BTreeMap<(u32, u32), u64> = BTreeMap::new();
             for sequence in &sequences {
                 for pair in sequence.windows(2) {
-                    pair_work = pair_work.checked_add(1).ok_or(
-                        TokenizerError::PairWorkBudgetExceeded {
-                            attempted_work: u64::MAX,
-                            maximum_work: work_limit,
-                        }
-                    )?;
-                    if pair_work > work_limit {
-                        return Err(TokenizerError::PairWorkBudgetExceeded {
-                            attempted_work: pair_work,
-                            maximum_work: work_limit,
-                        });
-                    }
+                    record_pair_work(&mut pair_work, work_limit)?;
                     let count = frequencies.entry((pair[0], pair[1])).or_insert(0);
                     *count = count.checked_add(1).ok_or(
                         TokenizerError::PairWorkBudgetExceeded {
@@ -246,6 +235,7 @@ impl SubwordTokenizer {
                 let mut replaced = Vec::with_capacity(sequence.len());
                 let mut index = 0;
                 while index < sequence.len() {
+                    record_pair_work(&mut pair_work, work_limit)?;
                     if index + 1 < sequence.len()
                         && sequence[index] == left
                         && sequence[index + 1] == right
@@ -482,6 +472,20 @@ impl SubwordTokenizer {
     }
 }
 
+fn record_pair_work(work: &mut u64, maximum: u64) -> Result<(), TokenizerError> {
+    *work = work.checked_add(1).ok_or(TokenizerError::PairWorkBudgetExceeded {
+        attempted_work: u64::MAX,
+        maximum_work: maximum,
+    })?;
+    if *work > maximum {
+        return Err(TokenizerError::PairWorkBudgetExceeded {
+            attempted_work: *work,
+            maximum_work: maximum,
+        });
+    }
+    Ok(())
+}
+
 fn checked_add_corpus_bytes(total: usize, next: usize) -> Result<usize, TokenizerError> {
     total.checked_add(next).ok_or(TokenizerError::CorpusSizeOverflow)
 }
@@ -600,6 +604,12 @@ mod tests {
         assert!(matches!(
             SubwordTokenizer::train_with_work_limit(&["abcdefghabcdefgh"], config, 2),
             Err(TokenizerError::PairWorkBudgetExceeded { maximum_work: 2, .. })
+        ));
+        // Fifteen frequency windows fit exactly; replacement scanning must also
+        // consume the same cumulative budget and therefore fails on its first visit.
+        assert!(matches!(
+            SubwordTokenizer::train_with_work_limit(&["abcdefghabcdefgh"], config, 15),
+            Err(TokenizerError::PairWorkBudgetExceeded { maximum_work: 15, .. })
         ));
     }
 
