@@ -376,6 +376,12 @@ mod tests {
     #[test]
     fn pre_invocation_rejection_is_distinct_from_adapter_rejection() {
         let mut result = base_result(ResultStatus::Denied);
+        result.answer = None;
+        result.resource_usage = ResourceUsage {
+            input_units: 0,
+            output_units: 0,
+            elapsed_ms: 0,
+        };
         result.model_attribution = ModelAttribution {
             adapter_id: "not-invoked".to_owned(),
             model_id: "not-invoked".to_owned(),
@@ -554,7 +560,7 @@ mod tests {
             expected_model_id: "inga",
             task_id: "task-v2",
             correlation_id: "corr-v2",
-            max_input_units: 2,
+            max_input_units: 0,
             max_output_units: 100,
             max_elapsed_ms: Some(10),
         };
