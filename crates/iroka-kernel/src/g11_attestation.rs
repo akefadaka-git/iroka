@@ -67,6 +67,32 @@ pub struct SqliteG11NonceStore {
 
 impl SqliteG11NonceStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, G11AttestationError> {
+        let path = path.as_ref();
+        #[cfg(unix)]
+        {
+            use std::{
+                fs::{symlink_metadata, OpenOptions},
+                os::unix::fs::{OpenOptionsExt, PermissionsExt},
+            };
+            match symlink_metadata(path) {
+                Ok(metadata)
+                    if metadata.file_type().is_symlink()
+                        || metadata.permissions().mode() & 0o077 != 0 =>
+                {
+                    return Err(G11AttestationError::StoreUnavailable);
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(path)
+                        .map_err(|_| G11AttestationError::StoreUnavailable)?;
+                }
+                Err(_) => return Err(G11AttestationError::StoreUnavailable),
+            }
+        }
         let connection =
             Connection::open(path).map_err(|_| G11AttestationError::StoreUnavailable)?;
         Self::from_connection(connection)
@@ -84,7 +110,7 @@ impl SqliteG11NonceStore {
             .map_err(|_| G11AttestationError::StoreUnavailable)?;
         connection
             .execute_batch(
-                "PRAGMA foreign_keys=ON;
+                "PRAGMA foreign_keys=ON;\n                 PRAGMA journal_mode=WAL;\n                 PRAGMA synchronous=FULL;
              CREATE TABLE IF NOT EXISTS g11_nonces(
                nonce_id TEXT PRIMARY KEY,
                nonce_hash BLOB NOT NULL,
