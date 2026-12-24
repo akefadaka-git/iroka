@@ -1,0 +1,21 @@
+# D7 Implementation Status
+
+**Current scope:** First bounded source increment  
+**Acceptance:** Pending exact-SHA validation
+
+| Work item | Status | Evidence |
+|---|---|---|
+| Workspace crate and public contract | Implemented in source | `crates/iroka-language` |
+| Ethiopic-preserving normalization | Implemented in source | Unit test added |
+| Amharic/English/mixed/unknown script identification | Implemented in source | Unit tests added |
+| Sentence segmentation | Implemented in source | Unit test added |
+| Unicode tokenization and byte offsets | Implemented in source | Unit test added |
+| Conservative intent candidates | Implemented in source | Unit tests added |
+| Bounded input and clarification behavior | Implemented in source | Unit test added |
+| Native neural model | Not started | — |
+| Trained tokenizer | Not started | — |
+| Semantic/contextual understanding | Not started | — |
+| Native-speaker evaluation benchmark | Not started | — |
+| Exact-SHA CI validation | Not run | No workflow authorized |
+
+The deterministic lexical classifier is a limited front-end, not proof that IROKA understands arbitrary natural language.
