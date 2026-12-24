@@ -40,7 +40,8 @@ pub use g11_attestation::{
 pub use g11_checkpoint::{
     verify_checkpoint_continuity, verify_g11_checkpoint, ExternalCheckpointDestination,
     ExternalCheckpointEnumerator, ExternalCheckpointRecord, G11CheckpointClock,
-    G11CheckpointEnvelope, G11CheckpointError, G11CheckpointReconciliationFinding,
+    G11CheckpointAttemptOutcome, G11CheckpointEnvelope, G11CheckpointError,
+    G11CheckpointPublicationAttempt, G11CheckpointReconciliationFinding,
     G11CheckpointReconciliationReport, G11CheckpointTrustSnapshot, G11CheckpointTrustedKey,
     SqliteCheckpointOutbox,
 };
