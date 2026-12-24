@@ -1871,6 +1871,20 @@ mod publication_interruption_tests {
             G11CheckpointReconciliationFinding::LocalInvalidRecord { sequence: 1 }
         )));
 
+        let mut invalid_semantics = checkpoint.clone();
+        invalid_semantics.profile_id = "unrecognized-profile".into();
+        let invalid_bytes = invalid_semantics.canonical_signed_bytes().unwrap();
+        let invalid_semantic_report = reconcile_checkpoint_records(
+            &[(1, valid_local.1.clone(), invalid_bytes)],
+            &[],
+            &test_trust(&key),
+            1_800_000_003,
+        );
+        assert!(invalid_semantic_report.findings.iter().any(|finding| matches!(
+            finding,
+            G11CheckpointReconciliationFinding::LocalInvalidRecord { sequence: 1 }
+        )));
+
         let stale_report = reconcile_checkpoint_records(
             &[valid_local],
             &[],
