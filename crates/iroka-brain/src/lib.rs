@@ -1,25 +1,28 @@
 //! IROKA BRAIN G03 bounded cognitive core.
 //!
-//! This crate implements the offline synthetic first increment. It validates
-//! versioned task envelopes, applies strict local resource bounds, produces a
-//! deterministic plan, invokes only an injected model adapter, critiques the
-//! result, and returns an attributable terminal envelope.
+//! This crate implements the bounded BRAIN core and D5's authorization-gated
+//! INGA adapter composition. It validates versioned task envelopes, applies
+//! local resource bounds, produces deterministic plans, invokes the pinned
+//! adapter only through the G01/G02/G07/G11 gate, critiques results, and returns
+//! attributable result-v2 envelopes.
 //!
-//! It deliberately does not authenticate principals, resolve tenants, decide
-//! policy, retrieve knowledge, access memory/perception, persist state, delegate
-//! agents, invoke tools, or perform protected effects. Those authorities remain
-//! with their owning Genome domains and a separately verified composition root.
+//! BRAIN does not implement parallel identity, governance, delegation, assurance,
+//! memory, learning, persistence, tool, or protected-effect authorities. D5
+//! delegates identity and Owner approval to Kernel G01/G02, delegation to G07,
+//! and artifact validation/attestation/audit to G11. G05 remains the sole memory
+//! authority; G10 remains the Learning authority. No raw adapter execution API
+//! or public neurogenetic module is exposed.
 
 mod inga_adapter;
 mod invocation_security;
 mod result_v2;
 
-pub mod neurogenetic;
+mod neurogenetic;
 
 pub use inga_adapter::{
     AdapterCapabilities, AdapterNegotiation, AdapterNegotiationError, AdapterNegotiationRequest,
     AdapterProvenance, AdapterRequest, AdapterRequestError, AdapterResourceUsage, AdapterResult,
-    NeuralModelAdapter, PinnedIngaAdapter, ValidatedAdapterRequest, CIRCUIT_MANIFEST_BLOB,
+    PinnedIngaAdapter, CIRCUIT_MANIFEST_BLOB,
     D1_ADAPTER_ID, D1_CIRCUIT_ID, D1_CONTRACT_ID, D1_CONTRACT_VERSION, INGA_BUILD_DIGEST,
     INGA_SOURCE_COMMIT,
 };
