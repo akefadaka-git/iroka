@@ -345,7 +345,7 @@ mod tests {
                 input: &G11ValidatorInput,
             ) -> Result<G11ValidatorOutput, AssuranceError> {
                 let mut output = AcceptingValidator { valid: true }.validate(input)?;
-                output.validated_digest = "not-a-digest".into();
+                output.validated_digest = String::new();
                 Ok(output)
             }
         }
