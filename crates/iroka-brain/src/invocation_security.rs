@@ -45,7 +45,16 @@ const PINNED_CONTRACT_IDS: &[&str] = &[
     "https://iroka.dev/schemas/genes/g11.attestation/output/1.0.0",
 ];
 
-/// Trusted G01/G02 composition. The policy, emergency-stop state, genesis,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmergencyStopUnavailable {}
+
+/// Must read the live owner-governed emergency-stop coordinator on every call.
+/// An unavailable state is a hard failure; callers must never default to false.
+pub trait EmergencyStopState: Send + Sync {
+    fn is_active(&self) -> Result<bool, EmergencyStopUnavailable>;
+}
+
+/// Trusted G01/G02 composition. The policy, emergency-stop provider, genesis,
 /// trust verifier, Owner verifier and audit sink must be loaded by the trusted
 /// application composition root, never from a request.
 pub struct KernelD5Authority<'a, R, S> {
@@ -55,7 +64,7 @@ pub struct KernelD5Authority<'a, R, S> {
     audit_sink: &'a S,
     policy: &'a Policy,
     expected_audience: &'a str,
-    emergency_stop_active: bool,
+    emergency_stop: &'a dyn EmergencyStopState,
 }
 
 impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
@@ -67,7 +76,7 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
         audit_sink: &'a S,
         policy: &'a Policy,
         expected_audience: &'a str,
-        emergency_stop_active: bool,
+        emergency_stop: &'a dyn EmergencyStopState,
     ) -> Self {
         Self {
             credential_verifier,
@@ -76,7 +85,7 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
             audit_sink,
             policy,
             expected_audience,
-            emergency_stop_active,
+            emergency_stop,
         }
     }
 
@@ -92,6 +101,10 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
             .credential_verifier
             .authenticate_at(compact_credential, self.expected_audience, time)
             .map_err(D5AuthorizationFailure::Credential)?;
+        let emergency_stop_active = self
+            .emergency_stop
+            .is_active()
+            .map_err(|_| D5AuthorizationFailure::EmergencyStopUnavailable)?;
         let authorization_request = iroka_kernel::AuthorizationRequest::new(
             principal.subject(),
             BRAIN_ADAPTER_INVOKE_CAPABILITY,
@@ -130,6 +143,7 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
 enum D5AuthorizationFailure {
     Credential(CredentialError),
     Decision(DecisionCode),
+    EmergencyStopUnavailable,
 }
 
 fn authorization_failure_reason(error: D5AuthorizationFailure) -> &'static str {
@@ -143,7 +157,8 @@ fn authorization_failure_reason(error: D5AuthorizationFailure) -> &'static str {
             "MISSING_REQUIRED_APPROVAL"
         }
         D5AuthorizationFailure::Decision(DecisionCode::Escalate) => "AUTHORITY_ESCALATION",
-        D5AuthorizationFailure::Decision(DecisionCode::Allow) => "AUTHORITY_SERVICE_FAILURE",
+        D5AuthorizationFailure::Decision(DecisionCode::Allow)
+        | D5AuthorizationFailure::EmergencyStopUnavailable => "AUTHORITY_SERVICE_FAILURE",
     }
 }
 
