@@ -932,6 +932,45 @@ mod tests {
     }
 
     #[test]
+    fn pinned_provenance_matches_exact_approved_source_and_manifest() {
+        let provenance = PinnedIngaAdapter::new().provenance();
+        assert_eq!(provenance.inga_source_commit, "80ac0530bbe44065c7ab6a18d745f8dbd7f61e49");
+        assert_eq!(
+            provenance.inga_build_digest,
+            "git-blob-sha1:6a364c51ed0bd5aaa0c44914094ead13a9c4cd9c"
+        );
+        assert_eq!(
+            provenance.circuit_manifest_digest,
+            "git-blob-sha1:c4251e43a5575870b3114b7eed01dc14b5a83d82"
+        );
+    }
+
+    #[test]
+    fn invoked_result_with_substituted_identity_is_downgraded_to_failure() {
+        let mut result = run_with_inga_v2(
+            &task(),
+            &request(200_000, 600_000),
+            &PinnedIngaAdapter::new(),
+            &ExecutionControl::default(),
+        );
+        if let AdapterInvocation::Invoked { identity, .. } = &mut result.adapter_invocation {
+            identity.circuit_digest = "git-blob-sha1:substituted".to_owned();
+        } else {
+            panic!("expected adapter invocation");
+        }
+        let result = validate_invoked_envelope(result, &task());
+        assert_eq!(result.result.status, ResultStatus::Failed);
+        assert!(matches!(
+            result.adapter_invocation,
+            AdapterInvocation::Invoked {
+                outcome: AdapterOutcome::Failed,
+                error_code: Some(ref code),
+                ..
+            } if code == "RESULT_V2_VALIDATION_FAILED"
+        ));
+    }
+
+    #[test]
     fn result_v2_preserves_invocation_identity_and_completed_outcome() {
         let result = run_with_inga_v2(
             &task(),
@@ -982,6 +1021,22 @@ mod tests {
             result.adapter_invocation.state(),
             crate::AdapterInvocationState::NotInvoked
         );
+        assert_eq!(result.result.status, ResultStatus::Cancelled);
+    }
+
+    #[test]
+    fn timeout_before_execution_maps_to_timed_out_without_invocation() {
+        let control = ExecutionControl::new(
+            crate::CancellationToken::new(),
+            Some(Instant::now() - std::time::Duration::from_millis(1)),
+        );
+        let result = run_with_inga_v2(&task(), &request(0, 0), &PinnedIngaAdapter::new(), &control);
+        result.validate().unwrap();
+        assert_eq!(
+            result.adapter_invocation.state(),
+            crate::AdapterInvocationState::NotInvoked
+        );
+        assert_eq!(result.result.status, ResultStatus::TimedOut);
     }
 
     #[test]
