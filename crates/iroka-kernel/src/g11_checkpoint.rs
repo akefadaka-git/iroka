@@ -582,6 +582,24 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unknown_checkpoint_fields_and_event_range_gaps() {
+        let key = SigningKey::from_bytes(&[55u8; 32]);
+        let first = checkpoint(&key, 1, 1, 5, ZERO_DIGEST.into(), 1_800_000_001);
+        let mut value = serde_json::to_value(&first).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unrecognized".into(), serde_json::Value::Bool(true));
+        assert!(serde_json::from_value::<G11CheckpointEnvelope>(value).is_err());
+
+        let gap = checkpoint(&key, 2, 7, 9, first.digest().unwrap(), 1_800_000_002);
+        assert_eq!(
+            verify_checkpoint_continuity(Some(&first), &gap),
+            Err(G11CheckpointError::ChainDiscontinuity)
+        );
+    }
+
+    #[test]
     fn durable_outbox_requires_external_readback_before_acknowledgment() {
         let key = SigningKey::from_bytes(&[53u8; 32]);
         let outbox = SqliteCheckpointOutbox::open_in_memory().unwrap();
