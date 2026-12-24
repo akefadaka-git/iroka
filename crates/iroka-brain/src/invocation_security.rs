@@ -223,6 +223,8 @@ pub trait G07DelegationVerifier: Send + Sync {
 
     /// Must validate the exact G07 v1.0.0 input, current delegator authority,
     /// proof chain, capability attenuation, revocation and expiry using time.
+    /// It must append the decision to the G11 audit sink before returning;
+    /// audit failure is Unavailable and must never produce accepted=true.
     fn verify(
         &self,
         input: &G07DelegationInput,
@@ -344,6 +346,8 @@ pub trait G11AssuranceProvider: Send + Sync {
     fn validator_version(&self) -> &str;
 
     /// Execute the G11 validator gene against the exact artifact and contract pins.
+    /// The provider must append a content-free G11 audit event using the supplied
+    /// event_id/correlation_id before returning; audit failure is Unavailable.
     fn validate(
         &self,
         input: &G11ValidatorInput,
@@ -364,6 +368,7 @@ pub trait G11AssuranceProvider: Send + Sync {
     ) -> Result<G11AttestationInput, G11AssuranceError>;
 
     /// Sign and independently verify the G11 attestation through the G11 owner.
+    /// The provider must append the attestation outcome to G11 audit before return.
     fn attest(
         &self,
         input: &G11AttestationInput,
