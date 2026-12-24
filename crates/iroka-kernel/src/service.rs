@@ -281,3 +281,34 @@ pub fn authorize_authenticated_with_owner_approval<S: AuditSink>(
     );
     record_decision(audit_sink, &event, decision)
 }
+
+/// G02 authorization entry point bound to one Kernel-issued time observation.
+/// The same observation should be reused by G01, G07 and G11 in the transaction.
+#[allow(clippy::too_many_arguments)]
+pub fn authorize_authenticated_with_owner_approval_at<S: AuditSink>(
+    request: &AuthorizationRequest,
+    principal: &VerifiedPrincipal,
+    genesis: &crate::igacms::VerifiedGenesis,
+    approval: Option<&SignedOwnerApproval>,
+    owner_approval_verifier: &OwnerApprovalVerifier,
+    audit_sink: &S,
+    policy: &Policy,
+    time: &crate::TrustedTimeObservation,
+    emergency_stop_active: bool,
+    event_id: &str,
+    correlation_id: &str,
+) -> Decision {
+    authorize_authenticated_with_owner_approval(
+        request,
+        principal,
+        genesis,
+        approval,
+        owner_approval_verifier,
+        audit_sink,
+        policy,
+        time.unix_seconds(),
+        emergency_stop_active,
+        event_id,
+        correlation_id,
+    )
+}
