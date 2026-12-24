@@ -1026,6 +1026,7 @@ pub enum G11CheckpointReconciliationFinding {
     ConflictingExternalSequence { sequence: u64 },
     ReorderedExternalRecords { previous: u64, current: u64 },
     InvalidExternalRecord { object_key: String },
+    ExternalObjectKeyMismatch { sequence: u64, object_key: String },
     UntrustedExternalRecord { sequence: u64 },
     BrokenExternalChain { sequence: u64 },
     LocalExternalMismatch { sequence: u64 },
@@ -1131,6 +1132,22 @@ fn reconcile_checkpoint_records(
                 G11CheckpointReconciliationFinding::UntrustedExternalRecord { sequence },
             );
             continue;
+        }
+        let expected_key = format!(
+            "g11/checkpoints/{:020}/{}.jcs",
+            sequence,
+            checkpoint
+                .digest()
+                .unwrap_or_default()
+                .trim_start_matches("sha256:")
+        );
+        if record.object_key != expected_key {
+            findings.push(
+                G11CheckpointReconciliationFinding::ExternalObjectKeyMismatch {
+                    sequence,
+                    object_key: record.object_key.clone(),
+                },
+            );
         }
 
         if let Some((existing_key, existing_bytes, _)) = external_by_sequence.get(&sequence) {
@@ -1374,5 +1391,83 @@ mod reconciliation_tests {
             finding,
             G11CheckpointReconciliationFinding::UntrustedExternalRecord { sequence: 1 }
         )));
+    }
+}
+
+
+#[cfg(test)]
+mod enumerator_contract_tests {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+
+    struct StaticEnumerator(Vec<ExternalCheckpointRecord>);
+
+    impl ExternalCheckpointEnumerator for StaticEnumerator {
+        fn enumerate(&self) -> Result<Vec<ExternalCheckpointRecord>, G11CheckpointError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    struct FixedReconciliationClock(u64);
+
+    impl G11CheckpointClock for FixedReconciliationClock {
+        fn now_unix_seconds(&self) -> Result<u64, G11CheckpointError> {
+            Ok(self.0)
+        }
+    }
+
+    #[test]
+    fn outbox_reconciliation_uses_separate_read_only_enumerator() {
+        let key = SigningKey::from_bytes(&[84u8; 32]);
+        let mut checkpoint = G11CheckpointEnvelope {
+            profile_id: "IROKA-G11-AUDIT-CHECKPOINT".into(),
+            profile_version: "0.1.0".into(),
+            audit_authority: "audit-authority:test".into(),
+            sink_id: "sink:test".into(),
+            sequence: 1,
+            chain_algorithm: "SHA-256".into(),
+            chain_head_digest: format!("sha256:{:064x}", 1),
+            first_event_sequence: 1,
+            last_event_sequence: 3,
+            last_event_id: "event:3".into(),
+            previous_checkpoint_digest: ZERO_DIGEST.into(),
+            issued_at: 1_800_000_001,
+            signer_key_ref: "checkpoint-key:enum".into(),
+            signer_key_version: "v1".into(),
+            database_generation: "db-generation:enum".into(),
+            signature: String::new(),
+        };
+        checkpoint.sign(&key).unwrap();
+        let bytes = checkpoint.canonical_signed_bytes().unwrap();
+        let object_key = format!(
+            "g11/checkpoints/{:020}/{}.jcs",
+            checkpoint.sequence,
+            checkpoint.digest().unwrap().trim_start_matches("sha256:")
+        );
+        let outbox = SqliteCheckpointOutbox::open_in_memory().unwrap();
+        outbox.queue(&checkpoint).unwrap();
+        let trust = G11CheckpointTrustSnapshot::new(
+            "enum-trust-v1",
+            1_800_000_000,
+            600,
+            vec![G11CheckpointTrustedKey {
+                key_ref: "checkpoint-key:enum".into(),
+                key_version: "v1".into(),
+                public_key: key.verifying_key().to_bytes(),
+                not_before: 1_799_999_000,
+                not_after: 1_800_001_000,
+                revoked: false,
+            }],
+        )
+        .unwrap();
+
+        let report = outbox
+            .reconcile(
+                &StaticEnumerator(vec![ExternalCheckpointRecord { object_key, bytes }]),
+                &trust,
+                &FixedReconciliationClock(1_800_000_002),
+            )
+            .unwrap();
+        assert!(report.is_consistent(), "{:?}", report.findings);
     }
 }
