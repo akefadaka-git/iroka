@@ -89,10 +89,7 @@ impl<C: G11TrustedClock> FilesystemArtifactResolver<C> {
         let root = fs::canonicalize(root).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
         let metadata = fs::symlink_metadata(&root)
             .map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
-        if metadata.file_type().is_symlink()
-            || !metadata.is_dir()
-            || resolver_identity.into().trim().is_empty()
-        {
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(ArtifactResolveError::RegistryUnavailable);
         }
         let identity = resolver_identity.into();
