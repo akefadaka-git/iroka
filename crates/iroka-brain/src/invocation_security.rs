@@ -98,6 +98,9 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
         task: &TaskEnvelope,
         request: &AdapterRequest,
     ) -> Result<String, D5AuthorizationFailure> {
+        if self.expected_audience.trim().is_empty() || self.policy.version().trim().is_empty() {
+            return Err(D5AuthorizationFailure::EmergencyStopUnavailable);
+        }
         let event_id = format!(
             "brain-inga-invocation:{}:{}",
             task.task_id, request.request_id
@@ -211,6 +214,9 @@ pub enum G07DelegationError {
 }
 
 pub trait G07DelegationVerifier: Send + Sync {
+    /// Exact supported G07 gene contract version.
+    fn contract_version(&self) -> &str;
+
     /// Must validate the exact G07 v1.0.0 input, current delegator authority,
     /// proof chain, capability attenuation, revocation and expiry using time.
     fn verify(
@@ -439,6 +445,9 @@ where
     };
 
     if let Some(delegation_input) = delegation {
+        if delegation_verifier.contract_version() != "1.0.0" {
+            return not_invoked(task, "DELEGATION_REJECTED");
+        }
         if !delegation_input.provenance.is_object()
             || !delegation_input.version_bound_evidence.is_object()
             || delegation_input.delegation_proof.trim().is_empty()
