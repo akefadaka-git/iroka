@@ -2,15 +2,14 @@
 //! G01 and G02 use the existing IROKA Kernel. G07 is an explicit trusted
 //! verifier boundary; there is no permissive default implementation.
 
-use std::collections::BTreeSet;
 use iroka_kernel::{
-    authorize_authenticated_with_owner_approval, AuditSink, AuthorizationRequest,
-    CredentialError, Decision, Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy,
-    RevocationChecker, SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
+    authorize_authenticated_with_owner_approval, AuditSink, AuthorizationRequest, CredentialError,
+    Decision, Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy, RevocationChecker,
+    SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
+use std::collections::BTreeSet;
 /// Authenticate an untrusted compact credential through G01. Revocation
 /// infrastructure errors propagate as failures and never produce a principal.
 pub fn authenticate_g01<R: RevocationChecker>(
@@ -38,8 +37,17 @@ pub fn authorize_g02_owner_approval<S: AuditSink>(
     correlation_id: &str,
 ) -> Decision {
     authorize_authenticated_with_owner_approval(
-        request, principal, verified_genesis, approval, owner_verifier,
-        audit_sink, policy, trusted_now, emergency_stop_active, event_id, correlation_id,
+        request,
+        principal,
+        verified_genesis,
+        approval,
+        owner_verifier,
+        audit_sink,
+        policy,
+        trusted_now,
+        emergency_stop_active,
+        event_id,
+        correlation_id,
     )
 }
 
@@ -147,7 +155,11 @@ pub fn evaluate_g07_delegation<V: G07DelegationVerifier>(
     trusted_now: u64,
 ) -> Result<DelegationOutput, DelegationError> {
     evaluate_g07_delegation_for_subjects(
-        input, delegator.subject(), delegate.subject(), verifier, trusted_now,
+        input,
+        delegator.subject(),
+        delegate.subject(),
+        verifier,
+        trusted_now,
     )
 }
 
@@ -163,7 +175,12 @@ fn evaluate_g07_delegation_for_subjects<V: G07DelegationVerifier>(
         || input.delegation_proof.trim().is_empty()
         || input.capability_subset.is_empty()
         || input.capability_subset.iter().any(|c| c.trim().is_empty())
-        || input.capability_subset.iter().collect::<BTreeSet<_>>().len() != input.capability_subset.len()
+        || input
+            .capability_subset
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .len()
+            != input.capability_subset.len()
         || !nonempty_object(&input.provenance)
         || !nonempty_object(&input.version_bound_evidence)
     {
@@ -172,7 +189,10 @@ fn evaluate_g07_delegation_for_subjects<V: G07DelegationVerifier>(
     if input.delegator_id != delegator_id || input.delegate_id != delegate_id {
         return Err(DelegationError::PrincipalMismatch);
     }
-    let expiry = input.expires_at.parse::<u64>().map_err(|_| DelegationError::Malformed)?;
+    let expiry = input
+        .expires_at
+        .parse::<u64>()
+        .map_err(|_| DelegationError::Malformed)?;
     if expiry.to_string() != input.expires_at {
         return Err(DelegationError::Malformed);
     }
@@ -188,12 +208,23 @@ fn evaluate_g07_delegation_for_subjects<V: G07DelegationVerifier>(
         || !valid_sha256_digest(&proof.chain_digest)
         || proof.capability_subset.is_empty()
         || proof.capability_subset.iter().any(|c| c.trim().is_empty())
-        || proof.capability_subset.iter().collect::<BTreeSet<_>>().len() != proof.capability_subset.len()
+        || proof
+            .capability_subset
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .len()
+            != proof.capability_subset.len()
     {
         return Err(DelegationError::InvalidProof);
     }
-    if proof.capability_subset.iter().collect::<BTreeSet<_>>()
-        != input.capability_subset.iter().collect::<BTreeSet<_>>()
+    if proof
+        .capability_subset
+        .iter()
+        .collect::<BTreeSet<_>>()
+        != input
+            .capability_subset
+            .iter()
+            .collect::<BTreeSet<_>>()
     {
         return Err(DelegationError::ScopeMismatch);
     }
@@ -205,9 +236,12 @@ fn evaluate_g07_delegation_for_subjects<V: G07DelegationVerifier>(
         return Err(DelegationError::AuthorityUnavailable);
     }
     let live_set: BTreeSet<&str> = live.iter().map(String::as_str).collect();
-    let effective_capabilities: Vec<String> = proof.capability_subset.iter()
+    let effective_capabilities: Vec<String> = proof
+        .capability_subset
+        .iter()
         .filter(|capability| live_set.contains(capability.as_str()))
-        .cloned().collect();
+        .cloned()
+        .collect();
     if effective_capabilities.is_empty() {
         return Err(DelegationError::CapabilityEscalation);
     }
@@ -230,7 +264,8 @@ fn nonempty_object(value: &Value) -> bool {
 }
 
 fn valid_sha256_digest(value: &str) -> bool {
-    value.strip_prefix("sha256:")
+    value
+        .strip_prefix("sha256:")
         .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
@@ -252,11 +287,7 @@ mod tests {
             Ok(self.claims.clone())
         }
 
-        fn current_capabilities(
-            &self,
-            _: &str,
-            _: u64,
-        ) -> Result<Vec<String>, DelegationError> {
+        fn current_capabilities(&self, _: &str, _: u64) -> Result<Vec<String>, DelegationError> {
             Ok(self.live.clone())
         }
     }
@@ -312,11 +343,17 @@ mod tests {
     fn rejects_principal_substitution_and_expiry() {
         let mut bad = input();
         bad.delegate_id = "principal:attacker".into();
-        assert_eq!(evaluate(&bad, &verifier()), Err(DelegationError::PrincipalMismatch));
+        assert_eq!(
+            evaluate(&bad, &verifier()),
+            Err(DelegationError::PrincipalMismatch)
+        );
 
         let mut expired = input();
         expired.expires_at = "1000".into();
-        assert_eq!(evaluate(&expired, &verifier()), Err(DelegationError::Expired));
+        assert_eq!(
+            evaluate(&expired, &verifier()),
+            Err(DelegationError::Expired)
+        );
     }
 
     #[test]
@@ -342,24 +379,39 @@ mod tests {
     fn rejects_proof_identity_digest_and_subset_mismatch() {
         let mut bad_verifier = verifier();
         bad_verifier.claims.delegate_id = "principal:attacker".into();
-        assert_eq!(evaluate(&input(), &bad_verifier), Err(DelegationError::InvalidProof));
+        assert_eq!(
+            evaluate(&input(), &bad_verifier),
+            Err(DelegationError::InvalidProof)
+        );
 
         bad_verifier = verifier();
         bad_verifier.claims.chain_digest = "invalid".into();
-        assert_eq!(evaluate(&input(), &bad_verifier), Err(DelegationError::InvalidProof));
+        assert_eq!(
+            evaluate(&input(), &bad_verifier),
+            Err(DelegationError::InvalidProof)
+        );
 
         bad_verifier = verifier();
         bad_verifier.claims.capability_subset = vec!["reasoning".into()];
-        assert_eq!(evaluate(&input(), &bad_verifier), Err(DelegationError::ScopeMismatch));
+        assert_eq!(
+            evaluate(&input(), &bad_verifier),
+            Err(DelegationError::ScopeMismatch)
+        );
     }
 
     #[test]
     fn rejects_empty_live_intersection_and_malformed_live_authority() {
         let mut bad_verifier = verifier();
         bad_verifier.live.clear();
-        assert_eq!(evaluate(&input(), &bad_verifier), Err(DelegationError::CapabilityEscalation));
+        assert_eq!(
+            evaluate(&input(), &bad_verifier),
+            Err(DelegationError::CapabilityEscalation)
+        );
 
         bad_verifier.live = vec!["reasoning".into(), "reasoning".into()];
-        assert_eq!(evaluate(&input(), &bad_verifier), Err(DelegationError::AuthorityUnavailable));
+        assert_eq!(
+            evaluate(&input(), &bad_verifier),
+            Err(DelegationError::AuthorityUnavailable)
+        );
     }
 }
