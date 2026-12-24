@@ -5,10 +5,11 @@
 //! deterministic plan, invokes only an injected model adapter, critiques the
 //! result, and returns an attributable terminal envelope.
 //!
-//! It deliberately does not authenticate principals, resolve tenants, decide
-//! policy, retrieve knowledge, access memory/perception, persist state, delegate
-//! agents, invoke tools, or perform protected effects. Those authorities remain
-//! with their owning Genome domains and a separately verified composition root.
+//! D5.2 adds an explicit authority composition boundary: G01 authenticates
+//! credentials, G02 evaluates direct Owner approvals, and G07 accepts delegation
+//! only through an injected trusted proof/current-authority verifier. This crate
+//! still does not access memory, retrieve knowledge, persist state, invoke tools,
+//! or perform protected effects. Authorization decisions are not execution grants.
 
 mod authority;
 mod inga_adapter;
