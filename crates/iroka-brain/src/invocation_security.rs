@@ -143,7 +143,7 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
             self.audit_sink,
             self.policy,
             time,
-            self.emergency_stop_active,
+            emergency_stop_active,
             &event_id,
             &task.correlation_id,
         );
@@ -498,6 +498,7 @@ where
         "result_v2_contract_version": RESULT_V2_CONTRACT_VERSION,
         "g11_validator_schema_version": G11_VALIDATOR_SCHEMA_VERSION,
         "g11_validator_implementation_version": assurance_provider.validator_version(),
+        "pinned_contract_ids": PINNED_CONTRACT_IDS,
         "policy_digest": policy_digest
     });
     let validator_version = assurance_provider.validator_version();
