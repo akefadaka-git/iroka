@@ -935,7 +935,10 @@ mod tests {
     #[test]
     fn pinned_provenance_matches_exact_approved_source_and_manifest() {
         let provenance = PinnedIngaAdapter::new().provenance();
-        assert_eq!(provenance.inga_source_commit, "80ac0530bbe44065c7ab6a18d745f8dbd7f61e49");
+        assert_eq!(
+            provenance.inga_source_commit,
+            "80ac0530bbe44065c7ab6a18d745f8dbd7f61e49"
+        );
         assert_eq!(
             provenance.inga_build_digest,
             "git-blob-sha1:6a364c51ed0bd5aaa0c44914094ead13a9c4cd9c"
