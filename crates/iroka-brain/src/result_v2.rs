@@ -150,7 +150,7 @@ impl ResultEnvelopeV2 {
             AdapterInvocation::Invoked { identity, outcome, .. } => {
                 let compatible = match outcome {
                     AdapterOutcome::Completed => matches!(
-                        self.result.status,
+                        self.result.status.clone(),
                         ResultStatus::Completed
                             | ResultStatus::Partial
                             | ResultStatus::Abstained
@@ -371,7 +371,7 @@ mod tests {
             ResultStatus::BudgetExhausted,
         ] {
             let envelope = ResultEnvelopeV2 {
-                result: base_result(status),
+                result: base_result(status.clone()),
                 adapter_invocation: AdapterInvocation::Invoked {
                     identity: identity(),
                     outcome: AdapterOutcome::Completed,
@@ -380,7 +380,12 @@ mod tests {
             };
             assert!(envelope.validate().is_ok(), "{status:?}");
         }
-        for status in [ResultStatus::Denied, ResultStatus::Failed, ResultStatus::TimedOut, ResultStatus::Cancelled] {
+        for status in [
+            ResultStatus::Denied,
+            ResultStatus::Failed,
+            ResultStatus::TimedOut,
+            ResultStatus::Cancelled,
+        ] {
             let envelope = ResultEnvelopeV2 {
                 result: base_result(status),
                 adapter_invocation: AdapterInvocation::Invoked {
@@ -389,7 +394,10 @@ mod tests {
                     error_code: None,
                 },
             };
-            assert_eq!(envelope.validate(), Err(ResultV2ValidationError::IncompatibleBrainStatus));
+            assert_eq!(
+                envelope.validate(),
+                Err(ResultV2ValidationError::IncompatibleBrainStatus)
+            );
         }
     }
 

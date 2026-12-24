@@ -34,6 +34,8 @@ fn main() {
         .filter(|(key, _)| key.starts_with("CARGO_FEATURE_"))
         .map(|(key, value)| format!("{key}={value}"))
         .collect::<Vec<_>>();
+    let mut features = features;
+    features.sort();
     let canonical = format!(
         "schema=iroka.inga.build-manifest.v1\ninga_source_commit={INGA_SOURCE_COMMIT}\nd5_implementation_base={D5_IMPLEMENTATION_BASE}\ncircuit_manifest={CIRCUIT_MANIFEST_BLOB}\nrustc={}\ntarget={target}\nprofile={profile}\nfeatures={}\n",
         rustc_version.trim(),
