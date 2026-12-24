@@ -163,7 +163,7 @@ impl SubwordTokenizer {
         }
 
         let total_bytes = corpus.iter().try_fold(0usize, |total, text| {
-            total.checked_add(text.len()).ok_or(TokenizerError::CorpusSizeOverflow)
+            checked_add_corpus_bytes(total, text.len())
         })?;
         if total_bytes > config.maximum_training_bytes.min(DEFAULT_MAX_TRAINING_BYTES) {
             return Err(TokenizerError::TrainingCorpusTooLarge {
@@ -482,6 +482,10 @@ impl SubwordTokenizer {
     }
 }
 
+fn checked_add_corpus_bytes(total: usize, next: usize) -> Result<usize, TokenizerError> {
+    total.checked_add(next).ok_or(TokenizerError::CorpusSizeOverflow)
+}
+
 fn take<'a>(input: &'a [u8], cursor: &mut usize, length: usize) -> Result<&'a [u8], TokenizerError> {
     let end = cursor.checked_add(length)
         .ok_or(TokenizerError::InvalidSerialization("length overflow"))?;
@@ -676,6 +680,47 @@ mod tests {
         assert_eq!(manifest_a.corpus_sha256.len(), 64);
         assert_eq!(manifest_a.vocabulary_sha256.len(), 64);
         assert!(SubwordTokenizer::train_with_manifest(&corpus, config, " ").is_err());
+    }
+
+    #[test]
+    fn arithmetic_overflow_is_rejected_at_the_boundary() {
+        assert_eq!(
+            checked_add_corpus_bytes(usize::MAX, 1),
+            Err(TokenizerError::CorpusSizeOverflow)
+        );
+        assert_eq!(checked_add_corpus_bytes(usize::MAX - 1, 1), Ok(usize::MAX));
+    }
+
+    #[test]
+    fn serialized_input_and_output_limits_are_enforced() {
+        let oversized_input = vec![0; MAX_SERIALIZED_BYTES + 1];
+        assert!(matches!(
+            SubwordTokenizer::from_bytes(&oversized_input),
+            Err(TokenizerError::SerializationTooLarge { .. })
+        ));
+
+        let mut tokens = vec![Vec::new(); BASE_VOCAB_SIZE];
+        for byte in 0..=u8::MAX {
+            tokens[BYTE_TOKEN_OFFSET as usize + byte as usize] = vec![byte];
+        }
+        tokens.push(vec![b'z'; MAX_SERIALIZED_BYTES]);
+        let oversized = SubwordTokenizer { tokens, merges: Vec::new() };
+        assert!(matches!(
+            oversized.to_bytes(),
+            Err(TokenizerError::SerializationTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn vocabulary_size_hard_ceiling_is_enforced() {
+        let config = TrainingConfig {
+            target_vocab_size: MAX_VOCAB_SIZE + 1,
+            ..TrainingConfig::default()
+        };
+        assert!(matches!(
+            SubwordTokenizer::train(&["some text"], config),
+            Err(TokenizerError::InvalidVocabularySize { .. })
+        ));
     }
 
 }
