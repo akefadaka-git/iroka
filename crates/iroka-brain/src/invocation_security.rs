@@ -560,6 +560,9 @@ where
             &delegation_event_id,
             &task.correlation_id,
         );
+        if control.stop_reason().is_some() {
+            return run_with_inga_v2(task, request, adapter, control);
+        }
         if authority.audit_sink.ensure_integrity(&time).is_err() {
             return not_invoked(task, "AUTHORITY_SERVICE_FAILURE");
         }
@@ -677,6 +680,9 @@ where
         &validation_event_id,
         &task.correlation_id,
     );
+    if control.stop_reason().is_some() {
+        return run_with_inga_v2(task, request, adapter, control);
+    }
     if authority.audit_sink.ensure_integrity(&time).is_err() {
         return not_invoked(task, "ASSURANCE_SERVICE_FAILURE");
     }
@@ -735,6 +741,9 @@ where
         &attestation_event_id,
         &task.correlation_id,
     );
+    if control.stop_reason().is_some() {
+        return run_with_inga_v2(task, request, adapter, control);
+    }
     if authority.audit_sink.ensure_integrity(&time).is_err() {
         return not_invoked(task, "ASSURANCE_SERVICE_FAILURE");
     }
