@@ -48,27 +48,48 @@ pub struct ArtifactManifest {
     pub dependencies: Vec<PinnedDependency>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtifactResolutionReceipt {
-    pub profile_id: String,
-    pub profile_version: String,
-    pub registry_authority: String,
-    pub artifact_id: String,
-    pub immutable_version: String,
-    pub media_type: String,
-    pub byte_length: u64,
-    pub computed_digest: String,
-    pub dependencies: Vec<PinnedDependency>,
-    pub provenance_ref: String,
-    pub resolver_identity: String,
-    pub resolved_at_unix_seconds: u64,
-    pub correlation_id: String,
+    profile_id: String,
+    profile_version: String,
+    registry_authority: String,
+    artifact_id: String,
+    immutable_version: String,
+    media_type: String,
+    byte_length: u64,
+    computed_digest: String,
+    dependencies: Vec<PinnedDependency>,
+    provenance_ref: String,
+    resolver_identity: String,
+    resolved_at_unix_seconds: u64,
+    correlation_id: String,
+}
+
+impl ArtifactResolutionReceipt {
+    pub fn profile_id(&self) -> &str { &self.profile_id }
+    pub fn profile_version(&self) -> &str { &self.profile_version }
+    pub fn registry_authority(&self) -> &str { &self.registry_authority }
+    pub fn artifact_id(&self) -> &str { &self.artifact_id }
+    pub fn immutable_version(&self) -> &str { &self.immutable_version }
+    pub fn media_type(&self) -> &str { &self.media_type }
+    pub fn byte_length(&self) -> u64 { self.byte_length }
+    pub fn computed_digest(&self) -> &str { &self.computed_digest }
+    pub fn dependencies(&self) -> &[PinnedDependency] { &self.dependencies }
+    pub fn provenance_ref(&self) -> &str { &self.provenance_ref }
+    pub fn resolver_identity(&self) -> &str { &self.resolver_identity }
+    pub fn resolved_at_unix_seconds(&self) -> u64 { self.resolved_at_unix_seconds }
+    pub fn correlation_id(&self) -> &str { &self.correlation_id }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedArtifact {
-    pub bytes: Vec<u8>,
-    pub receipt: ArtifactResolutionReceipt,
+    bytes: Vec<u8>,
+    receipt: ArtifactResolutionReceipt,
+}
+
+impl ResolvedArtifact {
+    pub fn bytes(&self) -> &[u8] { &self.bytes }
+    pub fn receipt(&self) -> &ArtifactResolutionReceipt { &self.receipt }
 }
 
 pub struct FilesystemArtifactResolver<C> {
@@ -342,11 +363,11 @@ mod tests {
         let resolved = resolver(&root)
             .resolve("artifact-1", "v1", "trace:1")
             .unwrap();
-        assert_eq!(resolved.bytes, bytes);
-        assert_eq!(resolved.receipt.byte_length, bytes.len() as u64);
-        assert_eq!(resolved.receipt.computed_digest, artifact_digest(bytes));
-        assert_eq!(resolved.receipt.immutable_version, "v1");
-        assert_eq!(resolved.receipt.resolved_at_unix_seconds, 1_800_000_000);
+        assert_eq!(resolved.bytes(), bytes);
+        assert_eq!(resolved.receipt().byte_length(), bytes.len() as u64);
+        assert_eq!(resolved.receipt().computed_digest(), artifact_digest(bytes));
+        assert_eq!(resolved.receipt().immutable_version(), "v1");
+        assert_eq!(resolved.receipt().resolved_at_unix_seconds(), 1_800_000_000);
         fs::remove_dir_all(root).unwrap();
     }
 
