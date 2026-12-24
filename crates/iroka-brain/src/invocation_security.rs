@@ -65,6 +65,24 @@ const PINNED_CONTRACT_IDS: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmergencyStopUnavailable { Unavailable }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum D5AuditSinkError {
+    Unavailable,
+}
+
+/// Production audit boundary for D5. Test or volatile sinks must not implement it.
+///
+/// # Safety
+/// Implementors must provide durable append-only G11 audit, integrity-chain
+/// verification and externally checkpointed state. ensure_integrity must fail
+/// closed if any of those guarantees cannot be established.
+pub unsafe trait D5DurableAuditSink: AuditSink + Send + Sync {
+    fn ensure_integrity(
+        &self,
+        time: &TrustedTimeObservation,
+    ) -> Result<(), D5AuditSinkError>;
+}
+
 /// Must read the live owner-governed emergency-stop coordinator on every call.
 /// An unavailable state is a hard failure; callers must never default to false.
 ///
@@ -78,7 +96,7 @@ pub unsafe trait EmergencyStopState: Send + Sync {
 /// Trusted G01/G02 composition. The policy, emergency-stop provider, genesis,
 /// trust verifier, Owner verifier and audit sink must be loaded by the trusted
 /// application composition root, never from a request.
-pub struct KernelD5Authority<'a, R, S> {
+pub struct KernelD5Authority<'a, R, S: D5DurableAuditSink> {
     credential_verifier: &'a Ed25519CredentialVerifier<R>,
     owner_approval_verifier: &'a OwnerApprovalVerifier,
     genesis: &'a VerifiedGenesis,
@@ -88,7 +106,7 @@ pub struct KernelD5Authority<'a, R, S> {
     emergency_stop: &'a dyn EmergencyStopState,
 }
 
-impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
+impl<'a, R: RevocationChecker, S: D5DurableAuditSink> KernelD5Authority<'a, R, S> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         credential_verifier: &'a Ed25519CredentialVerifier<R>,
@@ -121,6 +139,9 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
         if self.expected_audience.trim().is_empty() || self.policy.version().trim().is_empty() {
             return Err(D5AuthorizationFailure::InvalidConfiguration);
         }
+        self.audit_sink
+            .ensure_integrity(time)
+            .map_err(|_| D5AuthorizationFailure::AuditUnavailable)?;
         let identity_event_id = invocation_event_id(task, request, "g01-authentication");
         let authorization_event_id = invocation_event_id(task, request, "g02-authorization");
         let resource = brain_adapter_resource();
@@ -147,6 +168,9 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
                 if decision.code() == DecisionCode::Escalate {
                     return Err(D5AuthorizationFailure::Decision(DecisionCode::Escalate));
                 }
+                self.audit_sink
+                    .ensure_integrity(time)
+                    .map_err(|_| D5AuthorizationFailure::AuditUnavailable)?;
                 return Err(D5AuthorizationFailure::Credential(error));
             }
         };
@@ -169,6 +193,9 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
             &authorization_event_id,
             &task.correlation_id,
         );
+        self.audit_sink
+            .ensure_integrity(time)
+            .map_err(|_| D5AuthorizationFailure::AuditUnavailable)?;
         match decision.code() {
             DecisionCode::Allow => Ok(principal.subject().to_owned()),
             code => Err(D5AuthorizationFailure::Decision(code)),
@@ -186,6 +213,7 @@ enum D5AuthorizationFailure {
     Decision(DecisionCode),
     EmergencyStopUnavailable,
     InvalidConfiguration,
+    AuditUnavailable,
 }
 
 fn authorization_failure_reason(error: D5AuthorizationFailure) -> &'static str {
@@ -201,7 +229,8 @@ fn authorization_failure_reason(error: D5AuthorizationFailure) -> &'static str {
         D5AuthorizationFailure::Decision(DecisionCode::Escalate) => "AUTHORITY_ESCALATION",
         D5AuthorizationFailure::Decision(DecisionCode::Allow)
         | D5AuthorizationFailure::EmergencyStopUnavailable
-        | D5AuthorizationFailure::InvalidConfiguration => "AUTHORITY_SERVICE_FAILURE",
+        | D5AuthorizationFailure::InvalidConfiguration
+        | D5AuthorizationFailure::AuditUnavailable => "AUTHORITY_SERVICE_FAILURE",
     }
 }
 
