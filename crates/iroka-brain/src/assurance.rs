@@ -330,14 +330,20 @@ mod tests {
         );
         let mut input = validator_input();
         input.provenance = json!({});
-        assert_eq!(validate_g11(&AcceptingValidator { valid: true }, &input), Err(AssuranceError::MalformedInput));
+        assert_eq!(
+            validate_g11(&AcceptingValidator { valid: true }, &input),
+            Err(AssuranceError::MalformedInput)
+        );
     }
 
     #[test]
     fn rejects_malformed_validator_receipt_and_duplicate_findings() {
         struct BadValidator;
         impl G11Validator for BadValidator {
-            fn validate(&self, input: &G11ValidatorInput) -> Result<G11ValidatorOutput, AssuranceError> {
+            fn validate(
+                &self,
+                input: &G11ValidatorInput,
+            ) -> Result<G11ValidatorOutput, AssuranceError> {
                 let mut output = AcceptingValidator { valid: true }.validate(input)?;
                 output.validated_digest = "not-a-digest".into();
                 Ok(output)
