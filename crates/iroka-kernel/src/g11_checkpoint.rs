@@ -481,36 +481,41 @@ impl SqliteCheckpointOutbox {
                 return Err(G11CheckpointError::InvalidInput);
             }
             verify_g11_checkpoint(&checkpoint, trust, trusted_now)?;
-            let attempt_number = {
-                let connection = self
+            let attempt_id = {
+                let mut connection = self
                     .connection
                     .lock()
                     .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
-                let changed = connection.execute(
+                let transaction = connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+                let changed = transaction.execute(
                     "UPDATE g11_checkpoint_outbox SET publication_state='publishing', attempt_count=attempt_count+1, last_error_code=NULL WHERE sequence=?1 AND object_key=?2 AND canonical_bytes=?3 AND publication_state IN ('queued','retryable_failure')",
                     params![sequence, object_key, bytes],
                 ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
                 if changed != 1 {
                     return Err(G11CheckpointError::OutboxUnavailable);
                 }
-                connection
+                let attempt_number = transaction
                     .query_row(
                         "SELECT attempt_count FROM g11_checkpoint_outbox WHERE sequence=?1",
                         params![sequence],
                         |row| row.get::<_, i64>(0),
                     )
-                    .map_err(|_| G11CheckpointError::OutboxUnavailable)?
-            };
-            let attempt_id = {
-                let connection = self
-                    .connection
-                    .lock()
                     .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
-                connection.execute(
+                transaction.execute(
                     "INSERT INTO g11_checkpoint_attempts(sequence,attempt_number,started_at,outcome) VALUES(?1,?2,?3,'started')",
-                    params![sequence, attempt_number, i64::try_from(trusted_now).map_err(|_| G11CheckpointError::InvalidInput)?],
+                    params![
+                        sequence,
+                        attempt_number,
+                        i64::try_from(trusted_now).map_err(|_| G11CheckpointError::InvalidInput)?
+                    ],
                 ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
-                connection.last_insert_rowid()
+                let attempt_id = transaction.last_insert_rowid();
+                transaction
+                    .commit()
+                    .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+                attempt_id
             };
 
             if let Err(error) = destination.put_immutable(&object_key, &bytes) {
@@ -546,21 +551,33 @@ impl SqliteCheckpointOutbox {
                 )?;
                 return Err(G11CheckpointError::ReadbackMismatch);
             }
-            let connection = self
+            let mut connection = self
                 .connection
                 .lock()
                 .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
-            let changed = connection.execute(
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            let changed = transaction.execute(
                 "UPDATE g11_checkpoint_outbox SET published=1, publication_state='published', last_error_code=NULL WHERE sequence=?1 AND object_key=?2 AND canonical_bytes=?3 AND publication_state='publishing'",
                 params![sequence, object_key, bytes],
             ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
             if changed != 1 {
                 return Err(G11CheckpointError::OutboxUnavailable);
             }
-            connection.execute(
+            let attempt_changed = transaction.execute(
                 "UPDATE g11_checkpoint_attempts SET completed_at=?1, outcome='published', error_code=NULL WHERE attempt_id=?2 AND outcome='started'",
-                params![i64::try_from(trusted_now).map_err(|_| G11CheckpointError::InvalidInput)?, attempt_id],
+                params![
+                    i64::try_from(trusted_now).map_err(|_| G11CheckpointError::InvalidInput)?,
+                    attempt_id
+                ],
             ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            if attempt_changed != 1 {
+                return Err(G11CheckpointError::OutboxUnavailable);
+            }
+            transaction
+                .commit()
+                .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
             published += 1;
         }
         Ok(published)
@@ -574,17 +591,20 @@ impl SqliteCheckpointOutbox {
         error_code: &str,
         now: u64,
     ) -> Result<(), G11CheckpointError> {
-        let connection = self
+        let mut connection = self
             .connection
             .lock()
             .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
-        connection
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        let state_changed = transaction
             .execute(
                 "UPDATE g11_checkpoint_outbox SET publication_state='reconciliation_required', last_error_code=?1 WHERE sequence=?2 AND publication_state='publishing'",
                 params![error_code, sequence],
             )
             .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
-        connection
+        let attempt_changed = transaction
             .execute(
                 "UPDATE g11_checkpoint_attempts SET completed_at=?1, outcome=?2, error_code=?3 WHERE attempt_id=?4 AND outcome='started'",
                 params![
@@ -594,6 +614,12 @@ impl SqliteCheckpointOutbox {
                     attempt_id
                 ],
             )
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        if state_changed != 1 || attempt_changed != 1 {
+            return Err(G11CheckpointError::OutboxUnavailable);
+        }
+        transaction
+            .commit()
             .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
         Ok(())
     }
