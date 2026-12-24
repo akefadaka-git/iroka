@@ -927,6 +927,57 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_different_contract_identifier() {
+        let adapter = PinnedIngaAdapter::new();
+        assert_eq!(
+            adapter.negotiate(&AdapterNegotiationRequest {
+                contract_id: "iroka.brain.other-contract".to_owned(),
+                requested_contract_version: D1_CONTRACT_VERSION.to_owned(),
+            }),
+            Err(AdapterNegotiationError::UnsupportedContract)
+        );
+    }
+
+    #[test]
+    fn validated_request_is_immutable_and_detached_from_caller_input() {
+        let adapter = PinnedIngaAdapter::new();
+        let mut supplied = request(125_000, 875_000);
+        let validated = adapter.validate_request(&task(), &supplied).unwrap();
+        supplied.inputs[0].value_micros = -999_999;
+        assert_eq!(validated.inputs()[0].value_micros, 125_000);
+        assert_eq!(validated.inputs()[1].value_micros, 875_000);
+    }
+
+    #[test]
+    fn input_and_output_byte_limits_fail_closed() {
+        let adapter = PinnedIngaAdapter::new();
+        let mut small_input_budget = task();
+        small_input_budget.constraints.max_input_bytes = 1;
+        assert_eq!(
+            adapter.validate_request(&small_input_budget, &request(0, 0)).unwrap_err(),
+            AdapterRequestError::InputTooLarge
+        );
+
+        let mut no_output_budget = task();
+        no_output_budget.constraints.max_output_tokens = 0;
+        let validated = adapter.validate_request(&no_output_budget, &request(0, 0)).unwrap();
+        let result = adapter.execute(&validated, &ExecutionControl::default());
+        assert_eq!(result.outcome, AdapterOutcome::Failed);
+        assert_eq!(result.error_code.as_deref(), Some("ADAPTER_OUTPUT_LIMIT_EXCEEDED"));
+    }
+
+    #[test]
+    fn adapter_resource_accounting_reports_pinned_bounded_work() {
+        let adapter = PinnedIngaAdapter::new();
+        let validated = adapter.validate_request(&task(), &request(10, 20)).unwrap();
+        let result = adapter.execute(&validated, &ExecutionControl::default());
+        assert_eq!(result.resource_usage.cells_evaluated, MAX_CELLS);
+        assert_eq!(result.resource_usage.synapses_evaluated, MAX_SYNAPSES);
+        assert!(result.resource_usage.input_bytes > 0);
+        assert!(result.resource_usage.output_bytes > 0);
+    }
+
+    #[test]
     fn required_evidence_is_not_fabricated_by_numeric_circuit() {
         let mut evidence_task = task();
         evidence_task.required_evidence.citation_required = true;

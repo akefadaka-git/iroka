@@ -4,16 +4,21 @@ use std::fs;
 use std::process::Command;
 
 const INGA_SOURCE_COMMIT: &str = "80ac0530bbe44065c7ab6a18d745f8dbd7f61e49";
+const D5_IMPLEMENTATION_BASE: &str = "80ac0530bbe44065c7ab6a18d745f8dbd7f61e49";
 const CIRCUIT_MANIFEST_BLOB: &str = "git-blob-sha1:c4251e43a5575870b3114b7eed01dc14b5a83d82";
 
 fn main() {
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("manifest directory");
-    let neurogenetic = fs::read(format!("{manifest_dir}/src/neurogenetic.rs"))
-        .expect("read neurogenetic source for build identity");
-    let cargo_lock = fs::read(format!("{manifest_dir}/../../Cargo.lock"))
-        .expect("read workspace Cargo.lock for build identity");
+    let source_paths = [
+        "Cargo.toml",
+        "build.rs",
+        "src/lib.rs",
+        "src/neurogenetic.rs",
+        "src/inga_adapter.rs",
+        "src/result_v2.rs",
+    ];
     let rustc = Command::new(env::var("RUSTC").expect("rustc path"))
-        .arg("-V")
+        .arg("-Vv")
         .output()
         .expect("query rustc version");
     if !rustc.status.success() {
@@ -27,18 +32,29 @@ fn main() {
         .map(|(key, value)| format!("{key}={value}"))
         .collect::<Vec<_>>();
     let canonical = format!(
-        "schema=iroka.inga.build-manifest.v1\nsource_commit={INGA_SOURCE_COMMIT}\ncircuit_manifest={CIRCUIT_MANIFEST_BLOB}\nrustc={}target={target}\nprofile={profile}\nfeatures={}\n",
+        "schema=iroka.inga.build-manifest.v1\ninga_source_commit={INGA_SOURCE_COMMIT}\nd5_implementation_base={D5_IMPLEMENTATION_BASE}\ncircuit_manifest={CIRCUIT_MANIFEST_BLOB}\nrustc={}target={target}\nprofile={profile}\nfeatures={}\n",
         rustc_version.trim(),
         features.join(",")
     );
     let mut hasher = Sha256::new();
     hasher.update(canonical.as_bytes());
-    hasher.update((neurogenetic.len() as u64).to_be_bytes());
-    hasher.update(&neurogenetic);
+    for relative_path in source_paths {
+        let path = format!("{manifest_dir}/{relative_path}");
+        let contents = fs::read(&path).unwrap_or_else(|_| {
+            panic!("required source input for build identity is missing: {relative_path}")
+        });
+        hasher.update((relative_path.len() as u64).to_be_bytes());
+        hasher.update(relative_path.as_bytes());
+        hasher.update((contents.len() as u64).to_be_bytes());
+        hasher.update(&contents);
+        println!("cargo:rerun-if-changed={relative_path}");
+    }
+    let lock_path = format!("{manifest_dir}/../../Cargo.lock");
+    let cargo_lock = fs::read(&lock_path).expect("read workspace Cargo.lock for build identity");
+    hasher.update(b"workspace/Cargo.lock");
     hasher.update((cargo_lock.len() as u64).to_be_bytes());
     hasher.update(&cargo_lock);
+    println!("cargo:rerun-if-changed=../../Cargo.lock");
     let digest = format!("sha256:{:x}", hasher.finalize());
     println!("cargo:rustc-env=IROKA_INGA_BUILD_DIGEST={digest}");
-    println!("cargo:rerun-if-changed=src/neurogenetic.rs");
-    println!("cargo:rerun-if-changed=../../Cargo.lock");
 }
