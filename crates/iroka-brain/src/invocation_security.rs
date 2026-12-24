@@ -26,6 +26,10 @@ pub const G11_VALIDATOR_SCHEMA_VERSION: &str = "1.0.0";
 pub const D4_INTEGRATION_SPEC_VERSION: &str = "0.1.0";
 pub const BRAIN_INTEGRATION_BASE_SHA: &str = "5c551a7ab023b05adf98022903cdc0ea8640ae02";
 
+fn invocation_event_id(task: &TaskEnvelope, request: &AdapterRequest, gate: &str) -> String {
+    format!("brain-inga-invocation:{}:{}:{gate}", task.task_id, request.request_id)
+}
+
 const PINNED_CONTRACT_IDS: &[&str] = &[
     "iroka.brain.neural-model-adapter@1.0.0",
     "g01.identity-contract@0.2",
@@ -101,10 +105,8 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
         if self.expected_audience.trim().is_empty() || self.policy.version().trim().is_empty() {
             return Err(D5AuthorizationFailure::InvalidConfiguration);
         }
-        let event_id = format!(
-            "brain-inga-invocation:{}:{}",
-            task.task_id, request.request_id
-        );
+        let identity_event_id = invocation_event_id(task, request, "g01-authentication");
+        let authorization_event_id = invocation_event_id(task, request, "g02-authorization");
         let emergency_stop_active = self
             .emergency_stop
             .is_active()
@@ -120,7 +122,7 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
                     self.audit_sink,
                     self.policy,
                     time,
-                    &event_id,
+                    &identity_event_id,
                     &task.correlation_id,
                     BRAIN_ADAPTER_INVOKE_CAPABILITY,
                     D1_CIRCUIT_ID,
@@ -147,7 +149,7 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
             self.policy,
             time,
             emergency_stop_active,
-            &event_id,
+            &authorization_event_id,
             &task.correlation_id,
         );
         match decision.code() {
@@ -225,6 +227,8 @@ pub trait G07DelegationVerifier: Send + Sync {
         &self,
         input: &G07DelegationInput,
         time: &TrustedTimeObservation,
+        event_id: &str,
+        correlation_id: &str,
     ) -> Result<G07DelegationOutput, G07DelegationError>;
 }
 
@@ -344,6 +348,8 @@ pub trait G11AssuranceProvider: Send + Sync {
         &self,
         input: &G11ValidatorInput,
         time: &TrustedTimeObservation,
+        event_id: &str,
+        correlation_id: &str,
     ) -> Result<G11ValidatorOutput, G11AssuranceError>;
 
     /// Create the schema-bound attestation request with a configured attester,
@@ -362,6 +368,8 @@ pub trait G11AssuranceProvider: Send + Sync {
         &self,
         input: &G11AttestationInput,
         time: &TrustedTimeObservation,
+        event_id: &str,
+        correlation_id: &str,
     ) -> Result<G11AttestationOutput, G11AssuranceError>;
 }
 
@@ -459,7 +467,13 @@ where
         {
             return not_invoked(task, "DELEGATION_REJECTED");
         }
-        let delegation_output = match delegation_verifier.verify(delegation_input, &time) {
+        let delegation_event_id = invocation_event_id(task, request, "g07-delegation");
+        let delegation_output = match delegation_verifier.verify(
+            delegation_input,
+            &time,
+            &delegation_event_id,
+            &task.correlation_id,
+        ) {
             Ok(output) => output,
             Err(G07DelegationError::Rejected) => {
                 return not_invoked(task, "DELEGATION_REJECTED")
@@ -548,7 +562,13 @@ where
         provenance: provenance_value.clone(),
         version_bound_evidence: version_bound_evidence.clone(),
     };
-    let validation = match assurance_provider.validate(&validator_input, &time) {
+    let validation_event_id = invocation_event_id(task, request, "g11-validator");
+    let validation = match assurance_provider.validate(
+        &validator_input,
+        &time,
+        &validation_event_id,
+        &task.correlation_id,
+    ) {
         Ok(output) => output,
         Err(G11AssuranceError::Rejected) => {
             return not_invoked(task, "MISSING_REQUIRED_ASSURANCE")
@@ -583,7 +603,13 @@ where
     ) {
         return not_invoked(task, "MISSING_REQUIRED_ASSURANCE");
     }
-    let attestation = match assurance_provider.attest(&attestation_input, &time) {
+    let attestation_event_id = invocation_event_id(task, request, "g11-attestation");
+    let attestation = match assurance_provider.attest(
+        &attestation_input,
+        &time,
+        &attestation_event_id,
+        &task.correlation_id,
+    ) {
         Ok(output) => output,
         Err(G11AssuranceError::Rejected) => {
             return not_invoked(task, "MISSING_REQUIRED_ASSURANCE")
