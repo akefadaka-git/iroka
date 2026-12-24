@@ -471,13 +471,17 @@ where
         Err(_) => return not_invoked(task, "AUTHORITY_SERVICE_FAILURE"),
     };
 
-    let authenticated_subject = match authority.authorize(
+    let authorization = authority.authorize(
         compact_credential,
         owner_approval,
         &time,
         task,
         request,
-    ) {
+    );
+    if control.stop_reason().is_some() {
+        return run_with_inga_v2(task, request, adapter, control);
+    }
+    let authenticated_subject = match authorization {
         Ok(subject) => subject,
         Err(error) => return not_invoked(task, authorization_failure_reason(error)),
     };
@@ -526,6 +530,9 @@ where
                 return not_invoked(task, "AUTHORITY_SERVICE_FAILURE")
             }
         };
+        if control.stop_reason().is_some() {
+            return run_with_inga_v2(task, request, adapter, control);
+        }
         if !valid_delegation(delegation_input, &delegation_output, &authenticated_subject) {
             return not_invoked(task, "DELEGATION_REJECTED");
         }
@@ -635,6 +642,9 @@ where
             return not_invoked(task, "ASSURANCE_SERVICE_FAILURE")
         }
     };
+    if control.stop_reason().is_some() {
+        return run_with_inga_v2(task, request, adapter, control);
+    }
     if !valid_validator_output(&validator_input, &validation) {
         return not_invoked(task, "MISSING_REQUIRED_ASSURANCE");
     }
@@ -657,6 +667,9 @@ where
             return not_invoked(task, "ASSURANCE_SERVICE_FAILURE")
         }
     };
+    if control.stop_reason().is_some() {
+        return run_with_inga_v2(task, request, adapter, control);
+    }
     if !valid_attestation_input(
         &attestation_input,
         &validation.validated_digest,
@@ -682,6 +695,9 @@ where
             return not_invoked(task, "ASSURANCE_SERVICE_FAILURE")
         }
     };
+    if control.stop_reason().is_some() {
+        return run_with_inga_v2(task, request, adapter, control);
+    }
     if !valid_attestation_output(&attestation_input, &attestation) {
         return not_invoked(task, "MISSING_REQUIRED_ASSURANCE");
     }
