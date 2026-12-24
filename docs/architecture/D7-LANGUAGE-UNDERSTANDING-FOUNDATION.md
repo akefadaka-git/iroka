@@ -62,7 +62,7 @@ Analysis output includes language label, script evidence ratio, normalized text,
 The language front-end is deterministic and model-independent. It is not itself a neural language model.
 
 Subsequent D7 increments must establish:
-1. IROKA-owned tokenizer vocabulary and versioned encoding contract.
+1. IROKA-owned tokenizer vocabulary and versioned encoding contract. The first implementation is deterministic byte-level BPE with a fixed byte alphabet, frequency-based merges, stable tie-breaking, and versioned serialization.
 2. Amharic/English linguistic and intent benchmark.
 3. Model architecture and training-data provenance contract.
 4. Reproducible local training and evaluation pipeline.
@@ -72,7 +72,17 @@ Subsequent D7 increments must establish:
 
 External model APIs must not be required for core language operation. Any research reference model must be explicitly licensed, isolated, and never represented as IROKA's own model.
 
-## 6. Security
+## 6. Subword tokenizer and vocabulary training
+
+Crate module: `iroka_language::subword`.
+
+The first tokenizer implementation uses byte-level BPE. The fixed 256-byte alphabet guarantees lossless round trips for valid UTF-8, including Ethiopic, English, mixed-script text, punctuation, and unseen input. Individual subword pieces are byte sequences and may end inside a UTF-8 code point; consumers must decode the complete token sequence rather than treating each token as standalone text.
+
+Training is deterministic: pair frequencies are counted over the supplied corpus, the highest-frequency eligible pair is selected, and ties are resolved by bytewise token ordering. The vocabulary has stable reserved IDs (`PAD`, `UNK`, `BOS`, `EOS`), then the 256 base byte IDs, then merge IDs in learned order. The default target vocabulary is 512; the hard upper bound is 32,768 entries and the default corpus bound is 8 MiB. No random seed, third-party tokenizer, network access, filesystem write, or hidden normalization is involved. Corpus bytes are used verbatim.
+
+The binary vocabulary format is versioned and deterministic. Loading validates the magic/version, reserved-token layout, base byte alphabet, vocabulary and merge counts, merge ancestry, reconstructed token bytes, truncation, and trailing data. The trainer creates an in-memory vocabulary only; persisting or adopting a trained artifact remains a separate controlled operation. This is a tokenizer/trainer foundation, not an Amharic morphology engine or a trained language model.
+
+## 7. Security
 
 - Language output is untrusted input to downstream planners and tools.
 - Intent classification never grants permissions.
@@ -81,7 +91,7 @@ External model APIs must not be required for core language operation. Any resear
 - Protected effects remain governed by the existing kernel and authorization interfaces.
 - Input size and execution resource limits are mandatory.
 
-## 7. Acceptance gates
+## 8. Acceptance gates
 
 The initial deterministic slice requires:
 - Amharic, English, mixed-language, and unsupported-script unit tests.
@@ -93,7 +103,7 @@ The initial deterministic slice requires:
 
 The full D7 milestone additionally requires native-speaker-reviewed benchmarks, reproducible model training, offline inference, contextual dialogue tests, adversarial prompt-injection tests, and measured quality/resource results.
 
-## 8. Current status
+## 9. Current status
 
 Implemented in this source increment:
 - New `iroka-language` workspace crate with no third-party dependencies.
@@ -105,7 +115,7 @@ Implemented in this source increment:
 - Workspace and lockfile registration.
 
 Not yet implemented or verified:
-- Neural language model and tokenizer training.
+- Native neural language model and trained corpus artifact.
 - Semantic parsing beyond lexical heuristics.
 - Robust morphology and syntax.
 - Contextual conversation memory and reference resolution.

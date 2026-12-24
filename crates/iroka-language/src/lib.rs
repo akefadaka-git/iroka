@@ -339,3 +339,6 @@ mod tests {
         assert!(result.requires_clarification);
     }
 }
+
+/// Deterministic byte-level BPE tokenizer and vocabulary trainer.
+pub mod subword;
