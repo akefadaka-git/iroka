@@ -513,7 +513,7 @@ fn not_invoked(task: &TaskEnvelope, reason_code: &str) -> ResultEnvelopeV2 {
 /// Run the D1 pinned adapter through BRAIN validation and critique.
 /// The caller must supply exactly two explicit fixed-point values; task text is
 /// never transformed into neural inputs.
-pub fn run_with_inga_v2(
+pub(crate) fn run_with_inga_v2(
     task: &TaskEnvelope,
     request: &AdapterRequest,
     adapter: &PinnedIngaAdapter,
