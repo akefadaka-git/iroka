@@ -27,7 +27,8 @@ pub use inga_adapter::{
     INGA_SOURCE_COMMIT,
 };
 pub use invocation_security::{
-    run_with_inga_v2_authorized, EmergencyStopState, EmergencyStopUnavailable, G07DelegationError,
+    run_with_inga_v2_authorized, D5AuditSinkError, D5DurableAuditSink, EmergencyStopState,
+    EmergencyStopUnavailable, G07DelegationError,
     G07DelegationInput, G07DelegationOutput, G07DelegationVerifier, G11AssuranceError,
     G11AssuranceProvider, G11AttestationInput,
     G11AttestationOutput, G11ValidatorInput, G11ValidatorOutput, G11VerificationStatus,
