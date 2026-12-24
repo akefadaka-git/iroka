@@ -566,6 +566,7 @@ impl SqliteCheckpointOutbox {
                         sequence,
                         attempt_id,
                         "reconciliation_required",
+                        "reconciliation_required",
                         "DESTINATION_READBACK_UNAVAILABLE",
                         trusted_now,
                     )?;
@@ -1159,6 +1160,7 @@ pub enum G11CheckpointReconciliationFinding {
     DuplicateExternalSequence { sequence: u64 },
     ConflictingExternalSequence { sequence: u64 },
     ReorderedExternalRecords { previous: u64, current: u64 },
+    EnumerationGap { expected: u64, observed: u64 },
     InvalidExternalRecord { object_key: String },
     ExternalObjectKeyMismatch { sequence: u64, object_key: String },
     UntrustedExternalRecord { sequence: u64 },
@@ -1317,7 +1319,17 @@ fn reconcile_checkpoint_records(
     }
 
     let mut previous: Option<G11CheckpointEnvelope> = None;
+    let mut previous_sequence: Option<u64> = None;
     for (sequence, (_, _, checkpoint)) in &external_by_sequence {
+        if let Some(previous_sequence) = previous_sequence {
+            if previous_sequence.checked_add(1) != Some(*sequence) {
+                findings.push(G11CheckpointReconciliationFinding::EnumerationGap {
+                    expected: previous_sequence.saturating_add(1),
+                    observed: *sequence,
+                });
+            }
+        }
+        previous_sequence = Some(*sequence);
         if verify_checkpoint_continuity(previous.as_ref(), checkpoint).is_err() {
             findings.push(G11CheckpointReconciliationFinding::BrokenExternalChain {
                 sequence: *sequence,
