@@ -24,8 +24,9 @@ pub use inga_adapter::{
     INGA_SOURCE_COMMIT,
 };
 pub use invocation_security::{
-    run_with_inga_v2_authorized, G07DelegationError, G07DelegationInput, G07DelegationOutput,
-    G07DelegationVerifier, G11AssuranceError, G11AssuranceProvider, G11AttestationInput,
+    run_with_inga_v2_authorized, EmergencyStopState, EmergencyStopUnavailable, G07DelegationError,
+    G07DelegationInput, G07DelegationOutput, G07DelegationVerifier, G11AssuranceError,
+    G11AssuranceProvider, G11AttestationInput,
     G11AttestationOutput, G11ValidatorInput, G11ValidatorOutput, G11VerificationStatus,
     KernelD5Authority, BRAIN_ADAPTER_INVOKE_CAPABILITY, D4_INTEGRATION_SPEC_VERSION,
     G11_VALIDATOR_VERSION,
