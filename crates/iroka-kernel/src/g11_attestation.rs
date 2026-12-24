@@ -48,7 +48,11 @@ pub struct G11NonceChallenge {
 }
 
 pub trait G11NonceStore {
-    fn issue(&self, scope: &G11NonceScope, now: u64) -> Result<G11NonceChallenge, G11AttestationError>;
+    fn issue(
+        &self,
+        scope: &G11NonceScope,
+        now: u64,
+    ) -> Result<G11NonceChallenge, G11AttestationError>;
     fn consume_once(
         &self,
         challenge: &G11NonceChallenge,
@@ -63,19 +67,24 @@ pub struct SqliteG11NonceStore {
 
 impl SqliteG11NonceStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, G11AttestationError> {
-        let connection = Connection::open(path).map_err(|_| G11AttestationError::StoreUnavailable)?;
+        let connection =
+            Connection::open(path).map_err(|_| G11AttestationError::StoreUnavailable)?;
         Self::from_connection(connection)
     }
 
     pub fn open_in_memory() -> Result<Self, G11AttestationError> {
-        let connection = Connection::open_in_memory().map_err(|_| G11AttestationError::StoreUnavailable)?;
+        let connection =
+            Connection::open_in_memory().map_err(|_| G11AttestationError::StoreUnavailable)?;
         Self::from_connection(connection)
     }
 
     fn from_connection(connection: Connection) -> Result<Self, G11AttestationError> {
-        connection.busy_timeout(Duration::from_secs(5)).map_err(|_| G11AttestationError::StoreUnavailable)?;
-        connection.execute_batch(
-            "PRAGMA foreign_keys=ON;
+        connection
+            .busy_timeout(Duration::from_secs(5))
+            .map_err(|_| G11AttestationError::StoreUnavailable)?;
+        connection
+            .execute_batch(
+                "PRAGMA foreign_keys=ON;
              CREATE TABLE IF NOT EXISTS g11_nonces(
                nonce_id TEXT PRIMARY KEY,
                nonce_hash BLOB NOT NULL,
@@ -88,35 +97,58 @@ impl SqliteG11NonceStore {
                expires_at INTEGER NOT NULL,
                consumed_at INTEGER
              );
-             CREATE INDEX IF NOT EXISTS g11_nonces_expiry ON g11_nonces(expires_at);"
-        ).map_err(|_| G11AttestationError::StoreUnavailable)?;
-        Ok(Self { connection: Mutex::new(connection) })
+             CREATE INDEX IF NOT EXISTS g11_nonces_expiry ON g11_nonces(expires_at);",
+            )
+            .map_err(|_| G11AttestationError::StoreUnavailable)?;
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
     }
 }
 
 impl G11NonceStore for SqliteG11NonceStore {
-    fn issue(&self, scope: &G11NonceScope, now: u64) -> Result<G11NonceChallenge, G11AttestationError> {
-        if scope.attester_id.trim().is_empty() || scope.key_ref.trim().is_empty()
-            || scope.validation_ref.trim().is_empty() || scope.subject_digest.trim().is_empty() {
+    fn issue(
+        &self,
+        scope: &G11NonceScope,
+        now: u64,
+    ) -> Result<G11NonceChallenge, G11AttestationError> {
+        if scope.attester_id.trim().is_empty()
+            || scope.key_ref.trim().is_empty()
+            || scope.validation_ref.trim().is_empty()
+            || scope.subject_digest.trim().is_empty()
+        {
             return Err(G11AttestationError::InvalidInput);
         }
-        let expires_at = now.checked_add(NONCE_TTL_SECONDS).ok_or(G11AttestationError::InvalidInput)?;
+        let expires_at = now
+            .checked_add(NONCE_TTL_SECONDS)
+            .ok_or(G11AttestationError::InvalidInput)?;
         let mut id_random = [0u8; 32];
         let mut nonce_random = [0u8; 32];
-        getrandom::getrandom(&mut id_random).map_err(|_| G11AttestationError::EntropyUnavailable)?;
-        getrandom::getrandom(&mut nonce_random).map_err(|_| G11AttestationError::EntropyUnavailable)?;
+        getrandom::getrandom(&mut id_random)
+            .map_err(|_| G11AttestationError::EntropyUnavailable)?;
+        getrandom::getrandom(&mut nonce_random)
+            .map_err(|_| G11AttestationError::EntropyUnavailable)?;
         let nonce_id = format!("nonce:{}", URL_SAFE_NO_PAD.encode(id_random));
         let nonce_value = URL_SAFE_NO_PAD.encode(nonce_random);
         let nonce_hash = Sha256::digest(nonce_value.as_bytes()).to_vec();
         let issued_i64 = i64::try_from(now).map_err(|_| G11AttestationError::InvalidInput)?;
-        let expires_i64 = i64::try_from(expires_at).map_err(|_| G11AttestationError::InvalidInput)?;
-        let connection = self.connection.lock().map_err(|_| G11AttestationError::StoreUnavailable)?;
+        let expires_i64 =
+            i64::try_from(expires_at).map_err(|_| G11AttestationError::InvalidInput)?;
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| G11AttestationError::StoreUnavailable)?;
         connection.execute(
             "INSERT INTO g11_nonces(nonce_id,nonce_hash,attester_id,key_ref,validation_ref,subject_digest,purpose,issued_at,expires_at,consumed_at)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,NULL)",
             params![nonce_id, nonce_hash, scope.attester_id, scope.key_ref, scope.validation_ref, scope.subject_digest, PURPOSE, issued_i64, expires_i64],
         ).map_err(|_| G11AttestationError::StoreUnavailable)?;
-        Ok(G11NonceChallenge { nonce_id, nonce_value, issued_at: now, expires_at })
+        Ok(G11NonceChallenge {
+            nonce_id,
+            nonce_value,
+            issued_at: now,
+            expires_at,
+        })
     }
 
     fn consume_once(
@@ -126,23 +158,47 @@ impl G11NonceStore for SqliteG11NonceStore {
         now: u64,
     ) -> Result<(), G11AttestationError> {
         let now = i64::try_from(now).map_err(|_| G11AttestationError::NonceRejected)?;
-        let issued = i64::try_from(challenge.issued_at).map_err(|_| G11AttestationError::NonceRejected)?;
-        let expires = i64::try_from(challenge.expires_at).map_err(|_| G11AttestationError::NonceRejected)?;
+        let issued =
+            i64::try_from(challenge.issued_at).map_err(|_| G11AttestationError::NonceRejected)?;
+        let expires =
+            i64::try_from(challenge.expires_at).map_err(|_| G11AttestationError::NonceRejected)?;
         let nonce_hash = Sha256::digest(challenge.nonce_value.as_bytes()).to_vec();
-        let mut connection = self.connection.lock().map_err(|_| G11AttestationError::StoreUnavailable)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
+        let mut connection = self
+            .connection
+            .lock()
             .map_err(|_| G11AttestationError::StoreUnavailable)?;
-        let changed = transaction.execute(
-            "UPDATE g11_nonces SET consumed_at=?1
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| G11AttestationError::StoreUnavailable)?;
+        let changed = transaction
+            .execute(
+                "UPDATE g11_nonces SET consumed_at=?1
              WHERE nonce_id=?2 AND nonce_hash=?3 AND attester_id=?4 AND key_ref=?5
                AND validation_ref=?6 AND subject_digest=?7 AND purpose=?8
                AND issued_at=?9 AND expires_at=?10 AND consumed_at IS NULL
                AND issued_at<=?1 AND expires_at>=?1",
-            params![now, challenge.nonce_id, nonce_hash, scope.attester_id, scope.key_ref,
-                scope.validation_ref, scope.subject_digest, PURPOSE, issued, expires],
-        ).map_err(|_| G11AttestationError::StoreUnavailable)?;
-        transaction.commit().map_err(|_| G11AttestationError::StoreUnavailable)?;
-        if changed == 1 { Ok(()) } else { Err(G11AttestationError::NonceRejected) }
+                params![
+                    now,
+                    challenge.nonce_id,
+                    nonce_hash,
+                    scope.attester_id,
+                    scope.key_ref,
+                    scope.validation_ref,
+                    scope.subject_digest,
+                    PURPOSE,
+                    issued,
+                    expires
+                ],
+            )
+            .map_err(|_| G11AttestationError::StoreUnavailable)?;
+        transaction
+            .commit()
+            .map_err(|_| G11AttestationError::StoreUnavailable)?;
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(G11AttestationError::NonceRejected)
+        }
     }
 }
 
@@ -178,13 +234,30 @@ impl G11AttesterTrustSnapshot {
         }
         let mut indexed = BTreeMap::new();
         for key in keys {
-            if key.attester_id.trim().is_empty() || key.key_ref.trim().is_empty()
-                || key.key_version.trim().is_empty() || key.not_after <= key.not_before
-                || indexed.insert((key.attester_id.clone(), key.key_ref.clone(), key.key_version.clone()), key).is_some() {
+            if key.attester_id.trim().is_empty()
+                || key.key_ref.trim().is_empty()
+                || key.key_version.trim().is_empty()
+                || key.not_after <= key.not_before
+                || indexed
+                    .insert(
+                        (
+                            key.attester_id.clone(),
+                            key.key_ref.clone(),
+                            key.key_version.clone(),
+                        ),
+                        key,
+                    )
+                    .is_some()
+            {
                 return Err(G11AttestationError::InvalidInput);
             }
         }
-        Ok(Self { snapshot_version, issued_at, maximum_age_seconds, keys: indexed })
+        Ok(Self {
+            snapshot_version,
+            issued_at,
+            maximum_age_seconds,
+            keys: indexed,
+        })
     }
 
     fn resolve(
@@ -197,7 +270,9 @@ impl G11AttesterTrustSnapshot {
         if self.issued_at > now || now - self.issued_at > self.maximum_age_seconds {
             return Err(G11AttestationError::StaleTrustSnapshot);
         }
-        let key = self.keys.get(&(attester_id.into(), key_ref.into(), key_version.into()))
+        let key = self
+            .keys
+            .get(&(attester_id.into(), key_ref.into(), key_version.into()))
             .ok_or(G11AttestationError::UnknownKey)?;
         if key.revoked || now < key.not_before || now > key.not_after {
             return Err(G11AttestationError::KeyNotTrusted);
@@ -248,19 +323,27 @@ struct UnsignedAttestationEnvelope<'a> {
 impl G11AttestationEnvelope {
     fn unsigned(&self) -> UnsignedAttestationEnvelope<'_> {
         UnsignedAttestationEnvelope {
-            profile_id: &self.profile_id, profile_version: &self.profile_version,
-            attestation_id: &self.attestation_id, attester_id: &self.attester_id,
-            key_ref: &self.key_ref, key_version: &self.key_version,
-            validation_ref: &self.validation_ref, subject_digest: &self.subject_digest,
-            nonce_id: &self.nonce_id, nonce_value: &self.nonce_value,
-            issued_at: self.issued_at, expires_at: self.expires_at,
-            algorithm: &self.algorithm, provenance_ref: &self.provenance_ref,
+            profile_id: &self.profile_id,
+            profile_version: &self.profile_version,
+            attestation_id: &self.attestation_id,
+            attester_id: &self.attester_id,
+            key_ref: &self.key_ref,
+            key_version: &self.key_version,
+            validation_ref: &self.validation_ref,
+            subject_digest: &self.subject_digest,
+            nonce_id: &self.nonce_id,
+            nonce_value: &self.nonce_value,
+            issued_at: self.issued_at,
+            expires_at: self.expires_at,
+            algorithm: &self.algorithm,
+            provenance_ref: &self.provenance_ref,
             version_bound_evidence_ref: &self.version_bound_evidence_ref,
         }
     }
 
     pub fn signing_bytes(&self) -> Result<Vec<u8>, G11AttestationError> {
-        let canonical = serde_jcs::to_vec(&self.unsigned()).map_err(|_| G11AttestationError::InvalidInput)?;
+        let canonical =
+            serde_jcs::to_vec(&self.unsigned()).map_err(|_| G11AttestationError::InvalidInput)?;
         let mut message = Vec::with_capacity(DOMAIN.len() + canonical.len());
         message.extend_from_slice(DOMAIN);
         message.extend_from_slice(&canonical);
@@ -315,18 +398,30 @@ pub fn verify_g11_attestation<S: G11NonceStore, C: G11AttestationClock>(
         || envelope.nonce_value.trim().is_empty()
         || envelope.signature.trim().is_empty()
         || envelope.expires_at <= envelope.issued_at
-        || envelope.expires_at - envelope.issued_at > NONCE_TTL_SECONDS {
+        || envelope.expires_at - envelope.issued_at > NONCE_TTL_SECONDS
+    {
         return Err(G11AttestationError::InvalidInput);
     }
     let now = clock.now_unix_seconds()?;
     if envelope.issued_at > now || envelope.expires_at < now {
         return Err(G11AttestationError::NonceRejected);
     }
-    let key = trust.resolve(&envelope.attester_id, &envelope.key_ref, &envelope.key_version, now)?;
-    let verifying_key = VerifyingKey::from_bytes(&key.public_key).map_err(|_| G11AttestationError::KeyNotTrusted)?;
-    let signature_bytes = URL_SAFE_NO_PAD.decode(&envelope.signature).map_err(|_| G11AttestationError::InvalidSignature)?;
-    let signature = Signature::from_slice(&signature_bytes).map_err(|_| G11AttestationError::InvalidSignature)?;
-    verifying_key.verify(&envelope.signing_bytes()?, &signature).map_err(|_| G11AttestationError::InvalidSignature)?;
+    let key = trust.resolve(
+        &envelope.attester_id,
+        &envelope.key_ref,
+        &envelope.key_version,
+        now,
+    )?;
+    let verifying_key = VerifyingKey::from_bytes(&key.public_key)
+        .map_err(|_| G11AttestationError::KeyNotTrusted)?;
+    let signature_bytes = URL_SAFE_NO_PAD
+        .decode(&envelope.signature)
+        .map_err(|_| G11AttestationError::InvalidSignature)?;
+    let signature = Signature::from_slice(&signature_bytes)
+        .map_err(|_| G11AttestationError::InvalidSignature)?;
+    verifying_key
+        .verify(&envelope.signing_bytes()?, &signature)
+        .map_err(|_| G11AttestationError::InvalidSignature)?;
 
     let scope = G11NonceScope {
         attester_id: envelope.attester_id.clone(),
@@ -349,23 +444,37 @@ mod tests {
 
     struct Clock(u64);
     impl G11AttestationClock for Clock {
-        fn now_unix_seconds(&self) -> Result<u64, G11AttestationError> { Ok(self.0) }
+        fn now_unix_seconds(&self) -> Result<u64, G11AttestationError> {
+            Ok(self.0)
+        }
     }
 
     fn scope() -> G11NonceScope {
-        G11NonceScope { attester_id: "attester:1".into(), key_ref: "key:1".into(),
-            validation_ref: "validation:1".into(), subject_digest: format!("sha256:{}", "a".repeat(64)) }
+        G11NonceScope {
+            attester_id: "attester:1".into(),
+            key_ref: "key:1".into(),
+            validation_ref: "validation:1".into(),
+            subject_digest: format!("sha256:{}", "a".repeat(64)),
+        }
     }
 
     fn envelope(challenge: &G11NonceChallenge, key: &SigningKey) -> G11AttestationEnvelope {
         let mut envelope = G11AttestationEnvelope {
-            profile_id: "IROKA-G11-ATTESTATION-ED25519".into(), profile_version: "0.1.0".into(),
-            attestation_id: "attestation:1".into(), attester_id: "attester:1".into(),
-            key_ref: "key:1".into(), key_version: "v1".into(), validation_ref: "validation:1".into(),
-            subject_digest: format!("sha256:{}", "a".repeat(64)), nonce_id: challenge.nonce_id.clone(),
-            nonce_value: challenge.nonce_value.clone(), issued_at: challenge.issued_at,
-            expires_at: challenge.expires_at, algorithm: "Ed25519".into(),
-            provenance_ref: "provenance:1".into(), version_bound_evidence_ref: "evidence:1".into(),
+            profile_id: "IROKA-G11-ATTESTATION-ED25519".into(),
+            profile_version: "0.1.0".into(),
+            attestation_id: "attestation:1".into(),
+            attester_id: "attester:1".into(),
+            key_ref: "key:1".into(),
+            key_version: "v1".into(),
+            validation_ref: "validation:1".into(),
+            subject_digest: format!("sha256:{}", "a".repeat(64)),
+            nonce_id: challenge.nonce_id.clone(),
+            nonce_value: challenge.nonce_value.clone(),
+            issued_at: challenge.issued_at,
+            expires_at: challenge.expires_at,
+            algorithm: "Ed25519".into(),
+            provenance_ref: "provenance:1".into(),
+            version_bound_evidence_ref: "evidence:1".into(),
             signature: String::new(),
         };
         envelope.sign(key).unwrap();
@@ -373,18 +482,33 @@ mod tests {
     }
 
     fn trust(key: &SigningKey, revoked: bool) -> G11AttesterTrustSnapshot {
-        G11AttesterTrustSnapshot::new("trust-snapshot:1", 1_800_000_000, 600, vec![
-            G11TrustedAttesterKey { attester_id: "attester:1".into(), key_ref: "key:1".into(),
-                key_version: "v1".into(), public_key: key.verifying_key().to_bytes(),
-                not_before: 1_799_999_000, not_after: 1_800_001_000, revoked }
-        ]).unwrap()
+        G11AttesterTrustSnapshot::new(
+            "trust-snapshot:1",
+            1_800_000_000,
+            600,
+            vec![G11TrustedAttesterKey {
+                attester_id: "attester:1".into(),
+                key_ref: "key:1".into(),
+                key_version: "v1".into(),
+                public_key: key.verifying_key().to_bytes(),
+                not_before: 1_799_999_000,
+                not_after: 1_800_001_000,
+                revoked,
+            }],
+        )
+        .unwrap()
     }
 
     fn expected() -> G11ExpectedAttestation {
-        G11ExpectedAttestation { attester_id: "attester:1".into(), key_ref: "key:1".into(),
-            key_version: "v1".into(), validation_ref: "validation:1".into(),
+        G11ExpectedAttestation {
+            attester_id: "attester:1".into(),
+            key_ref: "key:1".into(),
+            key_version: "v1".into(),
+            validation_ref: "validation:1".into(),
             subject_digest: format!("sha256:{}", "a".repeat(64)),
-            provenance_ref: "provenance:1".into(), version_bound_evidence_ref: "evidence:1".into() }
+            provenance_ref: "provenance:1".into(),
+            version_bound_evidence_ref: "evidence:1".into(),
+        }
     }
 
     #[test]
@@ -392,7 +516,10 @@ mod tests {
         let store = SqliteG11NonceStore::open_in_memory().unwrap();
         let challenge = issue_g11_nonce(&store, &Clock(1_800_000_000), &scope()).unwrap();
         assert_eq!(challenge.expires_at - challenge.issued_at, 300);
-        assert_eq!(URL_SAFE_NO_PAD.decode(challenge.nonce_value).unwrap().len(), 32);
+        assert_eq!(
+            URL_SAFE_NO_PAD.decode(challenge.nonce_value).unwrap().len(),
+            32
+        );
     }
 
     #[test]
@@ -401,8 +528,26 @@ mod tests {
         let store = SqliteG11NonceStore::open_in_memory().unwrap();
         let challenge = issue_g11_nonce(&store, &Clock(1_800_000_000), &scope()).unwrap();
         let envelope = envelope(&challenge, &key);
-        assert_eq!(verify_g11_attestation(&envelope, &expected(), &trust(&key, false), &store, &Clock(1_800_000_001)), Ok(()));
-        assert_eq!(verify_g11_attestation(&envelope, &expected(), &trust(&key, false), &store, &Clock(1_800_000_001)), Err(G11AttestationError::NonceRejected));
+        assert_eq!(
+            verify_g11_attestation(
+                &envelope,
+                &expected(),
+                &trust(&key, false),
+                &store,
+                &Clock(1_800_000_001)
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            verify_g11_attestation(
+                &envelope,
+                &expected(),
+                &trust(&key, false),
+                &store,
+                &Clock(1_800_000_001)
+            ),
+            Err(G11AttestationError::NonceRejected)
+        );
     }
 
     #[test]
@@ -412,12 +557,39 @@ mod tests {
         let challenge = issue_g11_nonce(&store, &Clock(1_800_000_000), &scope()).unwrap();
         let mut changed = envelope(&challenge, &key);
         changed.subject_digest = format!("sha256:{}", "b".repeat(64));
-        assert_eq!(verify_g11_attestation(&changed, &expected(), &trust(&key, false), &store, &Clock(1_800_000_001)), Err(G11AttestationError::InvalidInput));
+        assert_eq!(
+            verify_g11_attestation(
+                &changed,
+                &expected(),
+                &trust(&key, false),
+                &store,
+                &Clock(1_800_000_001)
+            ),
+            Err(G11AttestationError::InvalidInput)
+        );
 
         let challenge = issue_g11_nonce(&store, &Clock(1_800_000_000), &scope()).unwrap();
         let signed = envelope(&challenge, &key);
-        assert_eq!(verify_g11_attestation(&signed, &expected(), &trust(&key, true), &store, &Clock(1_800_000_001)), Err(G11AttestationError::KeyNotTrusted));
-        assert_eq!(verify_g11_attestation(&signed, &expected(), &trust(&key, false), &store, &Clock(1_800_001_000)), Err(G11AttestationError::StaleTrustSnapshot));
+        assert_eq!(
+            verify_g11_attestation(
+                &signed,
+                &expected(),
+                &trust(&key, true),
+                &store,
+                &Clock(1_800_000_001)
+            ),
+            Err(G11AttestationError::KeyNotTrusted)
+        );
+        assert_eq!(
+            verify_g11_attestation(
+                &signed,
+                &expected(),
+                &trust(&key, false),
+                &store,
+                &Clock(1_800_001_000)
+            ),
+            Err(G11AttestationError::StaleTrustSnapshot)
+        );
     }
 
     #[test]
@@ -428,7 +600,25 @@ mod tests {
         let signed = envelope(&challenge, &key);
         let mut wrong = expected();
         wrong.validation_ref = "validation:other".into();
-        assert_eq!(verify_g11_attestation(&signed, &wrong, &trust(&key, false), &store, &Clock(1_800_000_001)), Err(G11AttestationError::InvalidInput));
-        assert_eq!(verify_g11_attestation(&signed, &expected(), &trust(&key, false), &store, &Clock(1_800_000_301)), Err(G11AttestationError::NonceRejected));
+        assert_eq!(
+            verify_g11_attestation(
+                &signed,
+                &wrong,
+                &trust(&key, false),
+                &store,
+                &Clock(1_800_000_001)
+            ),
+            Err(G11AttestationError::InvalidInput)
+        );
+        assert_eq!(
+            verify_g11_attestation(
+                &signed,
+                &expected(),
+                &trust(&key, false),
+                &store,
+                &Clock(1_800_000_301)
+            ),
+            Err(G11AttestationError::NonceRejected)
+        );
     }
 }
