@@ -202,7 +202,7 @@ where
 pub fn authorize_authenticated_with_owner_approval<S: AuditSink>(
     request: &AuthorizationRequest,
     principal: &VerifiedPrincipal,
-    genesis: &crate::igacms::VerifiedGenesis,
+    genesis: &crate::VerifiedGenesis,
     approval: Option<&SignedOwnerApproval>,
     owner_approval_verifier: &OwnerApprovalVerifier,
     audit_sink: &S,
