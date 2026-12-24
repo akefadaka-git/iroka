@@ -217,14 +217,8 @@ fn evaluate_g07_delegation_for_subjects<V: G07DelegationVerifier>(
     {
         return Err(DelegationError::InvalidProof);
     }
-    if proof
-        .capability_subset
-        .iter()
-        .collect::<BTreeSet<_>>()
-        != input
-            .capability_subset
-            .iter()
-            .collect::<BTreeSet<_>>()
+    if proof.capability_subset.iter().collect::<BTreeSet<_>>()
+        != input.capability_subset.iter().collect::<BTreeSet<_>>()
     {
         return Err(DelegationError::ScopeMismatch);
     }
