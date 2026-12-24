@@ -147,7 +147,9 @@ impl ResultEnvelopeV2 {
                     return Err(ResultV2ValidationError::IncompatiblePreInvocationStatus);
                 }
             }
-            AdapterInvocation::Invoked { identity, outcome, .. } => {
+            AdapterInvocation::Invoked {
+                identity, outcome, ..
+            } => {
                 let compatible = match outcome {
                     AdapterOutcome::Completed => matches!(
                         self.result.status.clone(),
@@ -412,7 +414,9 @@ mod tests {
         ] {
             let envelope = ResultEnvelopeV2 {
                 result: base_result(status),
-                adapter_invocation: AdapterInvocation::NotInvoked { reason_code: reason.to_owned() },
+                adapter_invocation: AdapterInvocation::NotInvoked {
+                    reason_code: reason.to_owned(),
+                },
             };
             assert!(envelope.validate().is_ok(), "{reason}");
         }
@@ -422,7 +426,10 @@ mod tests {
                 reason_code: "CANCELLED_BEFORE_INVOCATION".to_owned(),
             },
         };
-        assert_eq!(invalid.validate(), Err(ResultV2ValidationError::IncompatiblePreInvocationStatus));
+        assert_eq!(
+            invalid.validate(),
+            Err(ResultV2ValidationError::IncompatiblePreInvocationStatus)
+        );
     }
 
     #[test]
@@ -437,7 +444,10 @@ mod tests {
                 error_code: None,
             },
         };
-        assert_eq!(envelope.validate(), Err(ResultV2ValidationError::AdapterAttributionMismatch));
+        assert_eq!(
+            envelope.validate(),
+            Err(ResultV2ValidationError::AdapterAttributionMismatch)
+        );
     }
 
     #[test]

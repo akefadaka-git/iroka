@@ -1548,10 +1548,7 @@ mod tests {
             "autobiographical",
             "metacognitive",
         ] {
-            assert!(
-                serde_json::from_str::<MemoryClass>(&format!(r#""{retired}""#)).is_err()
-            );
+            assert!(serde_json::from_str::<MemoryClass>(&format!(r#""{retired}""#)).is_err());
         }
     }
-
 }

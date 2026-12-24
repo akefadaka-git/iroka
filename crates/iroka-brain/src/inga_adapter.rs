@@ -973,16 +973,23 @@ mod tests {
         let mut small_input_budget = task();
         small_input_budget.constraints.max_input_bytes = 1;
         assert_eq!(
-            adapter.validate_request(&small_input_budget, &request(0, 0)).unwrap_err(),
+            adapter
+                .validate_request(&small_input_budget, &request(0, 0))
+                .unwrap_err(),
             AdapterRequestError::InputTooLarge
         );
 
         let mut no_output_budget = task();
         no_output_budget.constraints.max_output_tokens = 0;
-        let validated = adapter.validate_request(&no_output_budget, &request(0, 0)).unwrap();
+        let validated = adapter
+            .validate_request(&no_output_budget, &request(0, 0))
+            .unwrap();
         let result = adapter.execute(&validated, &ExecutionControl::default());
         assert_eq!(result.outcome, AdapterOutcome::Failed);
-        assert_eq!(result.error_code.as_deref(), Some("ADAPTER_OUTPUT_LIMIT_EXCEEDED"));
+        assert_eq!(
+            result.error_code.as_deref(),
+            Some("ADAPTER_OUTPUT_LIMIT_EXCEEDED")
+        );
     }
 
     #[test]
