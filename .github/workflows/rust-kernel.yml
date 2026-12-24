@@ -1,14 +1,9 @@
 # Read-only verification of the exact source commit; CI never writes back to the branch.
 name: Rust workspace verification
 
+# TEMPORARY: push-trigger disabled on this draft branch during authorized source work.
+# Restore the original push trigger before the eventual exact-SHA verification gate.
 on:
-  push:
-    branches: [feat/igacms-a3-implementation, feat/inga-neurogenetic-a3-foundation, feat/brain-d5-inga-integration]
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/**"
-      - ".github/workflows/rust-kernel.yml"
   pull_request:
     branches: [main, architecture/igacms-a2-ci-base, feat/brain-a3-b01-cognitive-core]
     paths:
