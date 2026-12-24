@@ -1,12 +1,12 @@
 # G11 Profile C — External Audit Checkpoints, Integrity Proofs and Recovery
 
 **Profile ID:** IROKA-G11-AUDIT-CHECKPOINT  
-**Proposed version:** 0.1.0-draft  
-**Status:** PROPOSED — NOT RATIFIED  
+**Ratified version:** 0.1.0  
+**Status:** RATIFIED — Owner-approved as written  
 **Applies to:** Kernel audit sink, checkpoint publisher/verifier and recovery tooling  
 **Compatibility:** Additive proposal; retains the local append-only SQLite audit chain and existing fail-closed authorization behavior.
 
-> This document is a ratification proposal. It does not authorize a production checkpoint service, signing key, external storage account, or operational retention policy.
+> Ratification record: `G11-NORMATIVE-PROFILE-RATIFICATION-REGISTER.md`. Owner approval applies to this exact normative content; its pre-ratification source blob is recorded there. Subsequent normative changes require renewed approval. Production activation remains separately unauthorized.
 
 ## 1. Security objectives
 
