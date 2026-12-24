@@ -6,6 +6,7 @@
 mod assurance;
 mod artifact_registry;
 mod g11_attestation;
+mod g11_checkpoint;
 mod audit_store;
 mod decision;
 #[cfg(test)]
@@ -23,6 +24,7 @@ mod trust_lifecycle;
 pub use assurance::{record_decision, AuditError, AuditEvent, AuditSink};
 pub use artifact_registry::{artifact_digest, ArtifactManifest, ArtifactResolutionReceipt, ArtifactResolveError, FilesystemArtifactResolver, G11TrustedClock, PinnedDependency, ResolvedArtifact};
 pub use g11_attestation::{issue_g11_nonce, verify_g11_attestation, G11AttestationClock, G11AttestationEnvelope, G11AttestationError, G11AttesterTrustSnapshot, G11ExpectedAttestation, G11NonceChallenge, G11NonceScope, G11NonceStore, G11TrustedAttesterKey, SqliteG11NonceStore};
+pub use g11_checkpoint::{verify_checkpoint_continuity, verify_g11_checkpoint, ExternalCheckpointDestination, G11CheckpointClock, G11CheckpointEnvelope, G11CheckpointError, G11CheckpointTrustSnapshot, G11CheckpointTrustedKey, SqliteCheckpointOutbox};
 pub use audit_store::{AuditStoreError, SqliteAuditSink};
 pub use decision::{Decision, DecisionCode, DecisionReason};
 #[cfg(test)]
