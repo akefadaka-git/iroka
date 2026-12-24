@@ -4,6 +4,10 @@
 //! explicit required service interfaces; there is no permissive default.
 //! A production composition must bind these interfaces to the owner-governed
 //! G07 delegation and G11 validation/attestation services.
+//!
+//! This path does not access G05 or G10. INGA-internal MemoryClass labels are
+//! computational metadata only; they are never mapped to G05's three classes
+//! or treated as memory authorization.
 
 use iroka_kernel::{
     authorize_authenticated_with_owner_approval_at, record_authentication_failure_at, AuditSink,
