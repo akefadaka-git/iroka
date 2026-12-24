@@ -485,7 +485,7 @@ mod tests {
         G11AttesterTrustSnapshot::new(
             "trust-snapshot:1",
             1_800_000_000,
-            600,
+            100,
             vec![G11TrustedAttesterKey {
                 attester_id: "attester:1".into(),
                 key_ref: "key:1".into(),
@@ -586,7 +586,7 @@ mod tests {
                 &expected(),
                 &trust(&key, false),
                 &store,
-                &Clock(1_800_001_000)
+                &Clock(1_800_000_101)
             ),
             Err(G11AttestationError::StaleTrustSnapshot)
         );
