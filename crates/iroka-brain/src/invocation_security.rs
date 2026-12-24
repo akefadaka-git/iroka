@@ -6,8 +6,9 @@
 //! G07 delegation and G11 validation/attestation services.
 
 use iroka_kernel::{
-    authorize_authenticated_with_owner_approval_at, AuditSink, CredentialError, DecisionCode,
-    Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy, RevocationChecker, RiskLevel,
+    authorize_authenticated_with_owner_approval_at, record_authentication_failure_at, AuditSink,
+    CredentialError, DecisionCode, Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy,
+    RevocationChecker, RiskLevel,
     SignedOwnerApproval, TrustedClock, TrustedTimeObservation, VerifiedGenesis,
 };
 use serde::{Deserialize, Serialize};
@@ -97,23 +98,41 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
         task: &TaskEnvelope,
         request: &AdapterRequest,
     ) -> Result<String, D5AuthorizationFailure> {
-        let principal = self
-            .credential_verifier
-            .authenticate_at(compact_credential, self.expected_audience, time)
-            .map_err(D5AuthorizationFailure::Credential)?;
+        let event_id = format!(
+            "brain-inga-invocation:{}:{}",
+            task.task_id, request.request_id
+        );
         let emergency_stop_active = self
             .emergency_stop
             .is_active()
             .map_err(|_| D5AuthorizationFailure::EmergencyStopUnavailable)?;
+        let principal = match self.credential_verifier.authenticate_at(
+            compact_credential,
+            self.expected_audience,
+            time,
+        ) {
+            Ok(principal) => principal,
+            Err(error) => {
+                let decision = record_authentication_failure_at(
+                    self.audit_sink,
+                    self.policy,
+                    time,
+                    &event_id,
+                    &task.correlation_id,
+                    BRAIN_ADAPTER_INVOKE_CAPABILITY,
+                    D1_CIRCUIT_ID,
+                );
+                if decision.code() == DecisionCode::Escalate {
+                    return Err(D5AuthorizationFailure::Decision(DecisionCode::Escalate));
+                }
+                return Err(D5AuthorizationFailure::Credential(error));
+            }
+        };
         let authorization_request = iroka_kernel::AuthorizationRequest::new(
             principal.subject(),
             BRAIN_ADAPTER_INVOKE_CAPABILITY,
             D1_CIRCUIT_ID,
             RiskLevel::High,
-        );
-        let event_id = format!(
-            "brain-inga-invocation:{}:{}",
-            task.task_id, request.request_id
         );
         let decision = authorize_authenticated_with_owner_approval_at(
             &authorization_request,
