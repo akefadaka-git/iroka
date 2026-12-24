@@ -11,6 +11,7 @@
 //! with their owning Genome domains and a separately verified composition root.
 
 mod inga_adapter;
+mod invocation_security;
 mod result_v2;
 
 pub mod neurogenetic;
@@ -21,6 +22,13 @@ pub use inga_adapter::{
     NeuralModelAdapter, PinnedIngaAdapter, ValidatedAdapterRequest, CIRCUIT_MANIFEST_BLOB,
     D1_ADAPTER_ID, D1_CIRCUIT_ID, D1_CONTRACT_ID, D1_CONTRACT_VERSION, INGA_BUILD_DIGEST,
     INGA_SOURCE_COMMIT,
+};
+pub use invocation_security::{
+    run_with_inga_v2_authorized, G07DelegationError, G07DelegationInput, G07DelegationOutput,
+    G07DelegationVerifier, G11AssuranceError, G11AssuranceProvider, G11AttestationInput,
+    G11AttestationOutput, G11ValidatorInput, G11ValidatorOutput, G11VerificationStatus,
+    KernelD5Authority, BRAIN_ADAPTER_INVOKE_CAPABILITY, D4_INTEGRATION_SPEC_VERSION,
+    G11_VALIDATOR_VERSION,
 };
 pub use result_v2::{
     AdapterIdentity, AdapterInvocation, AdapterInvocationState, AdapterOutcome, ResultEnvelopeV2,
