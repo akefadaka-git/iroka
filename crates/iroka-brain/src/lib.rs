@@ -24,7 +24,8 @@ pub use inga_adapter::{
 };
 pub use result_v2::{
     AdapterIdentity, AdapterInvocation, AdapterInvocationState, AdapterOutcome, ResultEnvelopeV2,
-    ResultV2ValidationError, RESULT_V2_CONTRACT_VERSION, RESULT_V2_SCHEMA_ID,
+    ResultV2ValidationContext, ResultV2ValidationError, RESULT_V2_CONTRACT_VERSION,
+    RESULT_V2_SCHEMA_ID,
 };
 
 use serde::{Deserialize, Serialize};
