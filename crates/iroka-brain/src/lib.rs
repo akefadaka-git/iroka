@@ -17,6 +17,7 @@ mod inga_adapter;
 mod invocation_security;
 mod result_v2;
 
+#[allow(dead_code)]
 mod neurogenetic;
 
 pub use inga_adapter::{
