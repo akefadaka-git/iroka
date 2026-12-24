@@ -9,7 +9,6 @@ use crate::{
     SqliteCheckpointOutbox,
 };
 use ed25519_dalek::SigningKey;
-use rusqlite::Connection;
 use std::{collections::HashMap, fs, sync::Mutex};
 
 const ZERO: &str =
