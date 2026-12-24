@@ -481,7 +481,7 @@ mod tests {
             sink_id: "sink:test".into(),
             sequence,
             chain_algorithm: "SHA-256".into(),
-            chain_head_digest: format!("sha256:{}", format!("{:064x}", sequence)),
+            chain_head_digest: format!("sha256:{:064x}", sequence),
             first_event_sequence: first,
             last_event_sequence: last,
             last_event_id: format!("event:{last}"),
