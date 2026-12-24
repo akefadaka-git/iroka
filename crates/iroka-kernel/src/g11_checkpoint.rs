@@ -324,10 +324,80 @@ impl SqliteCheckpointOutbox {
                object_key TEXT NOT NULL UNIQUE,
                checkpoint_digest TEXT NOT NULL UNIQUE,
                canonical_bytes BLOB NOT NULL,
-               published INTEGER NOT NULL DEFAULT 0 CHECK(published IN (0,1))
+               published INTEGER NOT NULL DEFAULT 0 CHECK(published IN (0,1)),
+               publication_state TEXT NOT NULL DEFAULT 'queued'
+                 CHECK(publication_state IN (
+                   'queued','publishing','retryable_failure','published',
+                   'verified','permanent_failure','reconciliation_required'
+                 )),
+               attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+               last_error_code TEXT
+             );
+             CREATE TABLE IF NOT EXISTS g11_checkpoint_attempts(
+               attempt_id INTEGER PRIMARY KEY AUTOINCREMENT,
+               sequence INTEGER NOT NULL,
+               attempt_number INTEGER NOT NULL,
+               started_at INTEGER NOT NULL,
+               completed_at INTEGER,
+               outcome TEXT NOT NULL CHECK(outcome IN (
+                 'started','published','retryable_failure','permanent_failure',
+                 'reconciliation_required'
+               )),
+               error_code TEXT,
+               UNIQUE(sequence,attempt_number)
              );",
             )
             .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+
+        let mut columns = Vec::new();
+        {
+            let mut statement = connection
+                .prepare("PRAGMA table_info(g11_checkpoint_outbox)")
+                .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            for column in rows {
+                columns.push(column.map_err(|_| G11CheckpointError::OutboxUnavailable)?);
+            }
+        }
+        if !columns.iter().any(|column| column == "publication_state") {
+            connection
+                .execute(
+                    "ALTER TABLE g11_checkpoint_outbox ADD COLUMN publication_state TEXT NOT NULL DEFAULT 'queued'",
+                    [],
+                )
+                .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        }
+        if !columns.iter().any(|column| column == "attempt_count") {
+            connection
+                .execute(
+                    "ALTER TABLE g11_checkpoint_outbox ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0",
+                    [],
+                )
+                .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        }
+        if !columns.iter().any(|column| column == "last_error_code") {
+            connection
+                .execute(
+                    "ALTER TABLE g11_checkpoint_outbox ADD COLUMN last_error_code TEXT",
+                    [],
+                )
+                .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        }
+        connection
+            .execute(
+                "UPDATE g11_checkpoint_outbox SET publication_state='published' WHERE published=1 AND publication_state='queued'",
+                [],
+            )
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        connection
+            .execute(
+                "UPDATE g11_checkpoint_outbox SET publication_state='reconciliation_required', last_error_code='INTERRUPTED_PUBLICATION' WHERE publication_state='publishing'",
+                [],
+            )
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -395,7 +465,7 @@ impl SqliteCheckpointOutbox {
                 .lock()
                 .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
             let mut statement = connection.prepare(
-                "SELECT sequence,object_key,canonical_bytes FROM g11_checkpoint_outbox WHERE published=0 ORDER BY sequence"
+                "SELECT sequence,object_key,canonical_bytes FROM g11_checkpoint_outbox WHERE publication_state IN ('queued','retryable_failure') ORDER BY sequence"
             ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
             let rows = statement
                 .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
@@ -411,9 +481,69 @@ impl SqliteCheckpointOutbox {
                 return Err(G11CheckpointError::InvalidInput);
             }
             verify_g11_checkpoint(&checkpoint, trust, trusted_now)?;
-            destination.put_immutable(&object_key, &bytes)?;
-            let stored = destination.get(&object_key)?;
+            let attempt_number = {
+                let connection = self
+                    .connection
+                    .lock()
+                    .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+                let changed = connection.execute(
+                    "UPDATE g11_checkpoint_outbox SET publication_state='publishing', attempt_count=attempt_count+1, last_error_code=NULL WHERE sequence=?1 AND object_key=?2 AND canonical_bytes=?3 AND publication_state IN ('queued','retryable_failure')",
+                    params![sequence, object_key, bytes],
+                ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+                if changed != 1 {
+                    return Err(G11CheckpointError::OutboxUnavailable);
+                }
+                connection
+                    .query_row(
+                        "SELECT attempt_count FROM g11_checkpoint_outbox WHERE sequence=?1",
+                        params![sequence],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .map_err(|_| G11CheckpointError::OutboxUnavailable)?
+            };
+            let attempt_id = {
+                let connection = self
+                    .connection
+                    .lock()
+                    .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+                connection.execute(
+                    "INSERT INTO g11_checkpoint_attempts(sequence,attempt_number,started_at,outcome) VALUES(?1,?2,?3,'started')",
+                    params![sequence, attempt_number, i64::try_from(trusted_now).map_err(|_| G11CheckpointError::InvalidInput)?],
+                ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+                connection.last_insert_rowid()
+            };
+
+            if let Err(error) = destination.put_immutable(&object_key, &bytes) {
+                self.finish_attempt(
+                    sequence,
+                    attempt_id,
+                    "reconciliation_required",
+                    "DESTINATION_PUT_OUTCOME_UNCERTAIN",
+                    trusted_now,
+                )?;
+                return Err(error);
+            }
+            let stored = match destination.get(&object_key) {
+                Ok(stored) => stored,
+                Err(error) => {
+                    self.finish_attempt(
+                        sequence,
+                        attempt_id,
+                        "reconciliation_required",
+                        "DESTINATION_READBACK_UNAVAILABLE",
+                        trusted_now,
+                    )?;
+                    return Err(error);
+                }
+            };
             if stored != bytes {
+                self.finish_attempt(
+                    sequence,
+                    attempt_id,
+                    "reconciliation_required",
+                    "DESTINATION_READBACK_MISMATCH",
+                    trusted_now,
+                )?;
                 return Err(G11CheckpointError::ReadbackMismatch);
             }
             let connection = self
@@ -421,15 +551,51 @@ impl SqliteCheckpointOutbox {
                 .lock()
                 .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
             let changed = connection.execute(
-                "UPDATE g11_checkpoint_outbox SET published=1 WHERE sequence=?1 AND object_key=?2 AND canonical_bytes=?3 AND published=0",
+                "UPDATE g11_checkpoint_outbox SET published=1, publication_state='published', last_error_code=NULL WHERE sequence=?1 AND object_key=?2 AND canonical_bytes=?3 AND publication_state='publishing'",
                 params![sequence, object_key, bytes],
             ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
             if changed != 1 {
                 return Err(G11CheckpointError::OutboxUnavailable);
             }
+            connection.execute(
+                "UPDATE g11_checkpoint_attempts SET completed_at=?1, outcome='published', error_code=NULL WHERE attempt_id=?2 AND outcome='started'",
+                params![i64::try_from(trusted_now).map_err(|_| G11CheckpointError::InvalidInput)?, attempt_id],
+            ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
             published += 1;
         }
         Ok(published)
+    }
+
+    fn finish_attempt(
+        &self,
+        sequence: i64,
+        attempt_id: i64,
+        outcome: &str,
+        error_code: &str,
+        now: u64,
+    ) -> Result<(), G11CheckpointError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        connection
+            .execute(
+                "UPDATE g11_checkpoint_outbox SET publication_state='reconciliation_required', last_error_code=?1 WHERE sequence=?2 AND publication_state='publishing'",
+                params![error_code, sequence],
+            )
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        connection
+            .execute(
+                "UPDATE g11_checkpoint_attempts SET completed_at=?1, outcome=?2, error_code=?3 WHERE attempt_id=?4 AND outcome='started'",
+                params![
+                    i64::try_from(now).map_err(|_| G11CheckpointError::InvalidInput)?,
+                    outcome,
+                    error_code,
+                    attempt_id
+                ],
+            )
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        Ok(())
     }
 
     pub fn pending_count(&self) -> Result<u64, G11CheckpointError> {
