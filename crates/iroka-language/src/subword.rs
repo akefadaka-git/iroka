@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use sha2::{Digest, Sha256};
 
 pub const TOKENIZER_SCHEMA: &str = "iroka.tokenizer.byte-bpe.v1";
 pub const SERIALIZATION_MAGIC: &[u8; 8] = b"IROKABPE";
@@ -20,6 +21,12 @@ pub const BYTE_VOCAB_SIZE: usize = 256;
 pub const BASE_VOCAB_SIZE: usize = BYTE_TOKEN_OFFSET as usize + BYTE_VOCAB_SIZE;
 pub const DEFAULT_MAX_TRAINING_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_VOCAB_SIZE: usize = 32 * 1024;
+/// Hard ceilings are enforced independently of caller-provided configuration.
+pub const MAX_CORPUS_ENTRIES: usize = 100_000;
+pub const MAX_PAIR_WORK: u64 = 64_000_000;
+pub const MAX_SERIALIZED_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_DECODED_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_PROVENANCE_BYTES: usize = 4 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrainingConfig {
@@ -43,6 +50,12 @@ pub enum TokenizerError {
     EmptyCorpus,
     EmptyTrainingText,
     TrainingCorpusTooLarge { actual_bytes: usize, maximum_bytes: usize },
+    TooManyCorpusEntries { actual_entries: usize, maximum_entries: usize },
+    CorpusSizeOverflow,
+    PairWorkBudgetExceeded { attempted_work: u64, maximum_work: u64 },
+    SerializationTooLarge { actual_bytes: usize, maximum_bytes: usize },
+    DecodedOutputTooLarge { attempted_bytes: usize, maximum_bytes: usize },
+    InvalidProvenance,
     InvalidVocabularySize { requested: usize },
     InvalidMinimumFrequency,
     InvalidTokenId { id: u32 },
@@ -58,6 +71,16 @@ impl fmt::Display for TokenizerError {
             Self::EmptyTrainingText => write!(f, "training corpus contains no text"),
             Self::TrainingCorpusTooLarge { actual_bytes, maximum_bytes } =>
                 write!(f, "training corpus is {actual_bytes} bytes; maximum is {maximum_bytes}"),
+            Self::TooManyCorpusEntries { actual_entries, maximum_entries } =>
+                write!(f, "training corpus has {actual_entries} entries; maximum is {maximum_entries}"),
+            Self::CorpusSizeOverflow => write!(f, "training corpus byte total overflowed"),
+            Self::PairWorkBudgetExceeded { attempted_work, maximum_work } =>
+                write!(f, "tokenizer pair work {attempted_work} exceeds maximum {maximum_work}"),
+            Self::SerializationTooLarge { actual_bytes, maximum_bytes } =>
+                write!(f, "serialized vocabulary is {actual_bytes} bytes; maximum is {maximum_bytes}"),
+            Self::DecodedOutputTooLarge { attempted_bytes, maximum_bytes } =>
+                write!(f, "decoded output would be {attempted_bytes} bytes; maximum is {maximum_bytes}"),
+            Self::InvalidProvenance => write!(f, "corpus provenance must be non-empty and bounded"),
             Self::InvalidVocabularySize { requested } =>
                 write!(f, "vocabulary size {requested} is outside {BASE_VOCAB_SIZE}..={MAX_VOCAB_SIZE}"),
             Self::InvalidMinimumFrequency => write!(f, "minimum pair frequency must be non-zero"),
@@ -79,6 +102,21 @@ pub struct MergeRule {
     pub result: u32,
 }
 
+/// Reproducibility record. Digests cover exact framed corpus bytes and serialized
+/// vocabulary bytes; provenance is descriptive metadata, not proof of authenticity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrainingManifest {
+    pub schema_id: &'static str,
+    pub serialization_version: u32,
+    pub target_vocab_size: usize,
+    pub minimum_pair_frequency: u64,
+    pub maximum_training_bytes: usize,
+    pub corpus_entries: usize,
+    pub corpus_sha256: String,
+    pub corpus_provenance: String,
+    pub vocabulary_sha256: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubwordTokenizer {
     tokens: Vec<Vec<u8>>,
@@ -90,8 +128,28 @@ impl SubwordTokenizer {
     /// Corpus bytes are used verbatim: no Unicode normalization or language labels
     /// are inferred. Training is local and has no filesystem or network effects.
     pub fn train(corpus: &[&str], config: TrainingConfig) -> Result<Self, TokenizerError> {
+        Self::train_with_work_limit(corpus, config, MAX_PAIR_WORK)
+    }
+
+    fn train_with_work_limit(
+        corpus: &[&str],
+        config: TrainingConfig,
+        work_limit: u64,
+    ) -> Result<Self, TokenizerError> {
         if corpus.is_empty() {
             return Err(TokenizerError::EmptyCorpus);
+        }
+        if corpus.len() > MAX_CORPUS_ENTRIES {
+            return Err(TokenizerError::TooManyCorpusEntries {
+                actual_entries: corpus.len(),
+                maximum_entries: MAX_CORPUS_ENTRIES,
+            });
+        }
+        if config.maximum_training_bytes > DEFAULT_MAX_TRAINING_BYTES {
+            return Err(TokenizerError::TrainingCorpusTooLarge {
+                actual_bytes: config.maximum_training_bytes,
+                maximum_bytes: DEFAULT_MAX_TRAINING_BYTES,
+            });
         }
         if config.target_vocab_size < BASE_VOCAB_SIZE
             || config.target_vocab_size > MAX_VOCAB_SIZE
@@ -104,8 +162,10 @@ impl SubwordTokenizer {
             return Err(TokenizerError::InvalidMinimumFrequency);
         }
 
-        let total_bytes = corpus.iter().map(|text| text.len()).sum::<usize>();
-        if total_bytes > config.maximum_training_bytes {
+        let total_bytes = corpus.iter().try_fold(0usize, |total, text| {
+            total.checked_add(text.len()).ok_or(TokenizerError::CorpusSizeOverflow)
+        })?;
+        if total_bytes > config.maximum_training_bytes.min(DEFAULT_MAX_TRAINING_BYTES) {
             return Err(TokenizerError::TrainingCorpusTooLarge {
                 actual_bytes: total_bytes,
                 maximum_bytes: config.maximum_training_bytes,
@@ -125,13 +185,32 @@ impl SubwordTokenizer {
             .map(|text| text.as_bytes().iter().map(|byte| BYTE_TOKEN_OFFSET + u32::from(*byte)).collect())
             .collect();
         let mut merges = Vec::new();
+        let mut pair_work = 0u64;
         let mut known_tokens: BTreeSet<Vec<u8>> = tokens.iter().filter(|token| !token.is_empty()).cloned().collect();
 
         while tokens.len() < config.target_vocab_size {
             let mut frequencies: BTreeMap<(u32, u32), u64> = BTreeMap::new();
             for sequence in &sequences {
                 for pair in sequence.windows(2) {
-                    *frequencies.entry((pair[0], pair[1])).or_insert(0) += 1;
+                    pair_work = pair_work.checked_add(1).ok_or(
+                        TokenizerError::PairWorkBudgetExceeded {
+                            attempted_work: u64::MAX,
+                            maximum_work: work_limit,
+                        }
+                    )?;
+                    if pair_work > work_limit {
+                        return Err(TokenizerError::PairWorkBudgetExceeded {
+                            attempted_work: pair_work,
+                            maximum_work: work_limit,
+                        });
+                    }
+                    let count = frequencies.entry((pair[0], pair[1])).or_insert(0);
+                    *count = count.checked_add(1).ok_or(
+                        TokenizerError::PairWorkBudgetExceeded {
+                            attempted_work: u64::MAX,
+                            maximum_work: work_limit,
+                        }
+                    )?;
                 }
             }
 
@@ -235,15 +314,83 @@ impl SubwordTokenizer {
             if *id < BYTE_TOKEN_OFFSET {
                 return Err(TokenizerError::SpecialTokenCannotBeDecoded { id: *id });
             }
-            bytes.extend_from_slice(&self.tokens[*id as usize]);
+            let token = &self.tokens[*id as usize];
+            let attempted = bytes.len().checked_add(token.len()).ok_or(
+                TokenizerError::DecodedOutputTooLarge {
+                    attempted_bytes: usize::MAX,
+                    maximum_bytes: MAX_DECODED_BYTES,
+                }
+            )?;
+            if attempted > MAX_DECODED_BYTES {
+                return Err(TokenizerError::DecodedOutputTooLarge {
+                    attempted_bytes: attempted,
+                    maximum_bytes: MAX_DECODED_BYTES,
+                });
+            }
+            bytes.extend_from_slice(token);
         }
         String::from_utf8(bytes).map_err(|_| TokenizerError::InvalidUtf8)
     }
 
+    /// Train and emit a reproducibility manifest over ordered, length-framed corpus bytes.
+    pub fn train_with_manifest(
+        corpus: &[&str],
+        config: TrainingConfig,
+        corpus_provenance: &str,
+    ) -> Result<(Self, TrainingManifest), TokenizerError> {
+        if corpus_provenance.trim().is_empty() || corpus_provenance.len() > MAX_PROVENANCE_BYTES {
+            return Err(TokenizerError::InvalidProvenance);
+        }
+        let tokenizer = Self::train(corpus, config)?;
+        let mut corpus_hasher = Sha256::new();
+        corpus_hasher.update(b"IROKA-CORPUS-V1\0");
+        for entry in corpus {
+            let length = u64::try_from(entry.len()).map_err(|_| TokenizerError::CorpusSizeOverflow)?;
+            corpus_hasher.update(length.to_le_bytes());
+            corpus_hasher.update(entry.as_bytes());
+        }
+        let corpus_sha256 = format!("{:x}", corpus_hasher.finalize());
+        let vocabulary_sha256 = format!("{:x}", Sha256::digest(tokenizer.to_bytes()?));
+        let manifest = TrainingManifest {
+            schema_id: TOKENIZER_SCHEMA,
+            serialization_version: SERIALIZATION_VERSION,
+            target_vocab_size: config.target_vocab_size,
+            minimum_pair_frequency: config.minimum_pair_frequency,
+            maximum_training_bytes: config.maximum_training_bytes,
+            corpus_entries: corpus.len(),
+            corpus_sha256,
+            corpus_provenance: corpus_provenance.to_owned(),
+            vocabulary_sha256,
+        };
+        Ok((tokenizer, manifest))
+    }
+
     /// Stable, versioned binary format. Token bytes and ordered merge rules are
     /// persisted; no platform-dependent maps, timestamps, or random values exist.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut output = Vec::new();
+    pub fn to_bytes(&self) -> Result<Vec<u8>, TokenizerError> {
+        let mut required = 20usize;
+        for token in &self.tokens {
+            required = required.checked_add(4).and_then(|n| n.checked_add(token.len()))
+                .ok_or(TokenizerError::SerializationTooLarge {
+                    actual_bytes: usize::MAX, maximum_bytes: MAX_SERIALIZED_BYTES
+                })?;
+        }
+        let merge_bytes = self.merges.len().checked_mul(12).ok_or(
+            TokenizerError::SerializationTooLarge {
+                actual_bytes: usize::MAX, maximum_bytes: MAX_SERIALIZED_BYTES
+            }
+        )?;
+        required = required.checked_add(merge_bytes).ok_or(
+            TokenizerError::SerializationTooLarge {
+                actual_bytes: usize::MAX, maximum_bytes: MAX_SERIALIZED_BYTES
+            }
+        )?;
+        if required > MAX_SERIALIZED_BYTES {
+            return Err(TokenizerError::SerializationTooLarge {
+                actual_bytes: required, maximum_bytes: MAX_SERIALIZED_BYTES
+            });
+        }
+        let mut output = Vec::with_capacity(required);
         output.extend_from_slice(SERIALIZATION_MAGIC);
         output.extend_from_slice(&SERIALIZATION_VERSION.to_le_bytes());
         output.extend_from_slice(&(self.tokens.len() as u32).to_le_bytes());
@@ -257,11 +404,16 @@ impl SubwordTokenizer {
             output.extend_from_slice(&merge.right.to_le_bytes());
             output.extend_from_slice(&merge.result.to_le_bytes());
         }
-        output
+        Ok(output)
     }
 
     /// Load a serialized vocabulary only after checking structure and merge lineage.
     pub fn from_bytes(input: &[u8]) -> Result<Self, TokenizerError> {
+        if input.len() > MAX_SERIALIZED_BYTES {
+            return Err(TokenizerError::SerializationTooLarge {
+                actual_bytes: input.len(), maximum_bytes: MAX_SERIALIZED_BYTES
+            });
+        }
         let mut cursor = 0usize;
         if take(input, &mut cursor, 8)? != &SERIALIZATION_MAGIC[..] {
             return Err(TokenizerError::InvalidSerialization("bad magic"));
@@ -279,12 +431,17 @@ impl SubwordTokenizer {
         }
 
         let mut tokens = Vec::with_capacity(token_count);
+        let mut unique_tokens = BTreeSet::new();
         for _ in 0..token_count {
             let length = read_u32(input, &mut cursor)? as usize;
             if length > input.len().saturating_sub(cursor) {
                 return Err(TokenizerError::InvalidSerialization("truncated token"));
             }
-            tokens.push(take(input, &mut cursor, length)?.to_vec());
+            let token = take(input, &mut cursor, length)?.to_vec();
+            if !token.is_empty() && !unique_tokens.insert(token.clone()) {
+                return Err(TokenizerError::InvalidSerialization("duplicate token bytes"));
+            }
+            tokens.push(token);
         }
         if tokens[..4].iter().any(|token| !token.is_empty()) {
             return Err(TokenizerError::InvalidSerialization("reserved token layout changed"));
@@ -296,6 +453,7 @@ impl SubwordTokenizer {
         }
 
         let mut merges = Vec::with_capacity(merge_count);
+        let mut unique_pairs = BTreeSet::new();
         for index in 0..merge_count {
             let left = read_u32(input, &mut cursor)?;
             let right = read_u32(input, &mut cursor)?;
@@ -304,6 +462,9 @@ impl SubwordTokenizer {
             if result != expected_result
                 || left as usize >= result as usize
                 || right as usize >= result as usize
+                || tokens[left as usize].is_empty()
+                || tokens[right as usize].is_empty()
+                || !unique_pairs.insert((left, right))
             {
                 return Err(TokenizerError::InvalidSerialization("invalid merge lineage"));
             }
@@ -363,8 +524,9 @@ mod tests {
         let first = SubwordTokenizer::train(&corpus, config).unwrap();
         let second = SubwordTokenizer::train(&corpus, config).unwrap();
         assert_eq!(first, second);
-        assert_eq!(first.to_bytes(), second.to_bytes());
-        let restored = SubwordTokenizer::from_bytes(&first.to_bytes()).unwrap();
+        assert_eq!(first.to_bytes().unwrap(), second.to_bytes().unwrap());
+        let serialized = first.to_bytes().unwrap();
+        let restored = SubwordTokenizer::from_bytes(&serialized).unwrap();
         assert_eq!(restored, first);
         assert_eq!(restored.encode("ሰላም hello"), first.encode("ሰላም hello"));
     }
@@ -400,11 +562,117 @@ mod tests {
     #[test]
     fn malformed_serialization_is_rejected() {
         let tokenizer = trained();
-        let mut bytes = tokenizer.to_bytes();
+        let mut bytes = tokenizer.to_bytes().unwrap();
         bytes[0] = b'X';
         assert!(matches!(
             SubwordTokenizer::from_bytes(&bytes),
             Err(TokenizerError::InvalidSerialization("bad magic"))
         ));
     }
+    #[test]
+    fn hard_training_limits_cannot_be_raised_by_configuration() {
+        let config = TrainingConfig {
+            maximum_training_bytes: DEFAULT_MAX_TRAINING_BYTES + 1,
+            ..TrainingConfig::default()
+        };
+        assert!(matches!(
+            SubwordTokenizer::train(&["x"], config),
+            Err(TokenizerError::TrainingCorpusTooLarge { .. })
+        ));
+        let entries = vec![""; MAX_CORPUS_ENTRIES + 1];
+        assert!(matches!(
+            SubwordTokenizer::train(&entries, TrainingConfig::default()),
+            Err(TokenizerError::TooManyCorpusEntries { .. })
+        ));
+    }
+
+    #[test]
+    fn cumulative_pair_work_budget_is_enforced() {
+        let config = TrainingConfig {
+            target_vocab_size: BASE_VOCAB_SIZE + 8,
+            minimum_pair_frequency: 1,
+            maximum_training_bytes: 128,
+        };
+        assert!(matches!(
+            SubwordTokenizer::train_with_work_limit(&["abcdefghabcdefgh"], config, 2),
+            Err(TokenizerError::PairWorkBudgetExceeded { maximum_work: 2, .. })
+        ));
+    }
+
+    #[test]
+    fn decode_rejects_output_over_hard_limit() {
+        let mut tokens = vec![Vec::new(); BASE_VOCAB_SIZE];
+        for byte in 0..=u8::MAX {
+            tokens[BYTE_TOKEN_OFFSET as usize + byte as usize] = vec![byte];
+        }
+        tokens.push(vec![b'a'; MAX_DECODED_BYTES + 1]);
+        let tokenizer = SubwordTokenizer { tokens, merges: Vec::new() };
+        assert!(matches!(
+            tokenizer.decode(&[BASE_VOCAB_SIZE as u32]),
+            Err(TokenizerError::DecodedOutputTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn deserializer_rejects_duplicate_tokens_and_malformed_merge_lineage() {
+        let tokenizer = trained();
+        let mut duplicate = tokenizer.to_bytes().unwrap();
+        let first_merge_offset = 20 + (BASE_VOCAB_SIZE * 4);
+        if tokenizer.merge_count() > 0 {
+            let length = u32::from_le_bytes(
+                duplicate[first_merge_offset..first_merge_offset + 4].try_into().unwrap()
+            ) as usize;
+            assert!(length > 0);
+            let payload = first_merge_offset + 4;
+            duplicate[payload..payload + length].fill(b'h');
+            assert!(matches!(
+                SubwordTokenizer::from_bytes(&duplicate),
+                Err(TokenizerError::InvalidSerialization("duplicate token bytes"))
+            ));
+        }
+
+        let mut malformed = tokenizer.to_bytes().unwrap();
+        let merge_offset = 20 + tokenizer.tokens.iter().map(|t| 4 + t.len()).sum::<usize>();
+        malformed[merge_offset..merge_offset + 4]
+            .copy_from_slice(&(BASE_VOCAB_SIZE as u32).to_le_bytes());
+        assert!(matches!(
+            SubwordTokenizer::from_bytes(&malformed),
+            Err(TokenizerError::InvalidSerialization("invalid merge lineage"))
+        ));
+    }
+
+    #[test]
+    fn deserializer_rejects_truncation_and_trailing_data() {
+        let bytes = trained().to_bytes().unwrap();
+        assert!(matches!(
+            SubwordTokenizer::from_bytes(&bytes[..bytes.len() - 1]),
+            Err(TokenizerError::InvalidSerialization(_))
+        ));
+        let mut trailing = bytes;
+        trailing.push(0);
+        assert!(matches!(
+            SubwordTokenizer::from_bytes(&trailing),
+            Err(TokenizerError::InvalidSerialization("trailing bytes"))
+        ));
+    }
+
+    #[test]
+    fn manifest_is_deterministic_and_records_provenance_and_digests() {
+        let corpus = ["ሰላም hello", "hello"];
+        let config = TrainingConfig { target_vocab_size: 270, ..TrainingConfig::default() };
+        let (first, manifest_a) = SubwordTokenizer::train_with_manifest(
+            &corpus, config, "curated-test-fixture-v1"
+        ).unwrap();
+        let (second, manifest_b) = SubwordTokenizer::train_with_manifest(
+            &corpus, config, "curated-test-fixture-v1"
+        ).unwrap();
+        assert_eq!(first.to_bytes().unwrap(), second.to_bytes().unwrap());
+        assert_eq!(manifest_a, manifest_b);
+        assert_eq!(manifest_a.schema_id, TOKENIZER_SCHEMA);
+        assert_eq!(manifest_a.corpus_entries, corpus.len());
+        assert_eq!(manifest_a.corpus_sha256.len(), 64);
+        assert_eq!(manifest_a.vocabulary_sha256.len(), 64);
+        assert!(SubwordTokenizer::train_with_manifest(&corpus, config, " ").is_err());
+    }
+
 }
