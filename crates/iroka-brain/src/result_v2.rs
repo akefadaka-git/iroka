@@ -85,10 +85,7 @@ impl AdapterInvocation {
                 }
                 match outcome {
                     AdapterOutcome::Completed => {
-                        if error_code
-                            .as_ref()
-                            .is_some_and(|code| !code.trim().is_empty())
-                        {
+                        if error_code.is_some() {
                             return Err(ResultV2ValidationError::UnexpectedErrorCode);
                         }
                     }
@@ -447,6 +444,22 @@ mod tests {
         assert_eq!(
             envelope.validate(),
             Err(ResultV2ValidationError::AdapterAttributionMismatch)
+        );
+    }
+
+    #[test]
+    fn completed_outcome_rejects_any_error_code_including_empty() {
+        let envelope = ResultEnvelopeV2 {
+            result: base_result(ResultStatus::Completed),
+            adapter_invocation: AdapterInvocation::Invoked {
+                identity: identity(),
+                outcome: AdapterOutcome::Completed,
+                error_code: Some(String::new()),
+            },
+        };
+        assert_eq!(
+            envelope.validate(),
+            Err(ResultV2ValidationError::UnexpectedErrorCode)
         );
     }
 
