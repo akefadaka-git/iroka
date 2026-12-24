@@ -28,6 +28,8 @@ pub const BRAIN_INTEGRATION_BASE_SHA: &str = "5c551a7ab023b05adf98022903cdc0ea86
 const PINNED_CONTRACT_IDS: &[&str] = &[
     "iroka.brain.neural-model-adapter@1.0.0",
     "g01.identity-contract@0.2",
+    "https://iroka.dev/schemas/genes/g01.identity-root/input/1.0.0",
+    "https://iroka.dev/schemas/genes/g01.identity-root/output/1.0.0",
     "g02.owner-governance@1.0.0",
     "g07.delegation-boundary@1.0.0",
     "g11.validator@1.0.0",
