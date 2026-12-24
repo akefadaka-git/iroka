@@ -1479,6 +1479,14 @@ mod publication_interruption_tests {
     use ed25519_dalek::SigningKey;
     use std::collections::HashMap;
 
+    struct TestClock(u64);
+
+    impl G11CheckpointClock for TestClock {
+        fn now_unix_seconds(&self) -> Result<u64, G11CheckpointError> {
+            Ok(self.0)
+        }
+    }
+
     struct PutThenReadFailure(Mutex<HashMap<String, Vec<u8>>>);
 
     impl ExternalCheckpointDestination for PutThenReadFailure {
