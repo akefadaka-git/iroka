@@ -630,6 +630,28 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_nonce_replay_has_exactly_one_winner() {
+        use std::sync::Arc;
+        use std::thread;
+
+        let store = Arc::new(SqliteG11NonceStore::open_in_memory().unwrap());
+        let challenge = issue_g11_nonce(&*store, &Clock(1_800_000_000), &scope()).unwrap();
+        let scope = scope();
+        let workers = (0..2).map(|_| {
+            let store = Arc::clone(&store);
+            let challenge = challenge.clone();
+            let scope = scope.clone();
+            thread::spawn(move || store.consume_once(&challenge, &scope, 1_800_000_001))
+        });
+        let results: Vec<_> = workers.map(|worker| worker.join().unwrap()).collect();
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            results.iter().filter(|result| **result == Err(G11AttestationError::NonceRejected)).count(),
+            1
+        );
+    }
+
+    #[test]
     fn rejects_tampering_revocation_and_stale_trust() {
         let key = SigningKey::from_bytes(&[43u8; 32]);
         let store = SqliteG11NonceStore::open_in_memory().unwrap();
