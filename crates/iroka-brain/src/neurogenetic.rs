@@ -1527,4 +1527,14 @@ mod tests {
             Err(NeurogeneticError::UnverifiedCell)
         );
     }
+    #[test]
+    fn memory_class_serialization_matches_the_three_g05_v1_classes() {
+        assert_eq!(serde_json::to_string(&MemoryClass::Working).unwrap(), r#""working""#);
+        assert_eq!(serde_json::to_string(&MemoryClass::Episodic).unwrap(), r#""episodic""#);
+        assert_eq!(serde_json::to_string(&MemoryClass::Durable).unwrap(), r#""durable""#);
+        for retired in ["semantic", "procedural", "prospective", "autobiographical", "metacognitive"] {
+            assert!(serde_json::from_str::<MemoryClass>(&format!(r#""{retired}""#)).is_err());
+        }
+    }
+
 }
