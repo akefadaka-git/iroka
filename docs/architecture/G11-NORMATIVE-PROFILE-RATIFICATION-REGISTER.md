@@ -1,13 +1,13 @@
 # G11 Normative Profile Ratification Register
 
 **Package:** IROKA-D5.3-G11-PROFILES  
-**Package version:** 0.1.0-draft  
-**Status:** SUBMITTED FOR OWNER REVIEW — NONE OF THE PROFILES IS RATIFIED  
+**Package version:** 0.1.0 (ratified profile package)  
+**Status:** RATIFIED BY EXPLICIT OWNER APPROVAL — implementation authorized  
 **Target branch:** `feat/brain-d5-inga-integration`
 
 ## Governing status
 
-The Owner authorized preparation of proposals and tests. That authorization is not approval of the proposed normative rules. The accepted D1–D4 contracts and existing G11 gene schemas remain unchanged. No production adapter may treat these proposals as ratified until the approval record below is explicitly completed by the authorized authority.
+The Owner explicitly approved Profiles A, B and C as written in this package. This register records that approval against the exact proposal blob identities below. The approved normative content is frozen for implementation; the package metadata status is updated by this ratification record. The accepted D1–D4 contracts and existing G11 gene schemas remain unchanged. No profile amendment is implied.
 
 ## Proposed profiles
 
@@ -17,34 +17,34 @@ The Owner authorized preparation of proposals and tests. That authorization is n
 | B | [Ed25519 attestation, trusted keys and single-use nonces](G11-PROFILE-B-ED25519-ATTESTATION-DRAFT.md) | JCS canonical envelope; Ed25519; domain-separated signature; immutable trust snapshots; 256-bit Kernel nonce; proposed 300-second lifetime; atomic one-time consumption |
 | C | [External audit checkpoints, integrity proofs and recovery](G11-PROFILE-C-EXTERNAL-AUDIT-CHECKPOINT-DRAFT.md) | Independently controlled Ed25519 checkpoint signer; monotonic signed chain-head checkpoints; immutable external storage; lag policy; rollback/fork detection and recovery |
 
-## Ratification decisions requested
+## Ratification decisions — APPROVED AS WRITTEN
 
 ### Profile A
-- [ ] Approve exact-byte digest construction using SHA-256 and the proposed domain prefix/length prefix.
-- [ ] Approve immutable registry/version identity requirements.
-- [ ] Approve dependency snapshot and resolver receipt requirements.
-- [ ] Specify registry authority, trust roots and withdrawal/retention rules.
+- [x] Approve exact-byte digest construction using SHA-256 and the proposed domain prefix/length prefix.
+- [x] Approve immutable registry/version identity requirements.
+- [x] Approve dependency snapshot and resolver receipt requirements.
+- [x] Approve Profile A as written; concrete registry authority/trust-root provisioning and withdrawal/retention parameters remain deployment configuration, not invented here.
 
 ### Profile B
-- [ ] Approve JCS (RFC 8785) canonicalization and exact signing domain.
-- [ ] Approve Ed25519 and unpadded base64url signature encoding.
-- [ ] Approve authoritative attester-key enrollment, rotation, revocation and historical verification policy.
-- [ ] Approve 256-bit Kernel-issued single-use nonces.
-- [ ] Approve or change proposed 300-second nonce lifetime.
-- [ ] Approve atomic nonce consumption, concurrency and retry semantics.
-- [ ] Specify trusted-time and trust-snapshot freshness limits.
+- [x] Approve JCS (RFC 8785) canonicalization and exact signing domain.
+- [x] Approve Ed25519 and unpadded base64url signature encoding.
+- [x] Approve the proposed key lifecycle requirements; authority provisioning and historical-verification configuration remain deployment governance.
+- [x] Approve 256-bit Kernel-issued single-use nonces.
+- [x] Approve the proposed 300-second nonce lifetime.
+- [x] Approve atomic nonce consumption, concurrency and retry semantics.
+- [x] Approve Profile B as written; trusted-time and trust-snapshot freshness limits remain deployment trust configuration.
 
 ### Profile C
-- [ ] Approve Ed25519-signed, domain-separated checkpoint envelope.
-- [ ] Specify independent checkpoint authority and administrative separation.
-- [ ] Specify immutable destination and retention requirements.
-- [ ] Set checkpoint cadence, high-risk triggers and maximum checkpoint lag.
-- [ ] Specify trusted timestamp and monotonic sequence rules.
-- [ ] Approve outage, fail-closed and recovery/fork-resolution behavior.
+- [x] Approve Ed25519-signed, domain-separated checkpoint envelope.
+- [x] Approve the independent checkpoint authority and administrative-separation requirement; concrete authority provisioning remains deployment configuration.
+- [x] Approve immutable destination and retention requirements; concrete destination and retention duration remain deployment configuration.
+- [x] Approve the requirement for explicit cadence, high-risk triggers and maximum lag; numeric operational values remain deployment configuration and are not invented.
+- [x] Approve trusted timestamp and monotonic sequence rules; trusted-time tolerance remains deployment configuration.
+- [x] Approve outage, fail-closed and recovery/fork-resolution requirements; authorized fork-resolution identity remains deployment governance.
 
-## Explicit non-approval choices
+## Deployment configuration still required (does not suspend normative approval)
 
-The following are intentionally left unresolved rather than guessed:
+The following parameters were deliberately left unspecified in the approved profiles. Their values must be provisioned and reviewed before production activation; they do not permit weakening the ratified security requirements:
 - artifact registry operator and immutable identifier grammar;
 - trust-root distribution and revocation authority for G11 attesters/checkpoint signers;
 - trust-snapshot maximum age and trusted clock tolerance;
@@ -54,18 +54,22 @@ The following are intentionally left unresolved rather than guessed:
 
 ## Approval record
 
-- Authorized ratifying authority: **PENDING**
-- Approval reference/minutes/decision ID: **PENDING**
-- Approved profile IDs and versions: **NONE**
-- Conditions or amendments: **PENDING**
-- Approval timestamp (trusted): **PENDING**
-- Ratification status: **NOT RATIFIED**
+- Ratifying authority: **Owner — explicit approval received in this conversation**
+- Approval reference: **Owner instruction: “I approve Profiles A, B and C as written.”**
+- Approval recorded by commit: **PENDING — this commit**
+- Approved profile A source blob: `0a46b0dc0b116b753ba1bac877bc82935342fc00`
+- Approved profile B source blob: `d1b8821c504b891455d805dac3387fc6bf684464`
+- Approved profile C source blob: `2ce1890bd6f6f3955d4a80ea618f376efecd75c2`
+- Approved profile versions: **A 0.1.0; B 0.1.0; C 0.1.0** (the exact 0.1.0-draft proposal contents above, now ratified)
+- Conditions or amendments: **None; approved as written**
+- Approval timestamp: **Recorded by the Git commit timestamp; no separate trusted-time authority is asserted**
+- Ratification status: **RATIFIED — implementation authorized**
 
-A profile becomes ratified only after an explicit approval record identifies the exact profile version and any approved amendments. Silence, preparation authorization, implementation, tests, CI success, or branch commits do not constitute ratification.
+This approval applies to the exact profile contents identified by the source blob digests above. Subsequent normative changes require a new explicit approval. Preparation authorization, implementation, tests, CI success, or branch commits alone do not constitute ratification.
 
 ## Implementation gate
 
-After explicit approval:
+Following this recorded approval:
 1. Freeze the approved profile versions and record their content digests.
 2. Implement adapters and durable stores against those exact versions.
 3. Add executable conformance tests using independent vectors and fault injection.
@@ -75,4 +79,4 @@ After explicit approval:
 
 ## Change and deployment restrictions
 
-This package is documentation and test specification only. It does not change runtime source, activate keys/services, access production data, authorize protected effects, merge a pull request, or deploy anything. D1–D4 remain preserved.
+This ratification authorizes implementation and conformance testing on the existing draft branch only. It does not authorize production key/service activation, production data access, protected effects, merge, deployment, or production activation. D1–D4 remain preserved.
