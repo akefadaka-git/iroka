@@ -46,7 +46,7 @@ const PINNED_CONTRACT_IDS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EmergencyStopUnavailable {}
+pub enum EmergencyStopUnavailable { Unavailable }
 
 /// Must read the live owner-governed emergency-stop coordinator on every call.
 /// An unavailable state is a hard failure; callers must never default to false.
