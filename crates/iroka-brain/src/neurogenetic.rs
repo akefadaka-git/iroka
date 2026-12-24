@@ -288,20 +288,12 @@ fn contains_cycle(cells: &[ComputationalCell], synapses: &[Synapse]) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryClass {
-    /// Information held during the current bounded task.
+    /// Temporary task/session-scoped context.
     Working,
-    /// Event/experience memory, subject to G05 consent.
+    /// Purpose-bound event/interaction memory requiring explicit opt-in.
     Episodic,
-    /// Validated concepts and facts.
-    Semantic,
-    /// Skill and method references.
-    Procedural,
-    /// Approved future-intention references.
-    Prospective,
-    /// Verified IROKA history references.
-    Autobiographical,
-    /// Quality and learning-evaluation references.
-    Metacognitive,
+    /// Explicitly approved persistent memory; G05 remains the sole authority.
+    Durable,
 }
 
 /// A content-free request to a future G05 memory adapter.
@@ -1092,7 +1084,7 @@ mod tests {
     fn rejects_incomplete_memory_proposal() {
         let proposal = MemoryAccessProposal {
             request_id: "request-1".to_owned(),
-            memory_class: MemoryClass::Semantic,
+            memory_class: MemoryClass::Durable,
             opaque_reference: String::new(),
             purpose: "knowledge retrieval".to_owned(),
             g05_authority_receipt_ref: None,

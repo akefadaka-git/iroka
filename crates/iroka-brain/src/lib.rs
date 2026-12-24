@@ -10,6 +10,23 @@
 //! agents, invoke tools, or perform protected effects. Those authorities remain
 //! with their owning Genome domains and a separately verified composition root.
 
+mod inga_adapter;
+mod result_v2;
+
+pub mod neurogenetic;
+
+pub use inga_adapter::{
+    run_with_inga_v2, AdapterCapabilities, AdapterNegotiation, AdapterNegotiationError,
+    AdapterNegotiationRequest, AdapterProvenance, AdapterRequest, AdapterRequestError,
+    AdapterResourceUsage, AdapterResult, NeuralModelAdapter, PinnedIngaAdapter,
+    ValidatedAdapterRequest, CIRCUIT_MANIFEST_BLOB, D1_ADAPTER_ID, D1_CIRCUIT_ID, D1_CONTRACT_ID,
+    D1_CONTRACT_VERSION, INGA_BUILD_DIGEST, INGA_SOURCE_COMMIT,
+};
+pub use result_v2::{
+    AdapterIdentity, AdapterInvocation, AdapterInvocationState, AdapterOutcome, ResultEnvelopeV2,
+    ResultV2ValidationError, RESULT_V2_CONTRACT_VERSION, RESULT_V2_SCHEMA_ID,
+};
+
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::sync::{
@@ -1111,5 +1128,3 @@ mod tests {
     }
 }
 
-/// Bounded neurogenetic contracts for the INGA architecture.
-pub mod neurogenetic;
