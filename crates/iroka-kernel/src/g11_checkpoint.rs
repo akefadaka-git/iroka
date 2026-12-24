@@ -804,10 +804,130 @@ mod tests {
             Ok(1)
         );
         assert_eq!(outbox.pending_count().unwrap(), 0);
+        {
+            let connection = outbox.connection.lock().unwrap();
+            let (state, attempts, outcome): (String, i64, String) = connection
+                .query_row(
+                    "SELECT o.publication_state,o.attempt_count,a.outcome FROM g11_checkpoint_outbox o JOIN g11_checkpoint_attempts a ON a.sequence=o.sequence WHERE o.sequence=1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(state, "published");
+            assert_eq!(attempts, 1);
+            assert_eq!(outcome, "published");
+        }
         assert_eq!(
             outbox.publish_pending(&destination, &trust(&key), &FixedClock(1_800_000_002)),
             Ok(0)
         );
+    }
+
+    struct UncertainDestination;
+
+    impl ExternalCheckpointDestination for UncertainDestination {
+        fn put_immutable(&self, _key: &str, _bytes: &[u8]) -> Result<(), G11CheckpointError> {
+            Err(G11CheckpointError::DestinationUnavailable)
+        }
+
+        fn get(&self, _key: &str) -> Result<Vec<u8>, G11CheckpointError> {
+            Err(G11CheckpointError::DestinationUnavailable)
+        }
+    }
+
+    #[test]
+    fn ambiguous_publication_failure_requires_reconciliation() {
+        let key = SigningKey::from_bytes(&[56u8; 32]);
+        let outbox = SqliteCheckpointOutbox::open_in_memory().unwrap();
+        let cp = checkpoint(&key, 1, 1, 5, ZERO_DIGEST.into(), 1_800_000_001);
+        outbox.queue(&cp).unwrap();
+
+        assert_eq!(
+            outbox.publish_pending(
+                &UncertainDestination,
+                &trust(&key),
+                &FixedClock(1_800_000_002)
+            ),
+            Err(G11CheckpointError::DestinationUnavailable)
+        );
+        assert_eq!(outbox.pending_count().unwrap(), 1);
+
+        let connection = outbox.connection.lock().unwrap();
+        let (state, error_code, outcome): (String, String, String) = connection
+            .query_row(
+                "SELECT o.publication_state,o.last_error_code,a.outcome FROM g11_checkpoint_outbox o JOIN g11_checkpoint_attempts a ON a.sequence=o.sequence WHERE o.sequence=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(state, "reconciliation_required");
+        assert_eq!(error_code, "DESTINATION_PUT_OUTCOME_UNCERTAIN");
+        assert_eq!(outcome, "reconciliation_required");
+    }
+
+    #[test]
+    fn legacy_outbox_migration_preserves_published_marker() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE g11_checkpoint_outbox(
+                   sequence INTEGER PRIMARY KEY,
+                   object_key TEXT NOT NULL UNIQUE,
+                   checkpoint_digest TEXT NOT NULL UNIQUE,
+                   canonical_bytes BLOB NOT NULL,
+                   published INTEGER NOT NULL DEFAULT 0 CHECK(published IN (0,1))
+                 );
+                 INSERT INTO g11_checkpoint_outbox(
+                   sequence,object_key,checkpoint_digest,canonical_bytes,published
+                 ) VALUES(1,'legacy-key','legacy-digest',X'01',1);",
+            )
+            .unwrap();
+
+        let outbox = SqliteCheckpointOutbox::from_connection(connection).unwrap();
+        let connection = outbox.connection.lock().unwrap();
+        let state: String = connection
+            .query_row(
+                "SELECT publication_state FROM g11_checkpoint_outbox WHERE sequence=1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "published");
+    }
+
+    #[test]
+    fn startup_converts_interrupted_publication_to_reconciliation() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE g11_checkpoint_outbox(
+                   sequence INTEGER PRIMARY KEY,
+                   object_key TEXT NOT NULL UNIQUE,
+                   checkpoint_digest TEXT NOT NULL UNIQUE,
+                   canonical_bytes BLOB NOT NULL,
+                   published INTEGER NOT NULL DEFAULT 0 CHECK(published IN (0,1)),
+                   publication_state TEXT NOT NULL DEFAULT 'queued',
+                   attempt_count INTEGER NOT NULL DEFAULT 1,
+                   last_error_code TEXT
+                 );
+                 INSERT INTO g11_checkpoint_outbox(
+                   sequence,object_key,checkpoint_digest,canonical_bytes,published,
+                   publication_state,attempt_count
+                 ) VALUES(1,'key','digest',X'01',0,'publishing',1);",
+            )
+            .unwrap();
+
+        let outbox = SqliteCheckpointOutbox::from_connection(connection).unwrap();
+        let connection = outbox.connection.lock().unwrap();
+        let (state, error_code): (String, String) = connection
+            .query_row(
+                "SELECT publication_state,last_error_code FROM g11_checkpoint_outbox WHERE sequence=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(state, "reconciliation_required");
+        assert_eq!(error_code, "INTERRUPTED_PUBLICATION");
     }
 
     #[test]
