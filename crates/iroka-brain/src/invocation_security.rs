@@ -77,21 +77,21 @@ pub enum D5AuditSinkError {
 
 /// Production audit boundary for D5. Test or volatile sinks must not implement it.
 ///
-/// # Safety
-/// Implementors must provide durable append-only G11 audit, integrity-chain
+/// # Implementation contract
+/// Implementations must provide durable append-only G11 audit, integrity-chain
 /// verification and externally checkpointed state. ensure_integrity must fail
 /// closed if any of those guarantees cannot be established.
-pub unsafe trait D5DurableAuditSink: AuditSink + Send + Sync {
+pub trait D5DurableAuditSink: AuditSink + Send + Sync {
     fn ensure_integrity(&self, time: &TrustedTimeObservation) -> Result<(), D5AuditSinkError>;
 }
 
 /// Must read the live owner-governed emergency-stop coordinator on every call.
 /// An unavailable state is a hard failure; callers must never default to false.
 ///
-/// # Safety
-/// Implementors must report the authoritative live emergency-stop state and
+/// # Implementation contract
+/// Implementations must report the authoritative live emergency-stop state and
 /// return an error whenever that state cannot be established.
-pub unsafe trait EmergencyStopState: Send + Sync {
+pub trait EmergencyStopState: Send + Sync {
     fn is_active(&self) -> Result<bool, EmergencyStopUnavailable>;
 }
 
@@ -265,10 +265,10 @@ pub enum G07DelegationError {
     Unavailable,
 }
 
-/// # Safety
-/// Implementors must enforce the owner-approved G07 proof, chain, attenuation,
+/// # Implementation contract
+/// Implementations must enforce the owner-approved G07 proof, chain, attenuation,
 /// expiry and revocation rules and durably audit each decision before return.
-pub unsafe trait G07DelegationVerifier: Send + Sync {
+pub trait G07DelegationVerifier: Send + Sync {
     /// Exact supported G07 gene contract version.
     fn contract_version(&self) -> &str;
 
@@ -399,10 +399,10 @@ pub enum G11AssuranceError {
     Unavailable,
 }
 
-/// # Safety
-/// Implementors must call the authoritative G11 validator/attester, verify
+/// # Implementation contract
+/// Implementations must call the authoritative G11 validator/attester, verify
 /// the attestation independently, and durably audit both outcomes before return.
-pub unsafe trait G11AssuranceProvider: Send + Sync {
+pub trait G11AssuranceProvider: Send + Sync {
     /// Version of the deployed G11 validator implementation, not its schema.
     fn validator_version(&self) -> &str;
 
@@ -825,7 +825,7 @@ mod tests {
         let input = G11ValidatorInput {
             artifact_ref: "git-blob-sha1:artifact".to_owned(),
             contract_ids: vec!["d1@1.0.0".to_owned()],
-            validator_version: G11_VALIDATOR_VERSION.to_owned(),
+            validator_version: G11_VALIDATOR_SCHEMA_VERSION.to_owned(),
             policy_digest: "sha256:policy".to_owned(),
             provenance: json!({"adapter":"inga"}),
             version_bound_evidence: json!({"d4":"0.1.0"}),
