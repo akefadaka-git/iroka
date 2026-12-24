@@ -616,20 +616,23 @@ mod tests {
     #[test]
     fn deserializer_rejects_duplicate_tokens_and_malformed_merge_lineage() {
         let tokenizer = trained();
-        let mut duplicate = tokenizer.to_bytes().unwrap();
-        let first_merge_offset = 20 + (BASE_VOCAB_SIZE * 4);
-        if tokenizer.merge_count() > 0 {
-            let length = u32::from_le_bytes(
-                duplicate[first_merge_offset..first_merge_offset + 4].try_into().unwrap()
-            ) as usize;
-            assert!(length > 0);
-            let payload = first_merge_offset + 4;
-            duplicate[payload..payload + length].fill(b'h');
-            assert!(matches!(
-                SubwordTokenizer::from_bytes(&duplicate),
-                Err(TokenizerError::InvalidSerialization("duplicate token bytes"))
-            ));
+        let mut duplicate_tokens = vec![Vec::new(); BASE_VOCAB_SIZE];
+        for byte in 0..=u8::MAX {
+            duplicate_tokens[BYTE_TOKEN_OFFSET as usize + byte as usize] = vec![byte];
         }
+        duplicate_tokens.push(vec![b'a']);
+        let duplicate = SubwordTokenizer {
+            tokens: duplicate_tokens,
+            merges: vec![MergeRule {
+                left: BYTE_TOKEN_OFFSET,
+                right: BYTE_TOKEN_OFFSET + 1,
+                result: BASE_VOCAB_SIZE as u32,
+            }],
+        };
+        assert!(matches!(
+            SubwordTokenizer::from_bytes(&duplicate.to_bytes().unwrap()),
+            Err(TokenizerError::InvalidSerialization("duplicate token bytes"))
+        ));
 
         let mut malformed = tokenizer.to_bytes().unwrap();
         let merge_offset = 20 + tokenizer.tokens.iter().map(|t| 4 + t.len()).sum::<usize>();
