@@ -19,9 +19,11 @@ pub enum D5AuditSinkError {
 /// Owner-governed external G11 checkpoint service.
 ///
 /// Implementations must durably anchor the exact sequence and head hash,
-/// verify the signed checkpoint against the G11 trust root, enforce anti-replay
-/// and revocation, and fail closed when trusted time or the checkpoint service
-/// is unavailable. The returned reference must identify the durable checkpoint.
+/// including the empty-chain genesis state (sequence 0 and zero hash); verify
+/// the signed checkpoint against the G11 trust root; enforce monotonicity,
+/// anti-replay and revocation; and fail closed when trusted time or the
+/// checkpoint service is unavailable. Repeated checks for the same head must
+/// be idempotent. The returned reference identifies the durable checkpoint.
 pub trait G11CheckpointVerifier: Send + Sync {
     fn anchor_and_verify(
         &self,
@@ -113,7 +115,9 @@ mod tests {
             if self.fail.load(Ordering::SeqCst) {
                 return Err(D5AuditSinkError::Unavailable);
             }
-            if sequence == 0 || head_hash.iter().all(|byte| *byte == 0) {
+            if (sequence == 0 && head_hash.iter().any(|byte| *byte != 0))
+                || (sequence > 0 && head_hash.iter().all(|byte| *byte == 0))
+            {
                 return Err(D5AuditSinkError::IntegrityFailure);
             }
             Ok(format!("test-checkpoint-{}", sequence))
@@ -161,6 +165,10 @@ mod tests {
             },
         )
         .unwrap();
+        assert_eq!(
+            sink.ensure_integrity(&iroka_kernel::TrustedClock::observe().unwrap()),
+            Ok(())
+        );
         sink.append(&event()).unwrap();
         assert_eq!(
             sink.ensure_integrity(&iroka_kernel::TrustedClock::observe().unwrap()),
