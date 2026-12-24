@@ -285,7 +285,18 @@ fn restart_after_remote_put_before_local_ack_recovers_as_reconciliation_required
     );
     assert_eq!(attempts[0].completed_at, None);
 
-    let remote = record(&cp);
+    let remote_key = outbox_key(&cp);
+    let remote_bytes = destination
+        .objects
+        .lock()
+        .unwrap()
+        .get(&remote_key)
+        .cloned()
+        .expect("successful put must retain the remote object");
+    let remote = ExternalCheckpointRecord {
+        object_key: remote_key,
+        bytes: remote_bytes,
+    };
     let report = recovered
         .reconcile(
             &StaticEnumerator(vec![remote]),
