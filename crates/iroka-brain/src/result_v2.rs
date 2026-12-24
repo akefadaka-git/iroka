@@ -74,6 +74,9 @@ impl AdapterInvocation {
                 if reason_code.trim().is_empty() {
                     return Err(ResultV2ValidationError::MissingPreInvocationReason);
                 }
+                if expected_pre_invocation_status(reason_code).is_none() {
+                    return Err(ResultV2ValidationError::UnknownPreInvocationReason);
+                }
             }
             Self::Invoked {
                 identity,
@@ -85,10 +88,7 @@ impl AdapterInvocation {
                 }
                 match outcome {
                     AdapterOutcome::Completed => {
-                        if error_code
-                            .as_ref()
-                            .is_some_and(|code| !code.trim().is_empty())
-                        {
+                        if error_code.is_some() {
                             return Err(ResultV2ValidationError::UnexpectedErrorCode);
                         }
                     }
@@ -125,21 +125,124 @@ impl ResultEnvelopeV2 {
         }
         self.adapter_invocation.validate()?;
 
-        if let AdapterInvocation::Invoked { outcome, .. } = &self.adapter_invocation {
-            let compatible = match outcome {
-                AdapterOutcome::Completed => true,
-                AdapterOutcome::Rejected | AdapterOutcome::Unsupported => {
-                    self.result.status == ResultStatus::Denied
+        match &self.adapter_invocation {
+            AdapterInvocation::NotInvoked { reason_code } => {
+                let expected = expected_pre_invocation_status(reason_code)
+                    .ok_or(ResultV2ValidationError::UnknownPreInvocationReason)?;
+                if self.result.status != expected {
+                    return Err(ResultV2ValidationError::InvalidPreInvocationStatus);
                 }
-                AdapterOutcome::Failed => self.result.status == ResultStatus::Failed,
-                AdapterOutcome::TimedOut => self.result.status == ResultStatus::TimedOut,
-                AdapterOutcome::Cancelled => self.result.status == ResultStatus::Cancelled,
-            };
-            if !compatible {
-                return Err(ResultV2ValidationError::IncompatibleBrainStatus);
+                if self.result.answer.is_some()
+                    || !self.result.claims.is_empty()
+                    || self.result.resource_usage.input_units != 0
+                    || self.result.resource_usage.output_units != 0
+                    || self.result.resource_usage.elapsed_ms != 0
+                    || self.result.model_attribution.adapter_id != "not-invoked"
+                    || self.result.model_attribution.model_id != "not-invoked"
+                    || self.result.model_attribution.model_version != "not-invoked"
+                {
+                    return Err(ResultV2ValidationError::InvalidPreInvocationPayload);
+                }
+            }
+            AdapterInvocation::Invoked { outcome, .. } => {
+                let compatible = match outcome {
+                    AdapterOutcome::Completed => matches!(
+                        self.result.status,
+                        ResultStatus::Completed
+                            | ResultStatus::Partial
+                            | ResultStatus::Abstained
+                            | ResultStatus::BudgetExhausted
+                    ),
+                    AdapterOutcome::Rejected | AdapterOutcome::Unsupported => {
+                        self.result.status == ResultStatus::Denied
+                    }
+                    AdapterOutcome::Failed => self.result.status == ResultStatus::Failed,
+                    AdapterOutcome::TimedOut => self.result.status == ResultStatus::TimedOut,
+                    AdapterOutcome::Cancelled => self.result.status == ResultStatus::Cancelled,
+                };
+                if !compatible {
+                    return Err(ResultV2ValidationError::IncompatibleBrainStatus);
+                }
             }
         }
+        if self.result.task_id.trim().is_empty() || self.result.correlation_id.trim().is_empty() {
+            return Err(ResultV2ValidationError::TaskCorrelationMismatch);
+        }
         Ok(())
+    }
+
+    /// Validate the envelope against the immutable registration and trusted
+    /// execution context selected before invocation.
+    pub fn validate_against(
+        &self,
+        context: &ResultV2ValidationContext<'_>,
+    ) -> Result<(), ResultV2ValidationError> {
+        self.validate()?;
+        if self.result.task_id != context.task_id
+            || self.result.correlation_id != context.correlation_id
+        {
+            return Err(ResultV2ValidationError::TaskCorrelationMismatch);
+        }
+        if let AdapterInvocation::Invoked { identity, .. } = &self.adapter_invocation {
+            if identity != context.expected_identity {
+                return Err(ResultV2ValidationError::PinnedIdentityMismatch);
+            }
+            if self.result.model_attribution.adapter_id != context.expected_identity.adapter_id
+                || self.result.model_attribution.model_id != context.expected_model_id
+                || self.result.model_attribution.model_version
+                    != context.expected_identity.inga_build_digest
+            {
+                return Err(ResultV2ValidationError::ModelAttributionMismatch);
+            }
+        }
+        let usage = &self.result.resource_usage;
+        if usage.input_units > context.max_input_units
+            || usage.output_units > context.max_output_units
+            || context.max_elapsed_ms.is_some_and(|limit| usage.elapsed_ms > limit)
+        {
+            return Err(ResultV2ValidationError::ResourceLimitExceeded);
+        }
+        Ok(())
+    }
+}
+
+/// Immutable facts against which a produced envelope is checked.
+pub struct ResultV2ValidationContext<'a> {
+    pub expected_identity: &'a AdapterIdentity,
+    pub expected_model_id: &'a str,
+    pub task_id: &'a str,
+    pub correlation_id: &'a str,
+    pub max_input_units: usize,
+    pub max_output_units: usize,
+    pub max_elapsed_ms: Option<u64>,
+}
+
+fn expected_pre_invocation_status(reason_code: &str) -> Option<ResultStatus> {
+    match reason_code {
+        "BRAIN_TASK_VALIDATION_REJECTED"
+        | "BRAIN_PLAN_VALIDATION_REJECTED"
+        | "UNSUPPORTED_ADAPTER_CONTRACT"
+        | "UNSUPPORTED_ADAPTER_MAJOR_VERSION"
+        | "UNSUPPORTED_ADAPTER_CONTRACT_VERSION"
+        | "UNSUPPORTED_REQUEST_SCHEMA"
+        | "MISSING_REQUEST_IDENTIFIER"
+        | "TASK_BINDING_MISMATCH"
+        | "UNSUPPORTED_OR_UNPINNED_CIRCUIT"
+        | "INVALID_INPUT_COUNT"
+        | "DUPLICATE_INPUT"
+        | "UNKNOWN_INPUT_CELL"
+        | "INPUT_OUT_OF_RANGE"
+        | "INPUT_LIMIT_EXCEEDED"
+        | "EXPLICIT_POLICY_DENIAL" => Some(ResultStatus::Denied),
+        "MISSING_REQUIRED_APPROVAL" | "MISSING_REQUIRED_ASSURANCE" | "AUTHORITY_ESCALATION" => {
+            Some(ResultStatus::Abstained)
+        }
+        "CANCELLED_BEFORE_INVOCATION" => Some(ResultStatus::Cancelled),
+        "TIMED_OUT_BEFORE_INVOCATION" => Some(ResultStatus::TimedOut),
+        "REGISTRATION_SERVICE_FAILURE"
+        | "AUTHORITY_SERVICE_FAILURE"
+        | "ASSURANCE_SERVICE_FAILURE" => Some(ResultStatus::Failed),
+        _ => None,
     }
 }
 
@@ -147,10 +250,17 @@ impl ResultEnvelopeV2 {
 pub enum ResultV2ValidationError {
     UnsupportedResultVersion,
     MissingPreInvocationReason,
+    UnknownPreInvocationReason,
+    InvalidPreInvocationStatus,
+    InvalidPreInvocationPayload,
     IncompleteAdapterIdentity,
     MissingAdapterErrorCode,
     UnexpectedErrorCode,
     IncompatibleBrainStatus,
+    TaskCorrelationMismatch,
+    PinnedIdentityMismatch,
+    ModelAttributionMismatch,
+    ResourceLimitExceeded,
 }
 
 #[cfg(test)]
