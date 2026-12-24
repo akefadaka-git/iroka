@@ -296,7 +296,7 @@ mod tests {
         let resolver = FilesystemArtifactResolver::new(&root, "resolver:test", FixedClock).unwrap();
         assert_eq!(
             resolver.resolve(&manifest(b"artifact-bytes"), "trace:1"),
-            Err(ArtifactResolveError::LengthMismatch)
+            Err(ArtifactResolveError::DigestMismatch)
         );
         let mut m = manifest(b"tampered-bytes");
         m.expected_digest = artifact_digest(b"artifact-bytes");
