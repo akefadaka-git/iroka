@@ -36,6 +36,7 @@ mod sealed {
 }
 
 /// Only the checkpointed SQLite adapter can satisfy the D5 audit requirement.
+#[allow(private_bounds)]
 pub trait D5DurableAuditSink: AuditSink + Send + Sync + sealed::Sealed {
     fn ensure_integrity(
         &self,
