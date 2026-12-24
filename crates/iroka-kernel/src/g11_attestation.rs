@@ -555,9 +555,7 @@ mod tests {
 
     #[test]
     fn matches_rfc8032_ed25519_known_answer_vector() {
-        let seed = decode_hex(
-            "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
-        );
+        let seed = decode_hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
         let seed: [u8; 32] = seed.try_into().unwrap();
         let key = SigningKey::from_bytes(&seed);
         let signature = key.sign(b"");
@@ -646,7 +644,10 @@ mod tests {
         let results: Vec<_> = workers.map(|worker| worker.join().unwrap()).collect();
         assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
         assert_eq!(
-            results.iter().filter(|result| **result == Err(G11AttestationError::NonceRejected)).count(),
+            results
+                .iter()
+                .filter(|result| **result == Err(G11AttestationError::NonceRejected))
+                .count(),
             1
         );
     }

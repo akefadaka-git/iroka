@@ -66,19 +66,45 @@ pub struct ArtifactResolutionReceipt {
 }
 
 impl ArtifactResolutionReceipt {
-    pub fn profile_id(&self) -> &str { &self.profile_id }
-    pub fn profile_version(&self) -> &str { &self.profile_version }
-    pub fn registry_authority(&self) -> &str { &self.registry_authority }
-    pub fn artifact_id(&self) -> &str { &self.artifact_id }
-    pub fn immutable_version(&self) -> &str { &self.immutable_version }
-    pub fn media_type(&self) -> &str { &self.media_type }
-    pub fn byte_length(&self) -> u64 { self.byte_length }
-    pub fn computed_digest(&self) -> &str { &self.computed_digest }
-    pub fn dependencies(&self) -> &[PinnedDependency] { &self.dependencies }
-    pub fn provenance_ref(&self) -> &str { &self.provenance_ref }
-    pub fn resolver_identity(&self) -> &str { &self.resolver_identity }
-    pub fn resolved_at_unix_seconds(&self) -> u64 { self.resolved_at_unix_seconds }
-    pub fn correlation_id(&self) -> &str { &self.correlation_id }
+    pub fn profile_id(&self) -> &str {
+        &self.profile_id
+    }
+    pub fn profile_version(&self) -> &str {
+        &self.profile_version
+    }
+    pub fn registry_authority(&self) -> &str {
+        &self.registry_authority
+    }
+    pub fn artifact_id(&self) -> &str {
+        &self.artifact_id
+    }
+    pub fn immutable_version(&self) -> &str {
+        &self.immutable_version
+    }
+    pub fn media_type(&self) -> &str {
+        &self.media_type
+    }
+    pub fn byte_length(&self) -> u64 {
+        self.byte_length
+    }
+    pub fn computed_digest(&self) -> &str {
+        &self.computed_digest
+    }
+    pub fn dependencies(&self) -> &[PinnedDependency] {
+        &self.dependencies
+    }
+    pub fn provenance_ref(&self) -> &str {
+        &self.provenance_ref
+    }
+    pub fn resolver_identity(&self) -> &str {
+        &self.resolver_identity
+    }
+    pub fn resolved_at_unix_seconds(&self) -> u64 {
+        self.resolved_at_unix_seconds
+    }
+    pub fn correlation_id(&self) -> &str {
+        &self.correlation_id
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,8 +114,12 @@ pub struct ResolvedArtifact {
 }
 
 impl ResolvedArtifact {
-    pub fn bytes(&self) -> &[u8] { &self.bytes }
-    pub fn receipt(&self) -> &ArtifactResolutionReceipt { &self.receipt }
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+    pub fn receipt(&self) -> &ArtifactResolutionReceipt {
+        &self.receipt
+    }
 }
 
 pub struct FilesystemArtifactResolver<C> {
@@ -108,8 +138,7 @@ impl<C: G11TrustedClock> FilesystemArtifactResolver<C> {
         resolver_identity: impl Into<String>,
         clock: C,
     ) -> Result<Self, ArtifactResolveError> {
-        let root =
-            fs::canonicalize(root).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
+        let root = fs::canonicalize(root).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
         let metadata =
             fs::symlink_metadata(&root).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
         let registry_authority = registry_authority.into();
@@ -159,8 +188,8 @@ impl<C: G11TrustedClock> FilesystemArtifactResolver<C> {
         validate_dependencies(&manifest.dependencies)?;
 
         let artifact_path = self.trusted_file(&version_root.join("artifact.bin"))?;
-        let mut file = fs::File::open(artifact_path)
-            .map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
+        let mut file =
+            fs::File::open(artifact_path).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
             .map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
@@ -306,8 +335,7 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("iroka-g11-registry-{}-{nonce}", std::process::id()));
         fs::create_dir_all(path.join("artifact-1").join("v1")).unwrap();
-        fs::create_dir_all(path.join("dependencies").join("contract.g11").join("1.0.0"))
-            .unwrap();
+        fs::create_dir_all(path.join("dependencies").join("contract.g11").join("1.0.0")).unwrap();
         path
     }
 
@@ -343,8 +371,7 @@ mod tests {
     }
 
     fn resolver(root: &Path) -> FilesystemArtifactResolver<FixedClock> {
-        FilesystemArtifactResolver::new(root, "registry:test", "resolver:test", FixedClock)
-            .unwrap()
+        FilesystemArtifactResolver::new(root, "registry:test", "resolver:test", FixedClock).unwrap()
     }
 
     #[test]
@@ -410,7 +437,9 @@ mod tests {
             Err(ArtifactResolveError::InvalidReference)
         );
         let mut duplicate = manifest(bytes);
-        duplicate.dependencies.push(duplicate.dependencies[0].clone());
+        duplicate
+            .dependencies
+            .push(duplicate.dependencies[0].clone());
         write_registry(&root, bytes, &duplicate);
         assert_eq!(
             resolver(&root).resolve("artifact-1", "v1", "trace:1"),
