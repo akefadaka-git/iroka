@@ -465,9 +465,15 @@ fn valid_attestation_input(
         && !input.key_ref.trim().is_empty()
         && !input.challenge_nonce.trim().is_empty()
         && input.provenance.is_object()
-        && !input.provenance.as_object().is_some_and(|map| map.is_empty())
+        && !input
+            .provenance
+            .as_object()
+            .is_some_and(|map| map.is_empty())
         && input.version_bound_evidence.is_object()
-        && !input.version_bound_evidence.as_object().is_some_and(|map| map.is_empty())
+        && !input
+            .version_bound_evidence
+            .as_object()
+            .is_some_and(|map| map.is_empty())
 }
 
 fn valid_attestation_output(input: &G11AttestationInput, output: &G11AttestationOutput) -> bool {
@@ -713,9 +719,7 @@ where
         &time,
     ) {
         Ok(input) => input,
-        Err(G11AssuranceError::Rejected) => {
-            return not_invoked(task, "MISSING_REQUIRED_ASSURANCE")
-        }
+        Err(G11AssuranceError::Rejected) => return not_invoked(task, "MISSING_REQUIRED_ASSURANCE"),
         Err(G11AssuranceError::Unavailable) => {
             return not_invoked(task, "ASSURANCE_SERVICE_FAILURE")
         }
@@ -749,9 +753,7 @@ where
     }
     let attestation = match attestation_result {
         Ok(output) => output,
-        Err(G11AssuranceError::Rejected) => {
-            return not_invoked(task, "MISSING_REQUIRED_ASSURANCE")
-        }
+        Err(G11AssuranceError::Rejected) => return not_invoked(task, "MISSING_REQUIRED_ASSURANCE"),
         Err(G11AssuranceError::Unavailable) => {
             return not_invoked(task, "ASSURANCE_SERVICE_FAILURE")
         }
