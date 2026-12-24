@@ -10,7 +10,7 @@
 //! or treated as memory authorization.
 
 use iroka_kernel::{
-    authorize_authenticated_with_owner_approval_at, record_authentication_failure_at, AuditSink,
+    authorize_authenticated_with_owner_approval_at, record_authentication_failure_at,
     CredentialError, DecisionCode, Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy,
     RevocationChecker, RiskLevel, SignedOwnerApproval, TrustedClock, TrustedTimeObservation,
     VerifiedGenesis,
@@ -18,6 +18,7 @@ use iroka_kernel::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::d5_audit::D5DurableAuditSink;
 use crate::{
     inga_adapter::{not_invoked, run_with_inga_v2},
     AdapterRequest, ExecutionControl, PinnedIngaAdapter, ResultEnvelopeV2, TaskEnvelope,
@@ -70,20 +71,6 @@ pub enum EmergencyStopUnavailable {
     Unavailable,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum D5AuditSinkError {
-    Unavailable,
-}
-
-/// Production audit boundary for D5. Test or volatile sinks must not implement it.
-///
-/// # Implementation contract
-/// Implementations must provide durable append-only G11 audit, integrity-chain
-/// verification and externally checkpointed state. ensure_integrity must fail
-/// closed if any of those guarantees cannot be established.
-pub trait D5DurableAuditSink: AuditSink + Send + Sync {
-    fn ensure_integrity(&self, time: &TrustedTimeObservation) -> Result<(), D5AuditSinkError>;
-}
 
 /// Must read the live owner-governed emergency-stop coordinator on every call.
 /// An unavailable state is a hard failure; callers must never default to false.
