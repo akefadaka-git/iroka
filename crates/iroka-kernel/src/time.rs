@@ -32,6 +32,11 @@ impl TrustedTimeObservation {
         self.unix_seconds
     }
 
+    /// True only while this Kernel observation is no more than 30 seconds old.
+    pub fn is_fresh(&self) -> bool {
+        Instant::now().saturating_duration_since(self.monotonic) <= Duration::from_secs(30)
+    }
+
     /// Monotonic elapsed time between two Kernel observations.
     pub fn elapsed_since(&self, earlier: &Self) -> Duration {
         self.monotonic.saturating_duration_since(earlier.monotonic)
@@ -64,6 +69,16 @@ mod tests {
         let second = TrustedClock::observe().unwrap();
         assert!(first.unix_seconds() > 0);
         assert!(second.unix_seconds() > 0);
+        assert!(first.is_fresh());
         assert!(second.elapsed_since(&first) < Duration::from_secs(60));
+    }
+
+    #[test]
+    fn stale_observations_cannot_be_replayed() {
+        let stale = TrustedTimeObservation {
+            unix_seconds: 1,
+            monotonic: Instant::now() - Duration::from_secs(31),
+        };
+        assert!(!stale.is_fresh());
     }
 }
