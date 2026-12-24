@@ -26,6 +26,7 @@ pub enum DecisionReason {
     ApprovalVerificationFailed,
     AuditUnavailable,
     ConstitutionalValidationFailed,
+    TrustedTimeUnavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
