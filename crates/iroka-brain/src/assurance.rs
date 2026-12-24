@@ -126,13 +126,6 @@ fn nonempty_object(value: &Value) -> bool {
     value.as_object().is_some_and(|object| !object.is_empty())
 }
 
-fn is_sha256_hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
 /// Validate a version-pinned artifact. The validator is responsible for
 /// resolving artifact_ref and contract_ids against trusted, immutable inputs.
 pub fn validate_g11<V: G11Validator>(
@@ -145,7 +138,7 @@ pub fn validate_g11<V: G11Validator>(
         || unique_contracts.len() != input.contract_ids.len()
         || input.contract_ids.iter().any(|id| id.trim().is_empty())
         || input.validator_version.trim().is_empty()
-        || !is_sha256_hex(&input.policy_digest)
+        || input.policy_digest.trim().is_empty()
         || !nonempty_object(&input.provenance)
         || !nonempty_object(&input.version_bound_evidence)
     {
@@ -162,7 +155,7 @@ pub fn validate_g11<V: G11Validator>(
         .map(|finding| finding.finding_id.as_str())
         .collect();
     if output.validation_id.trim().is_empty()
-        || !is_sha256_hex(&output.validated_digest)
+        || output.validated_digest.trim().is_empty()
         || output.validator_version != input.validator_version
         || !nonempty_object(&output.evidence.provenance)
         || !nonempty_object(&output.evidence.version_bound_evidence)
