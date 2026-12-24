@@ -46,7 +46,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const TASK_SCHEMA_ID: &str = "iroka.brain.task.v1";
 pub const RESULT_SCHEMA_ID: &str = "iroka.brain.result.v1";
@@ -368,6 +368,13 @@ impl ExecutionControl {
     }
     pub fn cancellation_token(&self) -> CancellationToken {
         self.cancellation.clone()
+    }
+    /// Require a trusted monotonic deadline no farther than max_window away.
+    pub fn deadline_within(&self, max_window: Duration) -> bool {
+        self.deadline.is_some_and(|deadline| {
+            let now = Instant::now();
+            deadline > now && deadline.duration_since(now) <= max_window
+        })
     }
     pub fn stop_reason(&self) -> Option<ExecutionStop> {
         if self.cancellation.is_cancelled() {
