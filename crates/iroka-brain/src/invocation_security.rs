@@ -115,6 +115,10 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
         }
         let identity_event_id = invocation_event_id(task, request, "g01-authentication");
         let authorization_event_id = invocation_event_id(task, request, "g02-authorization");
+        let resource = format!(
+            "adapter:{}@{}/circuit:{}",
+            D1_ADAPTER_ID, D1_CONTRACT_VERSION, D1_CIRCUIT_ID
+        );
         let emergency_stop_active = self
             .emergency_stop
             .is_active()
@@ -133,7 +137,7 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
                     &identity_event_id,
                     &task.correlation_id,
                     BRAIN_ADAPTER_INVOKE_CAPABILITY,
-                    D1_CIRCUIT_ID,
+                    &resource,
                 );
                 if decision.code() == DecisionCode::Escalate {
                     return Err(D5AuthorizationFailure::Decision(DecisionCode::Escalate));
@@ -144,7 +148,7 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
         let authorization_request = iroka_kernel::AuthorizationRequest::new(
             principal.subject(),
             BRAIN_ADAPTER_INVOKE_CAPABILITY,
-            D1_CIRCUIT_ID,
+            &resource,
             RiskLevel::High,
         );
         let decision = authorize_authenticated_with_owner_approval_at(
