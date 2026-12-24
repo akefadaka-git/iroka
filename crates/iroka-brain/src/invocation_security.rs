@@ -1,0 +1,583 @@
+//! D5 fail-closed invocation composition for G01/G02/G07/G11.
+//!
+//! G01 and G02 are executed by the trusted Kernel APIs. G07 and G11 are
+//! explicit required service interfaces; there is no permissive default.
+//! A production composition must bind these interfaces to the owner-governed
+//! G07 delegation and G11 validation/attestation services.
+
+use iroka_kernel::{
+    authorize_authenticated_with_owner_approval_at, AuditSink, CredentialError, DecisionCode,
+    Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy, RevocationChecker, RiskLevel,
+    SignedOwnerApproval, TrustedClock, TrustedTimeObservation, VerifiedGenesis,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::{
+    inga_adapter::{not_invoked, run_with_inga_v2},
+    AdapterRequest, ExecutionControl, PinnedIngaAdapter, ResultEnvelopeV2, TaskEnvelope,
+    CIRCUIT_MANIFEST_BLOB, D1_ADAPTER_ID, D1_CIRCUIT_ID, D1_CONTRACT_ID, D1_CONTRACT_VERSION,
+    INGA_BUILD_DIGEST, INGA_SOURCE_COMMIT, RESULT_V2_CONTRACT_VERSION, RESULT_V2_SCHEMA_ID,
+};
+
+pub const BRAIN_ADAPTER_INVOKE_CAPABILITY: &str = "brain.neural_adapter.invoke";
+pub const G11_VALIDATOR_VERSION: &str = "1.0.0";
+pub const D4_INTEGRATION_SPEC_VERSION: &str = "0.1.0";
+pub const BRAIN_INTEGRATION_BASE_SHA: &str = "5c551a7ab023b05adf98022903cdc0ea8640ae02";
+
+const PINNED_CONTRACT_IDS: &[&str] = &[
+    "iroka.brain.neural-model-adapter@1.0.0",
+    "g01.identity-contract@0.2",
+    "g02.owner-governance@1.0.0",
+    "g07.delegation-boundary@1.0.0",
+    "g11.validator@1.0.0",
+    "g11.attestation@1.0.0",
+    "iroka.brain.result.v2@2.0",
+    "https://iroka.dev/schemas/genes/g02.owner-governance/input/1.0.0",
+    "https://iroka.dev/schemas/genes/g02.owner-governance/output/1.0.0",
+    "https://iroka.dev/schemas/genes/g07.delegation-boundary/input/1.0.0",
+    "https://iroka.dev/schemas/genes/g07.delegation-boundary/output/1.0.0",
+    "https://iroka.dev/schemas/genes/g11.validator/input/1.0.0",
+    "https://iroka.dev/schemas/genes/g11.validator/output/1.0.0",
+    "https://iroka.dev/schemas/genes/g11.attestation/input/1.0.0",
+    "https://iroka.dev/schemas/genes/g11.attestation/output/1.0.0",
+];
+
+/// Trusted G01/G02 composition. The policy, emergency-stop state, genesis,
+/// trust verifier, Owner verifier and audit sink must be loaded by the trusted
+/// application composition root, never from a request.
+pub struct KernelD5Authority<'a, R, S> {
+    credential_verifier: &'a Ed25519CredentialVerifier<R>,
+    owner_approval_verifier: &'a OwnerApprovalVerifier,
+    genesis: &'a VerifiedGenesis,
+    audit_sink: &'a S,
+    policy: &'a Policy,
+    expected_audience: &'a str,
+    emergency_stop_active: bool,
+}
+
+impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        credential_verifier: &'a Ed25519CredentialVerifier<R>,
+        owner_approval_verifier: &'a OwnerApprovalVerifier,
+        genesis: &'a VerifiedGenesis,
+        audit_sink: &'a S,
+        policy: &'a Policy,
+        expected_audience: &'a str,
+        emergency_stop_active: bool,
+    ) -> Self {
+        Self {
+            credential_verifier,
+            owner_approval_verifier,
+            genesis,
+            audit_sink,
+            policy,
+            expected_audience,
+            emergency_stop_active,
+        }
+    }
+
+    fn authorize(
+        &self,
+        compact_credential: &str,
+        approval: Option<&SignedOwnerApproval>,
+        time: &TrustedTimeObservation,
+        task: &TaskEnvelope,
+        request: &AdapterRequest,
+    ) -> Result<String, D5AuthorizationFailure> {
+        let principal = self
+            .credential_verifier
+            .authenticate_at(compact_credential, self.expected_audience, time)
+            .map_err(D5AuthorizationFailure::Credential)?;
+        let authorization_request = iroka_kernel::AuthorizationRequest::new(
+            principal.subject(),
+            BRAIN_ADAPTER_INVOKE_CAPABILITY,
+            D1_CIRCUIT_ID,
+            RiskLevel::High,
+        );
+        let event_id = format!(
+            "brain-inga-invocation:{}:{}",
+            task.task_id, request.request_id
+        );
+        let decision = authorize_authenticated_with_owner_approval_at(
+            &authorization_request,
+            &principal,
+            self.genesis,
+            approval,
+            self.owner_approval_verifier,
+            self.audit_sink,
+            self.policy,
+            time,
+            self.emergency_stop_active,
+            &event_id,
+            &task.correlation_id,
+        );
+        match decision.code() {
+            DecisionCode::Allow => Ok(principal.subject().to_owned()),
+            code => Err(D5AuthorizationFailure::Decision(code)),
+        }
+    }
+
+    fn policy_digest(&self) -> Result<String, iroka_kernel::PolicyDigestError> {
+        self.policy.digest()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum D5AuthorizationFailure {
+    Credential(CredentialError),
+    Decision(DecisionCode),
+}
+
+fn authorization_failure_reason(error: D5AuthorizationFailure) -> &'static str {
+    match error {
+        D5AuthorizationFailure::Credential(CredentialError::RevocationUnavailable) => {
+            "AUTHORITY_SERVICE_FAILURE"
+        }
+        D5AuthorizationFailure::Credential(_) => "G01_IDENTITY_REJECTED",
+        D5AuthorizationFailure::Decision(DecisionCode::Deny) => "EXPLICIT_POLICY_DENIAL",
+        D5AuthorizationFailure::Decision(DecisionCode::RequireApproval) => {
+            "MISSING_REQUIRED_APPROVAL"
+        }
+        D5AuthorizationFailure::Decision(DecisionCode::Escalate) => "AUTHORITY_ESCALATION",
+        D5AuthorizationFailure::Decision(DecisionCode::Allow) => "AUTHORITY_SERVICE_FAILURE",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct G07DelegationInput {
+    pub delegator_id: String,
+    pub delegate_id: String,
+    pub capability_subset: Vec<String>,
+    pub expires_at: String,
+    pub delegation_proof: String,
+    pub provenance: Value,
+    pub version_bound_evidence: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct G07DelegationOutput {
+    pub delegation_id: String,
+    pub accepted: bool,
+    pub effective_capabilities: Vec<String>,
+    pub expiry: String,
+    pub chain_digest: String,
+    pub evidence: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum G07DelegationError {
+    Rejected,
+    Unavailable,
+}
+
+pub trait G07DelegationVerifier: Send + Sync {
+    /// Must validate the exact G07 v1.0.0 input, current delegator authority,
+    /// proof chain, capability attenuation, revocation and expiry using time.
+    fn verify(
+        &self,
+        input: &G07DelegationInput,
+        time: &TrustedTimeObservation,
+    ) -> Result<G07DelegationOutput, G07DelegationError>;
+}
+
+fn valid_delegation(
+    input: &G07DelegationInput,
+    output: &G07DelegationOutput,
+    authenticated_delegate: &str,
+) -> bool {
+    input.delegate_id == authenticated_delegate
+        && input
+            .capability_subset
+            .iter()
+            .any(|capability| capability == BRAIN_ADAPTER_INVOKE_CAPABILITY)
+        && output.accepted
+        && !output.delegation_id.trim().is_empty()
+        && !output.expiry.trim().is_empty()
+        && !output.chain_digest.trim().is_empty()
+        && output
+            .effective_capabilities
+            .iter()
+            .all(|capability| input.capability_subset.contains(capability))
+        && output
+            .effective_capabilities
+            .iter()
+            .any(|capability| capability == BRAIN_ADAPTER_INVOKE_CAPABILITY)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct G11ValidatorInput {
+    pub artifact_ref: String,
+    pub contract_ids: Vec<String>,
+    pub validator_version: String,
+    pub policy_digest: String,
+    pub provenance: Value,
+    pub version_bound_evidence: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct G11ValidatorOutput {
+    pub validation_id: String,
+    pub valid: bool,
+    pub findings: Vec<Value>,
+    pub validated_digest: String,
+    pub validator_version: String,
+    pub evidence: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct G11AttestationInput {
+    pub subject_digest: String,
+    pub validation_ref: String,
+    pub attester_id: String,
+    pub key_ref: String,
+    pub challenge_nonce: String,
+    pub provenance: Value,
+    pub version_bound_evidence: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum G11VerificationStatus {
+    Valid,
+    Invalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct G11AttestationOutput {
+    pub attestation_id: String,
+    pub subject_digest: String,
+    pub attester_id: String,
+    pub signature: String,
+    pub issued_at: String,
+    pub verification_status: G11VerificationStatus,
+    pub evidence: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum G11AssuranceError {
+    Rejected,
+    Unavailable,
+}
+
+pub trait G11AssuranceProvider: Send + Sync {
+    /// Execute the G11 validator gene against the exact artifact and contract pins.
+    fn validate(
+        &self,
+        input: &G11ValidatorInput,
+        time: &TrustedTimeObservation,
+    ) -> Result<G11ValidatorOutput, G11AssuranceError>;
+
+    /// Create the schema-bound attestation request with a configured attester,
+    /// key reference and fresh challenge nonce. Caller data cannot choose keys.
+    fn prepare_attestation(
+        &self,
+        subject_digest: &str,
+        validation_ref: &str,
+        provenance: &Value,
+        version_bound_evidence: &Value,
+        time: &TrustedTimeObservation,
+    ) -> Result<G11AttestationInput, G11AssuranceError>;
+
+    /// Sign and independently verify the G11 attestation through the G11 owner.
+    fn attest(
+        &self,
+        input: &G11AttestationInput,
+        time: &TrustedTimeObservation,
+    ) -> Result<G11AttestationOutput, G11AssuranceError>;
+}
+
+fn valid_validator_output(input: &G11ValidatorInput, output: &G11ValidatorOutput) -> bool {
+    output.valid
+        && output.findings.is_empty()
+        && !output.validation_id.trim().is_empty()
+        && output.validated_digest == input.artifact_ref
+        && output.validator_version == input.validator_version
+}
+
+fn valid_attestation_input(
+    input: &G11AttestationInput,
+    subject_digest: &str,
+    validation_ref: &str,
+) -> bool {
+    input.subject_digest == subject_digest
+        && input.validation_ref == validation_ref
+        && !input.attester_id.trim().is_empty()
+        && !input.key_ref.trim().is_empty()
+        && !input.challenge_nonce.trim().is_empty()
+        && input.provenance.is_object()
+        && input.version_bound_evidence.is_object()
+}
+
+fn valid_attestation_output(
+    input: &G11AttestationInput,
+    output: &G11AttestationOutput,
+) -> bool {
+    !output.attestation_id.trim().is_empty()
+        && output.subject_digest == input.subject_digest
+        && output.attester_id == input.attester_id
+        && !output.signature.trim().is_empty()
+        && !output.issued_at.trim().is_empty()
+        && output.verification_status == G11VerificationStatus::Valid
+}
+
+/// Execute the D1 adapter only after G01, G02, optional G07, and mandatory G11
+/// gates have succeeded. One Kernel-issued time observation is reused throughout.
+#[allow(clippy::too_many_arguments)]
+pub fn run_with_inga_v2_authorized<R, S, D, A>(
+    task: &TaskEnvelope,
+    request: &AdapterRequest,
+    adapter: &PinnedIngaAdapter,
+    control: &ExecutionControl,
+    compact_credential: &str,
+    owner_approval: Option<&SignedOwnerApproval>,
+    delegation: Option<&G07DelegationInput>,
+    authority: &KernelD5Authority<'_, R, S>,
+    delegation_verifier: &D,
+    assurance_provider: &A,
+) -> ResultEnvelopeV2
+where
+    R: RevocationChecker,
+    S: AuditSink,
+    D: G07DelegationVerifier,
+    A: G11AssuranceProvider,
+{
+    if control.stop_reason().is_some() {
+        return run_with_inga_v2(task, request, adapter, control);
+    }
+
+    let time = match TrustedClock::observe() {
+        Ok(time) => time,
+        Err(_) => return not_invoked(task, "AUTHORITY_SERVICE_FAILURE"),
+    };
+
+    let authenticated_subject = match authority.authorize(
+        compact_credential,
+        owner_approval,
+        &time,
+        task,
+        request,
+    ) {
+        Ok(subject) => subject,
+        Err(error) => return not_invoked(task, authorization_failure_reason(error)),
+    };
+
+    if let Some(delegation_input) = delegation {
+        if !delegation_input.provenance.is_object()
+            || !delegation_input.version_bound_evidence.is_object()
+            || delegation_input.delegation_proof.trim().is_empty()
+            || delegation_input.expires_at.trim().is_empty()
+        {
+            return not_invoked(task, "DELEGATION_REJECTED");
+        }
+        let delegation_output = match delegation_verifier.verify(delegation_input, &time) {
+            Ok(output) => output,
+            Err(G07DelegationError::Rejected) => {
+                return not_invoked(task, "DELEGATION_REJECTED")
+            }
+            Err(G07DelegationError::Unavailable) => {
+                return not_invoked(task, "AUTHORITY_SERVICE_FAILURE")
+            }
+        };
+        if !valid_delegation(delegation_input, &delegation_output, &authenticated_subject) {
+            return not_invoked(task, "DELEGATION_REJECTED");
+        }
+    }
+
+    let provenance = adapter.provenance();
+    if provenance.adapter_id != D1_ADAPTER_ID
+        || provenance.contract_id != D1_CONTRACT_ID
+        || provenance.contract_version != D1_CONTRACT_VERSION
+        || provenance.inga_source_commit != INGA_SOURCE_COMMIT
+        || provenance.inga_build_digest != INGA_BUILD_DIGEST
+        || provenance.circuit_id != D1_CIRCUIT_ID
+        || provenance.circuit_manifest_digest != CIRCUIT_MANIFEST_BLOB
+    {
+        return not_invoked(task, "REGISTRATION_SERVICE_FAILURE");
+    }
+
+    let policy_digest = match authority.policy_digest() {
+        Ok(digest) => digest,
+        Err(_) => return not_invoked(task, "ASSURANCE_SERVICE_FAILURE"),
+    };
+    let provenance_value = json!({
+        "repository": "akefadaka-git/iroka",
+        "adapter_id": provenance.adapter_id,
+        "adapter_contract_id": provenance.contract_id,
+        "adapter_contract_version": provenance.contract_version,
+        "inga_source_commit": provenance.inga_source_commit,
+        "inga_build_digest": provenance.inga_build_digest,
+        "circuit_id": provenance.circuit_id,
+        "circuit_manifest_digest": provenance.circuit_manifest_digest
+    });
+    let version_bound_evidence = json!({
+        "d1_contract_id": D1_CONTRACT_ID,
+        "d1_contract_version": D1_CONTRACT_VERSION,
+        "d4_integration_spec_version": D4_INTEGRATION_SPEC_VERSION,
+        "brain_base_sha": BRAIN_INTEGRATION_BASE_SHA,
+        "inga_source_commit": INGA_SOURCE_COMMIT,
+        "inga_build_digest": INGA_BUILD_DIGEST,
+        "circuit_manifest_digest": CIRCUIT_MANIFEST_BLOB,
+        "result_v2_schema_id": RESULT_V2_SCHEMA_ID,
+        "result_v2_contract_version": RESULT_V2_CONTRACT_VERSION,
+        "policy_digest": policy_digest
+    });
+    let validator_input = G11ValidatorInput {
+        artifact_ref: INGA_BUILD_DIGEST.to_owned(),
+        contract_ids: PINNED_CONTRACT_IDS.iter().map(|id| (*id).to_owned()).collect(),
+        validator_version: G11_VALIDATOR_VERSION.to_owned(),
+        policy_digest,
+        provenance: provenance_value.clone(),
+        version_bound_evidence: version_bound_evidence.clone(),
+    };
+    let validation = match assurance_provider.validate(&validator_input, &time) {
+        Ok(output) => output,
+        Err(G11AssuranceError::Rejected) => {
+            return not_invoked(task, "MISSING_REQUIRED_ASSURANCE")
+        }
+        Err(G11AssuranceError::Unavailable) => {
+            return not_invoked(task, "ASSURANCE_SERVICE_FAILURE")
+        }
+    };
+    if !valid_validator_output(&validator_input, &validation) {
+        return not_invoked(task, "MISSING_REQUIRED_ASSURANCE");
+    }
+
+    let attestation_input = match assurance_provider.prepare_attestation(
+        &validation.validated_digest,
+        &validation.validation_id,
+        &provenance_value,
+        &version_bound_evidence,
+        &time,
+    ) {
+        Ok(input) => input,
+        Err(G11AssuranceError::Rejected) => {
+            return not_invoked(task, "MISSING_REQUIRED_ASSURANCE")
+        }
+        Err(G11AssuranceError::Unavailable) => {
+            return not_invoked(task, "ASSURANCE_SERVICE_FAILURE")
+        }
+    };
+    if !valid_attestation_input(
+        &attestation_input,
+        &validation.validated_digest,
+        &validation.validation_id,
+    ) {
+        return not_invoked(task, "MISSING_REQUIRED_ASSURANCE");
+    }
+    let attestation = match assurance_provider.attest(&attestation_input, &time) {
+        Ok(output) => output,
+        Err(G11AssuranceError::Rejected) => {
+            return not_invoked(task, "MISSING_REQUIRED_ASSURANCE")
+        }
+        Err(G11AssuranceError::Unavailable) => {
+            return not_invoked(task, "ASSURANCE_SERVICE_FAILURE")
+        }
+    };
+    if !valid_attestation_output(&attestation_input, &attestation) {
+        return not_invoked(task, "MISSING_REQUIRED_ASSURANCE");
+    }
+
+    run_with_inga_v2(task, request, adapter, control)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn delegation_input() -> G07DelegationInput {
+        G07DelegationInput {
+            delegator_id: "principal:owner".to_owned(),
+            delegate_id: "principal:delegate".to_owned(),
+            capability_subset: vec![BRAIN_ADAPTER_INVOKE_CAPABILITY.to_owned()],
+            expires_at: "2030-01-01T00:00:00Z".to_owned(),
+            delegation_proof: "signed-proof".to_owned(),
+            provenance: json!({"source":"g07"}),
+            version_bound_evidence: json!({"schema":"g07.v1"}),
+        }
+    }
+
+    fn delegation_output() -> G07DelegationOutput {
+        G07DelegationOutput {
+            delegation_id: "delegation:1".to_owned(),
+            accepted: true,
+            effective_capabilities: vec![BRAIN_ADAPTER_INVOKE_CAPABILITY.to_owned()],
+            expiry: "2030-01-01T00:00:00Z".to_owned(),
+            chain_digest: "sha256:chain".to_owned(),
+            evidence: json!({"verified":true}),
+        }
+    }
+
+    #[test]
+    fn g07_result_must_bind_delegate_and_attenuate_capabilities() {
+        let input = delegation_input();
+        let output = delegation_output();
+        assert!(valid_delegation(&input, &output, "principal:delegate"));
+        assert!(!valid_delegation(&input, &output, "principal:other"));
+        let mut overbroad = output.clone();
+        overbroad.effective_capabilities.push("admin.root".to_owned());
+        assert!(!valid_delegation(&input, &overbroad, "principal:delegate"));
+    }
+
+    #[test]
+    fn g11_validator_result_must_match_exact_artifact_and_contract_version() {
+        let input = G11ValidatorInput {
+            artifact_ref: "git-blob-sha1:artifact".to_owned(),
+            contract_ids: vec!["d1@1.0.0".to_owned()],
+            validator_version: G11_VALIDATOR_VERSION.to_owned(),
+            policy_digest: "sha256:policy".to_owned(),
+            provenance: json!({"adapter":"inga"}),
+            version_bound_evidence: json!({"d4":"0.1.0"}),
+        };
+        let output = G11ValidatorOutput {
+            validation_id: "validation:1".to_owned(),
+            valid: true,
+            findings: Vec::new(),
+            validated_digest: input.artifact_ref.clone(),
+            validator_version: input.validator_version.clone(),
+            evidence: json!({"checked":true}),
+        };
+        assert!(valid_validator_output(&input, &output));
+        let mut substituted = output;
+        substituted.validated_digest = "git-blob-sha1:other".to_owned();
+        assert!(!valid_validator_output(&input, &substituted));
+    }
+
+    #[test]
+    fn g11_attestation_must_bind_validated_subject_and_verification() {
+        let input = G11AttestationInput {
+            subject_digest: "git-blob-sha1:artifact".to_owned(),
+            validation_ref: "validation:1".to_owned(),
+            attester_id: "g11-attester".to_owned(),
+            key_ref: "key:g11".to_owned(),
+            challenge_nonce: "nonce:1".to_owned(),
+            provenance: json!({"source":"g11"}),
+            version_bound_evidence: json!({"schema":"g11.v1"}),
+        };
+        let output = G11AttestationOutput {
+            attestation_id: "attestation:1".to_owned(),
+            subject_digest: input.subject_digest.clone(),
+            attester_id: input.attester_id.clone(),
+            signature: "opaque-signature".to_owned(),
+            issued_at: "2026-12-24T00:00:00Z".to_owned(),
+            verification_status: G11VerificationStatus::Valid,
+            evidence: json!({"verified":true}),
+        };
+        assert!(valid_attestation_input(
+            &input,
+            "git-blob-sha1:artifact",
+            "validation:1"
+        ));
+        assert!(valid_attestation_output(&input, &output));
+        let mut invalid = output;
+        invalid.verification_status = G11VerificationStatus::Invalid;
+        assert!(!valid_attestation_output(&input, &invalid));
+    }
+}
