@@ -298,6 +298,13 @@ pub fn authorize_authenticated_with_owner_approval_at<S: AuditSink>(
     event_id: &str,
     correlation_id: &str,
 ) -> Decision {
+    if !time.is_fresh() {
+        return Decision::new(
+            DecisionCode::Escalate,
+            DecisionReason::TrustedTimeUnavailable,
+            policy.version(),
+        );
+    }
     authorize_authenticated_with_owner_approval(
         request,
         principal,
@@ -325,6 +332,13 @@ pub fn record_authentication_failure_at<S: AuditSink>(
     capability: &str,
     resource: &str,
 ) -> Decision {
+    if !time.is_fresh() {
+        return Decision::new(
+            DecisionCode::Escalate,
+            DecisionReason::TrustedTimeUnavailable,
+            policy.version(),
+        );
+    }
     let decision = Decision::new(
         DecisionCode::Deny,
         DecisionReason::IdentityVerificationFailed,
