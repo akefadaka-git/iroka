@@ -51,7 +51,7 @@ pub use owner_approval::{
 pub use policy::{Policy, RiskLevel};
 pub use request::AuthorizationRequest;
 pub use security_store::{SecurityStoreError, SqliteSecurityStore};
-pub use service::authorize_authenticated_with_owner_approval;
+pub use service::{authorize_authenticated_with_owner_approval, authorize_authenticated_with_owner_approval_at};
 pub use time::{TrustedClock, TrustedTimeError, TrustedTimeObservation};
 #[cfg(test)]
 pub(crate) use service::{authorize, authorize_authenticated};
