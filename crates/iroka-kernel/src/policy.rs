@@ -46,7 +46,10 @@ impl Policy {
         let canonical =
             serde_jcs::to_vec(self).map_err(|_| PolicyDigestError::CanonicalizationFailed)?;
         let digest = Sha256::digest(canonical);
-        let hex = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let hex = digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         Ok(format!("sha256:{hex}"))
     }
 
