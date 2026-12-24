@@ -11,9 +11,8 @@ use crate::neurogenetic::{
 use crate::{
     critique, validate_plan, AdapterInvocation, AdapterOutcome, Answer, CriticRecommendation,
     ExecutionControl, ModelAttribution, ModelOutput, ResourceUsage, ResultEnvelope,
-    ResultEnvelopeV2, ResultStatus, TaskEnvelope, TerminationReason, Verification,
-    VerificationStatus, ResultV2ValidationContext, RESULT_V2_CONTRACT_VERSION,
-    RESULT_V2_SCHEMA_ID,
+    ResultEnvelopeV2, ResultStatus, ResultV2ValidationContext, TaskEnvelope, TerminationReason,
+    Verification, VerificationStatus, RESULT_V2_CONTRACT_VERSION, RESULT_V2_SCHEMA_ID,
 };
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -471,9 +470,7 @@ fn base_result(task: &TaskEnvelope, details: ResultDetails) -> ResultEnvelope {
 
 fn not_invoked(task: &TaskEnvelope, reason_code: &str) -> ResultEnvelopeV2 {
     let (status, termination) = match reason_code {
-        "CANCELLED_BEFORE_INVOCATION" => {
-            (ResultStatus::Cancelled, TerminationReason::Cancellation)
-        }
+        "CANCELLED_BEFORE_INVOCATION" => (ResultStatus::Cancelled, TerminationReason::Cancellation)
         "TIMED_OUT_BEFORE_INVOCATION" => (ResultStatus::TimedOut, TerminationReason::Timeout),
         "MISSING_REQUIRED_APPROVAL" | "MISSING_REQUIRED_ASSURANCE" | "AUTHORITY_ESCALATION" => {
             (ResultStatus::Abstained, TerminationReason::Abstention)
@@ -707,17 +704,19 @@ pub(crate) fn run_with_inga_v2(
                 envelope.result.status = ResultStatus::BudgetExhausted;
                 envelope.result.answer = None;
                 envelope.result.termination = TerminationReason::Budget;
-                envelope.result.unresolved_questions.push(
-                    "RESULT_V2_RESOURCE_LIMIT_EXCEEDED".to_owned(),
-                );
+                envelope
+                    .result
+                    .unresolved_questions
+                    .push("RESULT_V2_RESOURCE_LIMIT_EXCEEDED".to_owned());
             }
             _ => {
                 envelope.result.status = ResultStatus::Failed;
                 envelope.result.answer = None;
                 envelope.result.termination = TerminationReason::ProviderError;
-                envelope.result.unresolved_questions.push(
-                    "RESULT_V2_VALIDATION_FAILED".to_owned(),
-                );
+                envelope
+                    .result
+                    .unresolved_questions
+                    .push("RESULT_V2_VALIDATION_FAILED".to_owned());
                 if let AdapterInvocation::Invoked {
                     outcome,
                     error_code,
