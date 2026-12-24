@@ -1823,4 +1823,47 @@ mod publication_interruption_tests {
         assert_eq!(outbox.pending_count().unwrap(), 1);
         assert_reconciliation_required(&outbox, "DESTINATION_READBACK_MISMATCH");
     }
+    #[test]
+    fn reconciliation_distinguishes_local_corruption_from_stale_trust() {
+        let key = SigningKey::from_bytes(&[84u8; 32]);
+        let checkpoint = test_checkpoint(
+            &key,
+            1,
+            1,
+            4,
+            ZERO_DIGEST.into(),
+            1_800_000_001,
+        );
+        let valid_local = local_record(&checkpoint);
+        let corrupt_local = vec![(
+            1,
+            valid_local.1.clone(),
+            b"not-canonical-checkpoint-json".to_vec(),
+        )];
+        let corrupt_report = reconcile_checkpoint_records(
+            &corrupt_local,
+            &[],
+            &test_trust(&key),
+            1_800_000_003,
+        );
+        assert!(corrupt_report.findings.iter().any(|finding| matches!(
+            finding,
+            G11CheckpointReconciliationFinding::LocalInvalidRecord { sequence: 1 }
+        )));
+
+        let stale_report = reconcile_checkpoint_records(
+            &[valid_local],
+            &[],
+            &test_trust(&key),
+            1_800_000_700,
+        );
+        assert!(stale_report.findings.iter().any(|finding| matches!(
+            finding,
+            G11CheckpointReconciliationFinding::LocalTrustFailure {
+                sequence: 1,
+                error: G11CheckpointError::StaleTrustSnapshot,
+            }
+        )));
+    }
+
 }
