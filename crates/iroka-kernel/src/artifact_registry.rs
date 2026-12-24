@@ -1,8 +1,7 @@
 //! Ratified G11 Profile A artifact resolution and exact-byte digest binding.
 //!
-//! Registry root provisioning is an explicit trust decision. This adapter
-//! accepts only immutable artifact IDs/versions and independently hashes bytes
-//! read from the registry object path. Callers cannot provide a trusted digest.
+//! The manifest is read from the provisioned registry root; callers provide
+//! only an immutable artifact ID/version and cannot choose its expected digest.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -74,69 +73,73 @@ pub struct ResolvedArtifact {
 
 pub struct FilesystemArtifactResolver<C> {
     root: PathBuf,
+    registry_authority: String,
     resolver_identity: String,
     clock: C,
 }
 
 impl<C: G11TrustedClock> FilesystemArtifactResolver<C> {
-    /// The root is the provisioned registry trust boundary. It must be a real
-    /// directory; artifact objects are stored at <root>/<id>/<version>/artifact.bin.
+    /// The registry root and authority are provisioned trust configuration.
+    /// Each immutable version contains manifest.json and artifact.bin.
     pub fn new(
         root: impl AsRef<Path>,
+        registry_authority: impl Into<String>,
         resolver_identity: impl Into<String>,
         clock: C,
     ) -> Result<Self, ArtifactResolveError> {
-        let root = fs::canonicalize(root).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
+        let root =
+            fs::canonicalize(root).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
         let metadata =
             fs::symlink_metadata(&root).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(ArtifactResolveError::RegistryUnavailable);
-        }
-        let identity = resolver_identity.into();
-        if identity.trim().is_empty() {
+        let registry_authority = registry_authority.into();
+        let resolver_identity = resolver_identity.into();
+        if metadata.file_type().is_symlink()
+            || !metadata.is_dir()
+            || registry_authority.trim().is_empty()
+            || resolver_identity.trim().is_empty()
+        {
             return Err(ArtifactResolveError::RegistryUnavailable);
         }
         Ok(Self {
             root,
-            resolver_identity: identity,
+            registry_authority,
+            resolver_identity,
             clock,
         })
     }
 
     pub fn resolve(
         &self,
-        manifest: &ArtifactManifest,
+        artifact_id: &str,
+        immutable_version: &str,
         correlation_id: &str,
     ) -> Result<ResolvedArtifact, ArtifactResolveError> {
-        if manifest.registry_authority.trim().is_empty()
+        if !safe_segment(artifact_id)
+            || !safe_segment(immutable_version)
+            || correlation_id.trim().is_empty()
+        {
+            return Err(ArtifactResolveError::InvalidReference);
+        }
+        let version_root = self.root.join(artifact_id).join(immutable_version);
+        let manifest_path = self.trusted_file(&version_root.join("manifest.json"))?;
+        let manifest_bytes =
+            fs::read(manifest_path).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
+        let manifest: ArtifactManifest = serde_json::from_slice(&manifest_bytes)
+            .map_err(|_| ArtifactResolveError::InvalidReference)?;
+        if manifest.registry_authority != self.registry_authority
+            || manifest.artifact_id != artifact_id
+            || manifest.immutable_version != immutable_version
             || manifest.media_type.trim().is_empty()
             || manifest.provenance_ref.trim().is_empty()
-            || correlation_id.trim().is_empty()
-            || !safe_segment(&manifest.artifact_id)
-            || !safe_segment(&manifest.immutable_version)
             || !valid_digest(&manifest.expected_digest)
         {
             return Err(ArtifactResolveError::InvalidReference);
         }
         validate_dependencies(&manifest.dependencies)?;
 
-        let object = self
-            .root
-            .join(&manifest.artifact_id)
-            .join(&manifest.immutable_version)
-            .join("artifact.bin");
-        let metadata =
-            fs::symlink_metadata(&object).map_err(|_| ArtifactResolveError::MissingArtifact)?;
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err(ArtifactResolveError::MutableOrAmbiguousReference);
-        }
-        let canonical =
-            fs::canonicalize(&object).map_err(|_| ArtifactResolveError::MissingArtifact)?;
-        if !canonical.starts_with(&self.root) {
-            return Err(ArtifactResolveError::MutableOrAmbiguousReference);
-        }
-        let mut file =
-            fs::File::open(&canonical).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
+        let artifact_path = self.trusted_file(&version_root.join("artifact.bin"))?;
+        let mut file = fs::File::open(artifact_path)
+            .map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
             .map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
@@ -149,23 +152,59 @@ impl<C: G11TrustedClock> FilesystemArtifactResolver<C> {
         if computed_digest != manifest.expected_digest {
             return Err(ArtifactResolveError::DigestMismatch);
         }
-        let resolved_at_unix_seconds = self.clock.now_unix_seconds()?;
+
+        // Dependency pins are resolved from the same provisioned immutable
+        // registry, then independently hashed; caller-supplied pins are never trusted.
+        for dependency in &manifest.dependencies {
+            let dependency_path = self.trusted_file(
+                &self
+                    .root
+                    .join("dependencies")
+                    .join(&dependency.logical_id)
+                    .join(&dependency.immutable_version)
+                    .join("content.bin"),
+            )?;
+            let dependency_bytes = fs::read(dependency_path)
+                .map_err(|_| ArtifactResolveError::InvalidDependencySnapshot)?;
+            if artifact_digest(&dependency_bytes) != dependency.content_digest {
+                return Err(ArtifactResolveError::InvalidDependencySnapshot);
+            }
+        }
+
+        let resolved_at_unix_seconds = self
+            .clock
+            .now_unix_seconds()
+            .map_err(|_| ArtifactResolveError::TrustedTimeUnavailable)?;
         let receipt = ArtifactResolutionReceipt {
             profile_id: "IROKA-G11-ARTIFACT-IDENTITY".into(),
             profile_version: "0.1.0".into(),
-            registry_authority: manifest.registry_authority.clone(),
-            artifact_id: manifest.artifact_id.clone(),
-            immutable_version: manifest.immutable_version.clone(),
-            media_type: manifest.media_type.clone(),
+            registry_authority: manifest.registry_authority,
+            artifact_id: manifest.artifact_id,
+            immutable_version: manifest.immutable_version,
+            media_type: manifest.media_type,
             byte_length,
             computed_digest,
-            dependencies: manifest.dependencies.clone(),
-            provenance_ref: manifest.provenance_ref.clone(),
+            dependencies: manifest.dependencies,
+            provenance_ref: manifest.provenance_ref,
             resolver_identity: self.resolver_identity.clone(),
             resolved_at_unix_seconds,
             correlation_id: correlation_id.into(),
         };
         Ok(ResolvedArtifact { bytes, receipt })
+    }
+
+    fn trusted_file(&self, path: &Path) -> Result<PathBuf, ArtifactResolveError> {
+        let metadata =
+            fs::symlink_metadata(path).map_err(|_| ArtifactResolveError::MissingArtifact)?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(ArtifactResolveError::MutableOrAmbiguousReference);
+        }
+        let canonical =
+            fs::canonicalize(path).map_err(|_| ArtifactResolveError::MissingArtifact)?;
+        if !canonical.starts_with(&self.root) {
+            return Err(ArtifactResolveError::MutableOrAmbiguousReference);
+        }
+        Ok(canonical)
     }
 }
 
@@ -246,6 +285,8 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("iroka-g11-registry-{}-{nonce}", std::process::id()));
         fs::create_dir_all(path.join("artifact-1").join("v1")).unwrap();
+        fs::create_dir_all(path.join("dependencies").join("contract.g11").join("1.0.0"))
+            .unwrap();
         path
     }
 
@@ -261,9 +302,28 @@ mod tests {
             dependencies: vec![PinnedDependency {
                 logical_id: "contract.g11".into(),
                 immutable_version: "1.0.0".into(),
-                content_digest: format!("sha256:{}", "a".repeat(64)),
+                content_digest: artifact_digest(b"contract-bytes"),
             }],
         }
+    }
+
+    fn write_registry(root: &Path, bytes: &[u8], value: &ArtifactManifest) {
+        fs::write(
+            root.join("artifact-1/v1/manifest.json"),
+            serde_json::to_vec(value).unwrap(),
+        )
+        .unwrap();
+        fs::write(root.join("artifact-1/v1/artifact.bin"), bytes).unwrap();
+        fs::write(
+            root.join("dependencies/contract.g11/1.0.0/content.bin"),
+            b"contract-bytes",
+        )
+        .unwrap();
+    }
+
+    fn resolver(root: &Path) -> FilesystemArtifactResolver<FixedClock> {
+        FilesystemArtifactResolver::new(root, "registry:test", "resolver:test", FixedClock)
+            .unwrap()
     }
 
     #[test]
@@ -275,12 +335,13 @@ mod tests {
     }
 
     #[test]
-    fn resolves_immutable_object_and_binds_receipt() {
+    fn resolves_registry_manifest_and_verifies_all_immutable_bytes() {
         let root = root();
         let bytes = b"artifact-bytes";
-        fs::write(root.join("artifact-1/v1/artifact.bin"), bytes).unwrap();
-        let resolver = FilesystemArtifactResolver::new(&root, "resolver:test", FixedClock).unwrap();
-        let resolved = resolver.resolve(&manifest(bytes), "trace:1").unwrap();
+        write_registry(&root, bytes, &manifest(bytes));
+        let resolved = resolver(&root)
+            .resolve("artifact-1", "v1", "trace:1")
+            .unwrap();
         assert_eq!(resolved.bytes, bytes);
         assert_eq!(resolved.receipt.byte_length, bytes.len() as u64);
         assert_eq!(resolved.receipt.computed_digest, artifact_digest(bytes));
@@ -290,37 +351,48 @@ mod tests {
     }
 
     #[test]
-    fn rejects_mutated_bytes_and_length_mismatch() {
+    fn rejects_artifact_and_dependency_tampering() {
         let root = root();
+        let bytes = b"artifact-bytes";
+        write_registry(&root, bytes, &manifest(bytes));
         fs::write(root.join("artifact-1/v1/artifact.bin"), b"tampered-bytes").unwrap();
-        let resolver = FilesystemArtifactResolver::new(&root, "resolver:test", FixedClock).unwrap();
         assert_eq!(
-            resolver.resolve(&manifest(b"artifact-bytes"), "trace:1"),
+            resolver(&root).resolve("artifact-1", "v1", "trace:1"),
             Err(ArtifactResolveError::DigestMismatch)
         );
-        let mut m = manifest(b"tampered-bytes");
-        m.expected_digest = artifact_digest(b"artifact-bytes");
+        write_registry(&root, bytes, &manifest(bytes));
+        fs::write(
+            root.join("dependencies/contract.g11/1.0.0/content.bin"),
+            b"tampered-contract",
+        )
+        .unwrap();
         assert_eq!(
-            resolver.resolve(&m, "trace:1"),
-            Err(ArtifactResolveError::DigestMismatch)
+            resolver(&root).resolve("artifact-1", "v1", "trace:1"),
+            Err(ArtifactResolveError::InvalidDependencySnapshot)
         );
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn rejects_traversal_and_duplicate_dependency_pins() {
+    fn rejects_wrong_length_traversal_and_duplicate_dependency_pins() {
         let root = root();
-        let resolver = FilesystemArtifactResolver::new(&root, "resolver:test", FixedClock).unwrap();
-        let mut m = manifest(b"artifact-bytes");
-        m.artifact_id = "../outside".into();
+        let bytes = b"artifact-bytes";
+        let mut wrong_length = manifest(bytes);
+        wrong_length.expected_byte_length += 1;
+        write_registry(&root, bytes, &wrong_length);
         assert_eq!(
-            resolver.resolve(&m, "trace:1"),
+            resolver(&root).resolve("artifact-1", "v1", "trace:1"),
+            Err(ArtifactResolveError::LengthMismatch)
+        );
+        assert_eq!(
+            resolver(&root).resolve("../outside", "v1", "trace:1"),
             Err(ArtifactResolveError::InvalidReference)
         );
-        let mut m = manifest(b"artifact-bytes");
-        m.dependencies.push(m.dependencies[0].clone());
+        let mut duplicate = manifest(bytes);
+        duplicate.dependencies.push(duplicate.dependencies[0].clone());
+        write_registry(&root, bytes, &duplicate);
         assert_eq!(
-            resolver.resolve(&m, "trace:1"),
+            resolver(&root).resolve("artifact-1", "v1", "trace:1"),
             Err(ArtifactResolveError::InvalidDependencySnapshot)
         );
         fs::remove_dir_all(root).unwrap();
