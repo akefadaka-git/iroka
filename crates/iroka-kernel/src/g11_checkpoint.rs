@@ -324,23 +324,26 @@ impl SqliteCheckpointOutbox {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
-        let latest: Option<(i64, String)> = transaction.query_row(
-            "SELECT sequence,checkpoint_digest FROM g11_checkpoint_outbox ORDER BY sequence DESC LIMIT 1",
-            [], |row| Ok((row.get(0)?, row.get(1)?))
-        ).optional().map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        let latest: Option<(i64, String, Vec<u8>)> = transaction
+            .query_row(
+                "SELECT sequence,checkpoint_digest,canonical_bytes FROM g11_checkpoint_outbox ORDER BY sequence DESC LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
         match latest {
-            None if checkpoint.sequence != 1
-                || checkpoint.previous_checkpoint_digest != ZERO_DIGEST =>
-            {
-                return Err(G11CheckpointError::ChainDiscontinuity)
-            }
-            Some((last_sequence, last_digest))
+            None => verify_checkpoint_continuity(None, checkpoint)?,
+            Some((last_sequence, last_digest, previous_bytes)) => {
                 if checkpoint.sequence != u64::try_from(last_sequence).unwrap_or(0) + 1
-                    || checkpoint.previous_checkpoint_digest != last_digest =>
-            {
-                return Err(G11CheckpointError::ChainDiscontinuity)
+                    || checkpoint.previous_checkpoint_digest != last_digest
+                {
+                    return Err(G11CheckpointError::ChainDiscontinuity);
+                }
+                let previous: G11CheckpointEnvelope = serde_json::from_slice(&previous_bytes)
+                    .map_err(|_| G11CheckpointError::ChainDiscontinuity)?;
+                verify_checkpoint_continuity(Some(&previous), checkpoint)?;
             }
-            _ => {}
         }
         transaction.execute(
             "INSERT INTO g11_checkpoint_outbox(sequence,object_key,checkpoint_digest,canonical_bytes,published)
@@ -353,12 +356,13 @@ impl SqliteCheckpointOutbox {
         Ok(object_key)
     }
 
-    pub fn publish_pending<D: ExternalCheckpointDestination>(
+    pub fn publish_pending<D: ExternalCheckpointDestination, C: G11CheckpointClock>(
         &self,
         destination: &D,
         trust: &G11CheckpointTrustSnapshot,
-        trusted_now: u64,
+        clock: &C,
     ) -> Result<usize, G11CheckpointError> {
+        let trusted_now = clock.now_unix_seconds()?;
         let pending: Vec<(i64, String, Vec<u8>)> = {
             let connection = self
                 .connection
@@ -441,6 +445,13 @@ fn hex_lower(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    struct FixedClock(u64);
+    impl G11CheckpointClock for FixedClock {
+        fn now_unix_seconds(&self) -> Result<u64, G11CheckpointError> {
+            Ok(self.0)
+        }
+    }
 
     struct MemoryDestination(Mutex<HashMap<String, Vec<u8>>>);
     impl ExternalCheckpointDestination for MemoryDestination {
@@ -553,7 +564,7 @@ mod tests {
         assert_eq!(outbox.pending_count().unwrap(), 1);
         let destination = MemoryDestination(Mutex::new(HashMap::new()));
         assert_eq!(
-            outbox.publish_pending(&destination, &trust(&key), 1_800_000_002),
+            outbox.publish_pending(&destination, &trust(&key), &FixedClock(1_800_000_002)),
             Ok(1)
         );
         assert_eq!(outbox.pending_count().unwrap(), 0);
