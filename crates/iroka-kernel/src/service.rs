@@ -312,3 +312,33 @@ pub fn authorize_authenticated_with_owner_approval_at<S: AuditSink>(
         correlation_id,
     )
 }
+
+/// Append a G01 credential rejection to the G11 audit sink using the same
+/// Kernel-issued time observation as the surrounding invocation transaction.
+#[allow(clippy::too_many_arguments)]
+pub fn record_authentication_failure_at<S: AuditSink>(
+    audit_sink: &S,
+    policy: &Policy,
+    time: &crate::TrustedTimeObservation,
+    event_id: &str,
+    correlation_id: &str,
+    capability: &str,
+    resource: &str,
+) -> Decision {
+    let decision = Decision::new(
+        DecisionCode::Deny,
+        DecisionReason::IdentityVerificationFailed,
+        policy.version(),
+    );
+    let event = AuditEvent::new(
+        event_id,
+        correlation_id,
+        "unverified-principal",
+        capability,
+        resource,
+        policy.version(),
+        DecisionCode::Deny,
+        time.unix_seconds(),
+    );
+    record_decision(audit_sink, &event, decision)
+}
