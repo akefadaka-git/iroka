@@ -11,6 +11,8 @@ mod decision;
 mod g11_attestation;
 mod g11_checkpoint;
 #[cfg(test)]
+mod g11_checkpoint_conformance;
+#[cfg(test)]
 mod governance;
 mod identity;
 mod identity_crypto;
