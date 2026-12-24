@@ -31,7 +31,8 @@ pub use invocation_security::{
     G07DelegationInput, G07DelegationOutput, G07DelegationVerifier, G11AssuranceError,
     G11AssuranceProvider, G11AttestationInput,
     G11AttestationOutput, G11ValidatorInput, G11ValidatorOutput, G11VerificationStatus,
-    KernelD5Authority, BRAIN_ADAPTER_INVOKE_CAPABILITY, D4_INTEGRATION_SPEC_VERSION,
+    KernelD5Authority, brain_adapter_resource, BRAIN_ADAPTER_INVOKE_CAPABILITY,
+    D4_INTEGRATION_SPEC_VERSION,
     G11_VALIDATOR_SCHEMA_VERSION,
 };
 pub use result_v2::{
