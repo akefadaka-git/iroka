@@ -468,7 +468,7 @@ fn base_result(task: &TaskEnvelope, details: ResultDetails) -> ResultEnvelope {
     }
 }
 
-fn not_invoked(task: &TaskEnvelope, reason_code: &str) -> ResultEnvelopeV2 {
+pub(crate) fn not_invoked(task: &TaskEnvelope, reason_code: &str) -> ResultEnvelopeV2 {
     let (status, termination) = match reason_code {
         "CANCELLED_BEFORE_INVOCATION" => (ResultStatus::Cancelled, TerminationReason::Cancellation),
         "TIMED_OUT_BEFORE_INVOCATION" => (ResultStatus::TimedOut, TerminationReason::Timeout),
