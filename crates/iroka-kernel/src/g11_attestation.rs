@@ -512,6 +512,58 @@ mod tests {
         }
     }
 
+    fn decode_hex(value: &str) -> Vec<u8> {
+        value
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| {
+                let digit = |byte: u8| match byte {
+                    b'0'..=b'9' => byte - b'0',
+                    b'a'..=b'f' => byte - b'a' + 10,
+                    _ => panic!("invalid test vector"),
+                };
+                (digit(pair[0]) << 4) | digit(pair[1])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn matches_rfc8032_ed25519_known_answer_vector() {
+        let seed = decode_hex(
+            "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+        );
+        let seed: [u8; 32] = seed.try_into().unwrap();
+        let key = SigningKey::from_bytes(&seed);
+        let signature = key.sign(b"");
+        assert_eq!(
+            key.verifying_key().to_bytes().as_slice(),
+            decode_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        );
+        assert_eq!(
+            signature.to_bytes().as_slice(),
+            decode_hex(
+                "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155\
+                 5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+                    .replace(' ', "")
+                    .as_str()
+            )
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_attestation_envelope_fields() {
+        let key = SigningKey::from_bytes(&[41u8; 32]);
+        let store = SqliteG11NonceStore::open_in_memory().unwrap();
+        let challenge = issue_g11_nonce(&store, &Clock(1_800_000_000), &scope()).unwrap();
+        let signed = envelope(&challenge, &key);
+        let mut value = serde_json::to_value(signed).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unrecognized".into(), serde_json::Value::Bool(true));
+        assert!(serde_json::from_value::<G11AttestationEnvelope>(value).is_err());
+    }
+
     #[test]
     fn issues_scoped_256_bit_nonce_with_approved_lifetime() {
         let store = SqliteG11NonceStore::open_in_memory().unwrap();
