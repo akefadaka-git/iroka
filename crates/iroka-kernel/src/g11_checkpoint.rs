@@ -671,6 +671,79 @@ impl SqliteCheckpointOutbox {
         ))
     }
 
+    /// Return durable publication-attempt evidence in deterministic order.
+    /// This is diagnostic evidence, not proof of external immutability.
+    pub fn publication_attempts(
+        &self,
+    ) -> Result<Vec<G11CheckpointPublicationAttempt>, G11CheckpointError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        let mut statement = connection
+            .prepare(
+                "SELECT a.sequence,o.object_key,o.checkpoint_digest,a.attempt_number,
+                        a.started_at,a.completed_at,a.outcome,a.error_code
+                 FROM g11_checkpoint_attempts a
+                 JOIN g11_checkpoint_outbox o ON o.sequence=a.sequence
+                 ORDER BY a.sequence,a.attempt_number",
+            )
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, Option<String>>(7)?,
+                ))
+            })
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        rows.map(|row| {
+            let (
+                sequence,
+                object_key,
+                checkpoint_digest,
+                attempt_number,
+                started_at,
+                completed_at,
+                outcome,
+                error_code,
+            ) = row.map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            let outcome = match outcome.as_str() {
+                "started" => G11CheckpointAttemptOutcome::Started,
+                "published" => G11CheckpointAttemptOutcome::Published,
+                "retryable_failure" => G11CheckpointAttemptOutcome::RetryableFailure,
+                "permanent_failure" => G11CheckpointAttemptOutcome::PermanentFailure,
+                "reconciliation_required" => {
+                    G11CheckpointAttemptOutcome::ReconciliationRequired
+                }
+                _ => return Err(G11CheckpointError::OutboxUnavailable),
+            };
+            Ok(G11CheckpointPublicationAttempt {
+                sequence: u64::try_from(sequence)
+                    .map_err(|_| G11CheckpointError::OutboxUnavailable)?,
+                object_key,
+                checkpoint_digest,
+                attempt_number: u64::try_from(attempt_number)
+                    .map_err(|_| G11CheckpointError::OutboxUnavailable)?,
+                started_at: u64::try_from(started_at)
+                    .map_err(|_| G11CheckpointError::OutboxUnavailable)?,
+                completed_at: completed_at
+                    .map(u64::try_from)
+                    .transpose()
+                    .map_err(|_| G11CheckpointError::OutboxUnavailable)?,
+                outcome,
+                error_code,
+            })
+        })
+        .collect()
+    }
+
     pub fn pending_count(&self) -> Result<u64, G11CheckpointError> {
         let connection = self
             .connection
@@ -685,6 +758,27 @@ impl SqliteCheckpointOutbox {
             .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
         u64::try_from(count).map_err(|_| G11CheckpointError::OutboxUnavailable)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum G11CheckpointAttemptOutcome {
+    Started,
+    Published,
+    RetryableFailure,
+    PermanentFailure,
+    ReconciliationRequired,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct G11CheckpointPublicationAttempt {
+    pub sequence: u64,
+    pub object_key: String,
+    pub checkpoint_digest: String,
+    pub attempt_number: u64,
+    pub started_at: u64,
+    pub completed_at: Option<u64>,
+    pub outcome: G11CheckpointAttemptOutcome,
+    pub error_code: Option<String>,
 }
 
 fn valid_digest(value: &str) -> bool {
