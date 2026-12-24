@@ -610,7 +610,7 @@ where
             "g11_attestation_output": "88ac9a17b91dd181fa607255c873f4e0b1dfbb5b"
         },
         "policy_version": authority.policy.version(),
-        "policy_digest": policy_digest,
+        "policy_digest": policy_digest.clone(),
         "trusted_time_observation_max_age_seconds": 30,
         "max_execution_window_ms": 30_000,
         "g05_memory_access": false,
