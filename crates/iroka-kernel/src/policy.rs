@@ -12,7 +12,6 @@ pub enum RiskLevel {
 
 /// In-memory policy input. Signing, approval and persistence are not implemented yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Policy {
     version: String,
     allowed_capabilities: Vec<String>,
