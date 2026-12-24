@@ -31,7 +31,7 @@
 
 ## Resource and artifact contract
 
-- Training: at most 8 MiB of corpus text, 100,000 corpus entries, 32,768 vocabulary entries, and 64,000,000 cumulative pair-window visits. Callers may lower the byte ceiling but cannot raise the hard ceiling.
+- Training: at most 8 MiB of corpus text, 100,000 corpus entries, 32,768 vocabulary entries, and 64,000,000 cumulative pair-count and merge-replacement scan visits. Callers may lower the byte ceiling but cannot raise the hard ceiling.
 - Serialized vocabulary: at most 16 MiB on both write and read.
 - Decoded output: at most 8 MiB.
 - Corpus and pair-work arithmetic is checked.
