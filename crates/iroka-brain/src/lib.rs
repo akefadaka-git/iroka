@@ -20,9 +20,8 @@ pub mod neurogenetic;
 
 pub use assurance::{
     validate_g11, verify_g11_attestation, AssuranceError, G11AttestationInput,
-    G11AttestationOutput, G11AttestationVerifier, G11Evidence, G11Finding,
-    G11VerificationStatus, G11Validator, G11ValidatorInput, G11ValidatorOutput,
-    ValidatedArtifact,
+    G11AttestationOutput, G11AttestationVerifier, G11Evidence, G11Finding, G11Validator,
+    G11ValidatorInput, G11ValidatorOutput, G11VerificationStatus, ValidatedArtifact,
 };
 pub use authority::{
     authenticate_g01, authorize_g02_owner_approval, evaluate_g07_delegation, DelegationError,

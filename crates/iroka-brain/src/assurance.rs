@@ -68,11 +68,21 @@ pub struct ValidatedArtifact {
 }
 
 impl ValidatedArtifact {
-    pub fn validation_id(&self) -> &str { &self.validation_id }
-    pub fn validated_digest(&self) -> &str { &self.validated_digest }
-    pub fn validator_version(&self) -> &str { &self.validator_version }
-    pub fn findings(&self) -> &[G11Finding] { &self.findings }
-    pub fn evidence(&self) -> &G11Evidence { &self.evidence }
+    pub fn validation_id(&self) -> &str {
+        &self.validation_id
+    }
+    pub fn validated_digest(&self) -> &str {
+        &self.validated_digest
+    }
+    pub fn validator_version(&self) -> &str {
+        &self.validator_version
+    }
+    pub fn findings(&self) -> &[G11Finding] {
+        &self.findings
+    }
+    pub fn evidence(&self) -> &G11Evidence {
+        &self.evidence
+    }
 }
 
 /// Implementations resolve the pinned artifact and every version-pinned
@@ -163,7 +173,10 @@ pub fn validate_g11<V: G11Validator>(
         || output.findings.iter().any(|finding| {
             finding.finding_id.trim().is_empty()
                 || finding.contract_id.trim().is_empty()
-                || !input.contract_ids.iter().any(|id| id == &finding.contract_id)
+                || !input
+                    .contract_ids
+                    .iter()
+                    .any(|id| id == &finding.contract_id)
                 || finding.severity.trim().is_empty()
                 || finding.code.trim().is_empty()
                 || finding.message.trim().is_empty()
@@ -224,9 +237,14 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    struct AcceptingValidator { valid: bool }
+    struct AcceptingValidator {
+        valid: bool,
+    }
     impl G11Validator for AcceptingValidator {
-        fn validate(&self, input: &G11ValidatorInput) -> Result<G11ValidatorOutput, AssuranceError> {
+        fn validate(
+            &self,
+            input: &G11ValidatorInput,
+        ) -> Result<G11ValidatorOutput, AssuranceError> {
             Ok(G11ValidatorOutput {
                 validation_id: "validation:1".into(),
                 valid: self.valid,
@@ -247,7 +265,9 @@ mod tests {
             &self,
             _input: &G11AttestationInput,
             _output: &G11AttestationOutput,
-        ) -> Result<(), AssuranceError> { Ok(()) }
+        ) -> Result<(), AssuranceError> {
+            Ok(())
+        }
     }
 
     fn validator_input() -> G11ValidatorInput {
@@ -304,7 +324,10 @@ mod tests {
     fn rejects_duplicate_contract_ids_and_empty_evidence() {
         let mut input = validator_input();
         input.contract_ids.push(input.contract_ids[0].clone());
-        assert_eq!(validate_g11(&AcceptingValidator { valid: true }, &input), Err(AssuranceError::MalformedInput));
+        assert_eq!(
+            validate_g11(&AcceptingValidator { valid: true }, &input),
+            Err(AssuranceError::MalformedInput)
+        );
         let mut input = validator_input();
         input.provenance = json!({});
         assert_eq!(validate_g11(&AcceptingValidator { valid: true }, &input), Err(AssuranceError::MalformedInput));
@@ -320,7 +343,10 @@ mod tests {
                 Ok(output)
             }
         }
-        assert_eq!(validate_g11(&BadValidator, &validator_input()), Err(AssuranceError::InvalidValidationOutput));
+        assert_eq!(
+            validate_g11(&BadValidator, &validator_input()),
+            Err(AssuranceError::InvalidValidationOutput)
+        );
     }
 
     #[test]
