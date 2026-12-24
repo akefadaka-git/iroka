@@ -18,14 +18,9 @@ mod result_v2;
 pub mod neurogenetic;
 
 pub use authority::{
-    authenticate_g01, authorize_g02_owner_approval, evaluate_g07_delegation,
-    DelegationError, DelegationEvidence, DelegationInput, DelegationOutput,
-    DelegationProofClaims, G07DelegationVerifier,
-};
-pub use iroka_kernel::{
-    AuditSink, AuthorizationRequest, CredentialError, Decision, DecisionCode, DecisionReason,
-    Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy, RevocationChecker, RiskLevel,
-    SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
+    authenticate_g01, authorize_g02_owner_approval, evaluate_g07_delegation, DelegationError,
+    DelegationEvidence, DelegationInput, DelegationOutput, DelegationProofClaims,
+    G07DelegationVerifier,
 };
 pub use inga_adapter::{
     run_with_inga_v2, AdapterCapabilities, AdapterNegotiation, AdapterNegotiationError,
@@ -33,6 +28,11 @@ pub use inga_adapter::{
     AdapterResourceUsage, AdapterResult, NeuralModelAdapter, PinnedIngaAdapter,
     ValidatedAdapterRequest, CIRCUIT_MANIFEST_BLOB, CIRCUIT_MANIFEST_DIGEST, D1_ADAPTER_ID,
     D1_CIRCUIT_ID, D1_CONTRACT_ID, D1_CONTRACT_VERSION, INGA_BUILD_DIGEST, INGA_SOURCE_COMMIT,
+};
+pub use iroka_kernel::{
+    AuditSink, AuthorizationRequest, CredentialError, Decision, DecisionCode, DecisionReason,
+    Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy, RevocationChecker, RiskLevel,
+    SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
 };
 pub use result_v2::{
     AdapterIdentity, AdapterInvocation, AdapterInvocationState, AdapterOutcome, ResultEnvelopeV2,
