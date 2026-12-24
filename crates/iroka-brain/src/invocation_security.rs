@@ -543,7 +543,12 @@ where
         "inga_source_commit": provenance.inga_source_commit,
         "inga_build_digest": provenance.inga_build_digest,
         "circuit_id": provenance.circuit_id,
-        "circuit_manifest_digest": provenance.circuit_manifest_digest
+        "circuit_manifest_digest": provenance.circuit_manifest_digest,
+        "memory_access": false,
+        "persistence": false,
+        "training": false,
+        "external_provider_execution": false,
+        "protected_effects": false
     });
     let version_bound_evidence = json!({
         "d1_contract_id": D1_CONTRACT_ID,
@@ -581,7 +586,10 @@ where
             "g11_attestation_output": "88ac9a17b91dd181fa607255c873f4e0b1dfbb5b"
         },
         "policy_version": authority.policy.version(),
-        "policy_digest": policy_digest
+        "policy_digest": policy_digest,
+        "g05_memory_access": false,
+        "g05_classification_authority": "G05-only",
+        "g10_learning_or_mutation": false
     });
     let validator_version = assurance_provider.validator_version();
     if validator_version.trim().is_empty() {
