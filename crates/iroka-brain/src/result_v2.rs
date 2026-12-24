@@ -246,6 +246,7 @@ fn expected_pre_invocation_status(reason_code: &str) -> Option<ResultStatus> {
         "REGISTRATION_SERVICE_FAILURE"
         | "AUTHORITY_SERVICE_FAILURE"
         | "ASSURANCE_SERVICE_FAILURE"
+        | "EXECUTION_LIMIT_UNAVAILABLE"
         | "EXECUTION_STOPPED" => Some(ResultStatus::Failed),
         _ => None,
     }
