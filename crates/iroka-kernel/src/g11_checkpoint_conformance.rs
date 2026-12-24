@@ -247,32 +247,46 @@ fn restart_after_remote_put_before_local_ack_recovers_as_reconciliation_required
 
     let outbox = SqliteCheckpointOutbox::open(&path).unwrap();
     outbox.queue(&cp).unwrap();
-    let remote = record(&cp); // Models a completed immutable remote put.
+    // This fixture succeeds on its first put and retains the exact remote bytes.
+    let destination = IdempotentDestination {
+        fail_once: Mutex::new(true),
+        ..IdempotentDestination::default()
+    };
+
+    // Exercise the real publication method through immutable put and exact
+    // readback. The injected interruption happens at the production boundary
+    // immediately before the local acknowledgement transaction.
+    assert_eq!(
+        outbox.publish_pending_with_interruption_hook(
+            &destination,
+            &trusted(&key, NOW - 2, 600),
+            &FixedClock(NOW),
+            || Err(G11CheckpointError::OutboxUnavailable),
+        ),
+        Err(G11CheckpointError::OutboxUnavailable)
+    );
+    {
+        let puts = destination.puts.lock().unwrap();
+        assert_eq!(puts.len(), 1);
+        assert_eq!(puts[0].0, outbox_key(&cp));
+        assert_eq!(puts[0].1, cp.canonical_signed_bytes().unwrap());
+    }
+    assert_eq!(destination.objects.lock().unwrap().len(), 1);
+    assert_eq!(outbox.pending_count().unwrap(), 1);
     drop(outbox);
 
-    // Model process death after remote put and after the durable attempt-start
-    // transaction, but before local acknowledgement.
-    let connection = Connection::open(&path).unwrap();
-    connection
-        .execute(
-            "UPDATE g11_checkpoint_outbox SET publication_state='publishing',attempt_count=1 WHERE sequence=1",
-            [],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO g11_checkpoint_attempts(sequence,attempt_number,started_at,outcome) VALUES(1,1,?1,'started')",
-            [i64::try_from(NOW).unwrap()],
-        )
-        .unwrap();
-    drop(connection);
-
+    // Reopening performs the actual startup recovery of the durable publishing
+    // state and in-flight attempt created by publish_pending_inner.
     let recovered = SqliteCheckpointOutbox::open(&path).unwrap();
     let attempts = recovered.publication_attempts().unwrap();
     assert_eq!(attempts.len(), 1);
-    assert_eq!(attempts[0].outcome, G11CheckpointAttemptOutcome::ReconciliationRequired);
+    assert_eq!(
+        attempts[0].outcome,
+        G11CheckpointAttemptOutcome::ReconciliationRequired
+    );
     assert_eq!(attempts[0].completed_at, None);
 
+    let remote = record(&cp);
     let report = recovered
         .reconcile(
             &StaticEnumerator(vec![remote]),
@@ -288,4 +302,12 @@ fn restart_after_remote_put_before_local_ack_recovers_as_reconciliation_required
     let _ = fs::remove_file(&path);
     let _ = fs::remove_file(path.with_extension("sqlite-wal"));
     let _ = fs::remove_file(path.with_extension("sqlite-shm"));
+}
+
+fn outbox_key(checkpoint: &G11CheckpointEnvelope) -> String {
+    format!(
+        "g11/checkpoints/{:020}/{}.jcs",
+        checkpoint.sequence,
+        checkpoint.digest().unwrap().trim_start_matches("sha256:")
+    )
 }
