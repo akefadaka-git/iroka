@@ -235,7 +235,9 @@ fn expected_pre_invocation_status(reason_code: &str) -> Option<ResultStatus> {
         | "UNKNOWN_INPUT_CELL"
         | "INPUT_OUT_OF_RANGE"
         | "INPUT_LIMIT_EXCEEDED"
-        | "EXPLICIT_POLICY_DENIAL" => Some(ResultStatus::Denied),
+        | "EXPLICIT_POLICY_DENIAL"
+        | "G01_IDENTITY_REJECTED"
+        | "DELEGATION_REJECTED" => Some(ResultStatus::Denied),
         "MISSING_REQUIRED_APPROVAL" | "MISSING_REQUIRED_ASSURANCE" | "AUTHORITY_ESCALATION" => {
             Some(ResultStatus::Abstained)
         }
