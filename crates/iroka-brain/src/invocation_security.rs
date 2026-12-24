@@ -477,6 +477,9 @@ where
         Err(error) => return not_invoked(task, authorization_failure_reason(error)),
     };
 
+    if !time.is_fresh() {
+        return not_invoked(task, "AUTHORITY_SERVICE_FAILURE");
+    }
     if let Some(delegation_input) = delegation {
         if delegation_verifier.contract_version() != "1.0.0" {
             return not_invoked(task, "DELEGATION_REJECTED");
@@ -591,6 +594,7 @@ where
         },
         "policy_version": authority.policy.version(),
         "policy_digest": policy_digest,
+        "trusted_time_observation_max_age_seconds": 30,
         "g05_memory_access": false,
         "g05_classification_authority": "G05-only",
         "g10_learning_or_mutation": false
@@ -607,6 +611,9 @@ where
         provenance: provenance_value.clone(),
         version_bound_evidence: version_bound_evidence.clone(),
     };
+    if !time.is_fresh() {
+        return not_invoked(task, "ASSURANCE_SERVICE_FAILURE");
+    }
     let validation_event_id = invocation_event_id(task, request, "g11-validator");
     let validation = match assurance_provider.validate(
         &validator_input,
@@ -626,6 +633,9 @@ where
         return not_invoked(task, "MISSING_REQUIRED_ASSURANCE");
     }
 
+    if !time.is_fresh() {
+        return not_invoked(task, "ASSURANCE_SERVICE_FAILURE");
+    }
     let attestation_input = match assurance_provider.prepare_attestation(
         &validation.validated_digest,
         &validation.validation_id,
@@ -648,6 +658,9 @@ where
     ) {
         return not_invoked(task, "MISSING_REQUIRED_ASSURANCE");
     }
+    if !time.is_fresh() {
+        return not_invoked(task, "ASSURANCE_SERVICE_FAILURE");
+    }
     let attestation_event_id = invocation_event_id(task, request, "g11-attestation");
     let attestation = match assurance_provider.attest(
         &attestation_input,
@@ -667,6 +680,9 @@ where
         return not_invoked(task, "MISSING_REQUIRED_ASSURANCE");
     }
 
+    if !time.is_fresh() {
+        return not_invoked(task, "AUTHORITY_SERVICE_FAILURE");
+    }
     let mut envelope = run_with_inga_v2(task, request, adapter, control);
     if matches!(
         &envelope.adapter_invocation,
