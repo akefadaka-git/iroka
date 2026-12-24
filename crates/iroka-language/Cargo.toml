@@ -1,0 +1,12 @@
+[package]
+name = "iroka-language"
+version = "0.1.0"
+description = "Offline-first Amharic and English language analysis foundation for IROKA"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
