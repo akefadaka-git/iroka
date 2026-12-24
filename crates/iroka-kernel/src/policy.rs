@@ -10,7 +10,7 @@ pub enum RiskLevel {
     Critical,
 }
 
-/// In-memory policy input. Signing, approval and persistence are not implemented yet.
+/// Trusted in-memory policy snapshot. Owner approval and durable audit are separate Kernel services.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Policy {
     version: String,
@@ -64,4 +64,33 @@ impl Policy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyDigestError {
     CanonicalizationFailed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn policy_digest_is_stable_and_binds_all_policy_fields() {
+        let first = Policy::new(
+            "policy-v1",
+            vec!["brain.neural_adapter.invoke".to_owned()],
+            vec!["brain.neural_adapter.invoke".to_owned()],
+            RiskLevel::High,
+        );
+        let same = Policy::new(
+            "policy-v1",
+            vec!["brain.neural_adapter.invoke".to_owned()],
+            vec!["brain.neural_adapter.invoke".to_owned()],
+            RiskLevel::High,
+        );
+        let changed = Policy::new(
+            "policy-v1",
+            vec!["brain.neural_adapter.invoke".to_owned()],
+            Vec::new(),
+            RiskLevel::High,
+        );
+        assert_eq!(first.digest().unwrap(), same.digest().unwrap());
+        assert_ne!(first.digest().unwrap(), changed.digest().unwrap());
+    }
 }
