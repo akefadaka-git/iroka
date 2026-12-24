@@ -489,7 +489,7 @@ pub fn run_with_inga_v2_authorized<R, S, D, A>(
 ) -> ResultEnvelopeV2
 where
     R: RevocationChecker,
-    S: AuditSink,
+    S: D5DurableAuditSink,
     D: G07DelegationVerifier,
     A: G11AssuranceProvider,
 {
