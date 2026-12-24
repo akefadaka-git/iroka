@@ -613,7 +613,7 @@ mod tests {
         );
         assert_eq!(outbox.pending_count().unwrap(), 0);
         assert_eq!(
-            outbox.publish_pending(&destination, &trust(&key), 1_800_000_002),
+            outbox.publish_pending(&destination, &trust(&key), &FixedClock(1_800_000_002)),
             Ok(0)
         );
     }
