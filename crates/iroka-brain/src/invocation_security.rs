@@ -99,7 +99,7 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
         request: &AdapterRequest,
     ) -> Result<String, D5AuthorizationFailure> {
         if self.expected_audience.trim().is_empty() || self.policy.version().trim().is_empty() {
-            return Err(D5AuthorizationFailure::EmergencyStopUnavailable);
+            return Err(D5AuthorizationFailure::InvalidConfiguration);
         }
         let event_id = format!(
             "brain-inga-invocation:{}:{}",
@@ -166,6 +166,7 @@ enum D5AuthorizationFailure {
     Credential(CredentialError),
     Decision(DecisionCode),
     EmergencyStopUnavailable,
+    InvalidConfiguration,
 }
 
 fn authorization_failure_reason(error: D5AuthorizationFailure) -> &'static str {
@@ -180,7 +181,8 @@ fn authorization_failure_reason(error: D5AuthorizationFailure) -> &'static str {
         }
         D5AuthorizationFailure::Decision(DecisionCode::Escalate) => "AUTHORITY_ESCALATION",
         D5AuthorizationFailure::Decision(DecisionCode::Allow)
-        | D5AuthorizationFailure::EmergencyStopUnavailable => "AUTHORITY_SERVICE_FAILURE",
+        | D5AuthorizationFailure::EmergencyStopUnavailable
+        | D5AuthorizationFailure::InvalidConfiguration => "AUTHORITY_SERVICE_FAILURE",
     }
 }
 
