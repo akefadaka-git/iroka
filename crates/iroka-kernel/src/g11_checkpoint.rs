@@ -25,6 +25,10 @@ pub enum G11CheckpointError {
     ChainDiscontinuity,
     OutboxUnavailable,
     DestinationUnavailable,
+    /// Provider guarantees that no object was committed; retry is safe.
+    DestinationRetryable,
+    /// Provider guarantees the request cannot succeed without intervention.
+    DestinationPermanent,
     ReadbackMismatch,
 }
 
@@ -34,7 +38,10 @@ pub trait G11CheckpointClock {
 
 /// Implementations MUST be independently administered, immutable and
 /// idempotent: same object key/same bytes succeeds; same key/different bytes
-/// fails. A successful put is not trusted until get() returns identical bytes.
+/// fails. `DestinationRetryable` and `DestinationPermanent` MUST only be returned
+/// when the provider can prove no object was committed. All other put errors are
+/// ambiguous and require reconciliation. A successful put is not trusted until
+/// get() returns identical bytes.
 pub trait ExternalCheckpointDestination {
     fn put_immutable(&self, object_key: &str, bytes: &[u8]) -> Result<(), G11CheckpointError>;
     fn get(&self, object_key: &str) -> Result<Vec<u8>, G11CheckpointError>;
@@ -397,6 +404,12 @@ impl SqliteCheckpointOutbox {
                 [],
             )
             .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        connection
+            .execute(
+                "UPDATE g11_checkpoint_attempts SET outcome='reconciliation_required', error_code='INTERRUPTED_PUBLICATION' WHERE outcome='started' AND sequence IN (SELECT sequence FROM g11_checkpoint_outbox WHERE publication_state='reconciliation_required' AND last_error_code='INTERRUPTED_PUBLICATION')",
+                [],
+            )
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
 
         Ok(Self {
             connection: Mutex::new(connection),
@@ -519,11 +532,29 @@ impl SqliteCheckpointOutbox {
             };
 
             if let Err(error) = destination.put_immutable(&object_key, &bytes) {
+                let (state, outcome, error_code) = match error {
+                    G11CheckpointError::DestinationRetryable => (
+                        "retryable_failure",
+                        "retryable_failure",
+                        "DESTINATION_RETRYABLE_NO_COMMIT",
+                    ),
+                    G11CheckpointError::DestinationPermanent => (
+                        "permanent_failure",
+                        "permanent_failure",
+                        "DESTINATION_PERMANENT_NO_COMMIT",
+                    ),
+                    _ => (
+                        "reconciliation_required",
+                        "reconciliation_required",
+                        "DESTINATION_PUT_OUTCOME_UNCERTAIN",
+                    ),
+                };
                 self.finish_attempt(
                     sequence,
                     attempt_id,
-                    "reconciliation_required",
-                    "DESTINATION_PUT_OUTCOME_UNCERTAIN",
+                    state,
+                    outcome,
+                    error_code,
                     trusted_now,
                 )?;
                 return Err(error);
@@ -545,6 +576,7 @@ impl SqliteCheckpointOutbox {
                 self.finish_attempt(
                     sequence,
                     attempt_id,
+                    "reconciliation_required",
                     "reconciliation_required",
                     "DESTINATION_READBACK_MISMATCH",
                     trusted_now,
@@ -587,6 +619,7 @@ impl SqliteCheckpointOutbox {
         &self,
         sequence: i64,
         attempt_id: i64,
+        state: &str,
         outcome: &str,
         error_code: &str,
         now: u64,
@@ -600,8 +633,8 @@ impl SqliteCheckpointOutbox {
             .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
         let state_changed = transaction
             .execute(
-                "UPDATE g11_checkpoint_outbox SET publication_state='reconciliation_required', last_error_code=?1 WHERE sequence=?2 AND publication_state='publishing'",
-                params![error_code, sequence],
+                "UPDATE g11_checkpoint_outbox SET publication_state=?1, last_error_code=?2 WHERE sequence=?3 AND publication_state='publishing'",
+                params![state, error_code, sequence],
             )
             .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
         let attempt_changed = transaction
