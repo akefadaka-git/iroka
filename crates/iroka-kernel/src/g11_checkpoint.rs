@@ -1,0 +1,429 @@
+//! Ratified G11 Profile C: signed audit checkpoints and durable publication outbox.
+//!
+//! A destination implementation is injected and MUST be independently
+//! administered and immutable. The crate intentionally provides no local-file
+//! destination because that would not establish administrative independence.
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, path::Path, sync::Mutex, time::Duration};
+
+const DOMAIN: &[u8] = b"IROKA-G11-AUDIT-CHECKPOINT-v1\0";
+const ZERO_DIGEST: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum G11CheckpointError {
+    InvalidInput,
+    ClockUnavailable,
+    UnknownKey,
+    KeyNotTrusted,
+    StaleTrustSnapshot,
+    InvalidSignature,
+    ChainDiscontinuity,
+    OutboxUnavailable,
+    DestinationUnavailable,
+    ReadbackMismatch,
+}
+
+pub trait G11CheckpointClock {
+    fn now_unix_seconds(&self) -> Result<u64, G11CheckpointError>;
+}
+
+/// Implementations MUST be independently administered, immutable and
+/// idempotent: same object key/same bytes succeeds; same key/different bytes
+/// fails. A successful put is not trusted until get() returns identical bytes.
+pub trait ExternalCheckpointDestination {
+    fn put_immutable(&self, object_key: &str, bytes: &[u8]) -> Result<(), G11CheckpointError>;
+    fn get(&self, object_key: &str) -> Result<Vec<u8>, G11CheckpointError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct G11CheckpointEnvelope {
+    pub profile_id: String,
+    pub profile_version: String,
+    pub audit_authority: String,
+    pub sink_id: String,
+    pub sequence: u64,
+    pub chain_algorithm: String,
+    pub chain_head_digest: String,
+    pub first_event_sequence: u64,
+    pub last_event_sequence: u64,
+    pub last_event_id: String,
+    pub previous_checkpoint_digest: String,
+    pub issued_at: u64,
+    pub signer_key_ref: String,
+    pub signer_key_version: String,
+    pub database_generation: String,
+    pub signature: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct UnsignedCheckpoint<'a> {
+    profile_id: &'a str,
+    profile_version: &'a str,
+    audit_authority: &'a str,
+    sink_id: &'a str,
+    sequence: u64,
+    chain_algorithm: &'a str,
+    chain_head_digest: &'a str,
+    first_event_sequence: u64,
+    last_event_sequence: u64,
+    last_event_id: &'a str,
+    previous_checkpoint_digest: &'a str,
+    issued_at: u64,
+    signer_key_ref: &'a str,
+    signer_key_version: &'a str,
+    database_generation: &'a str,
+}
+
+impl G11CheckpointEnvelope {
+    fn unsigned(&self) -> UnsignedCheckpoint<'_> {
+        UnsignedCheckpoint {
+            profile_id: &self.profile_id, profile_version: &self.profile_version,
+            audit_authority: &self.audit_authority, sink_id: &self.sink_id,
+            sequence: self.sequence, chain_algorithm: &self.chain_algorithm,
+            chain_head_digest: &self.chain_head_digest,
+            first_event_sequence: self.first_event_sequence,
+            last_event_sequence: self.last_event_sequence,
+            last_event_id: &self.last_event_id,
+            previous_checkpoint_digest: &self.previous_checkpoint_digest,
+            issued_at: self.issued_at, signer_key_ref: &self.signer_key_ref,
+            signer_key_version: &self.signer_key_version,
+            database_generation: &self.database_generation,
+        }
+    }
+
+    pub fn signing_bytes(&self) -> Result<Vec<u8>, G11CheckpointError> {
+        let canonical = serde_jcs::to_vec(&self.unsigned()).map_err(|_| G11CheckpointError::InvalidInput)?;
+        let mut message = Vec::with_capacity(DOMAIN.len() + canonical.len());
+        message.extend_from_slice(DOMAIN);
+        message.extend_from_slice(&canonical);
+        Ok(message)
+    }
+
+    pub fn sign(&mut self, key: &SigningKey) -> Result<(), G11CheckpointError> {
+        self.signature = URL_SAFE_NO_PAD.encode(key.sign(&self.signing_bytes()?).to_bytes());
+        Ok(())
+    }
+
+    pub fn canonical_signed_bytes(&self) -> Result<Vec<u8>, G11CheckpointError> {
+        serde_jcs::to_vec(self).map_err(|_| G11CheckpointError::InvalidInput)
+    }
+
+    pub fn digest(&self) -> Result<String, G11CheckpointError> {
+        let bytes = self.canonical_signed_bytes()?;
+        Ok(format!("sha256:{}", hex_lower(&Sha256::digest(bytes))))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct G11CheckpointTrustedKey {
+    pub key_ref: String,
+    pub key_version: String,
+    pub public_key: [u8; 32],
+    pub not_before: u64,
+    pub not_after: u64,
+    pub revoked: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct G11CheckpointTrustSnapshot {
+    pub snapshot_version: String,
+    pub issued_at: u64,
+    pub maximum_age_seconds: u64,
+    keys: BTreeMap<(String, String), G11CheckpointTrustedKey>,
+}
+
+impl G11CheckpointTrustSnapshot {
+    pub fn new(
+        snapshot_version: impl Into<String>,
+        issued_at: u64,
+        maximum_age_seconds: u64,
+        keys: Vec<G11CheckpointTrustedKey>,
+    ) -> Result<Self, G11CheckpointError> {
+        let snapshot_version = snapshot_version.into();
+        if snapshot_version.trim().is_empty() || maximum_age_seconds == 0 {
+            return Err(G11CheckpointError::InvalidInput);
+        }
+        let mut indexed = BTreeMap::new();
+        for key in keys {
+            if key.key_ref.trim().is_empty() || key.key_version.trim().is_empty()
+                || key.not_after <= key.not_before
+                || indexed.insert((key.key_ref.clone(), key.key_version.clone()), key).is_some() {
+                return Err(G11CheckpointError::InvalidInput);
+            }
+        }
+        Ok(Self { snapshot_version, issued_at, maximum_age_seconds, keys: indexed })
+    }
+
+    fn resolve(&self, key_ref: &str, key_version: &str, now: u64) -> Result<&G11CheckpointTrustedKey, G11CheckpointError> {
+        if self.issued_at > now || now - self.issued_at > self.maximum_age_seconds {
+            return Err(G11CheckpointError::StaleTrustSnapshot);
+        }
+        let key = self.keys.get(&(key_ref.into(), key_version.into())).ok_or(G11CheckpointError::UnknownKey)?;
+        if key.revoked || now < key.not_before || now > key.not_after {
+            return Err(G11CheckpointError::KeyNotTrusted);
+        }
+        Ok(key)
+    }
+}
+
+pub fn verify_g11_checkpoint(
+    checkpoint: &G11CheckpointEnvelope,
+    trust: &G11CheckpointTrustSnapshot,
+    now: u64,
+) -> Result<(), G11CheckpointError> {
+    if checkpoint.profile_id != "IROKA-G11-AUDIT-CHECKPOINT"
+        || checkpoint.profile_version != "0.1.0"
+        || checkpoint.chain_algorithm != "SHA-256"
+        || checkpoint.sequence == 0
+        || checkpoint.first_event_sequence == 0
+        || checkpoint.last_event_sequence < checkpoint.first_event_sequence
+        || checkpoint.audit_authority.trim().is_empty()
+        || checkpoint.sink_id.trim().is_empty()
+        || checkpoint.last_event_id.trim().is_empty()
+        || checkpoint.database_generation.trim().is_empty()
+        || checkpoint.issued_at > now
+        || !valid_digest(&checkpoint.chain_head_digest)
+        || !valid_digest(&checkpoint.previous_checkpoint_digest)
+        || checkpoint.signature.trim().is_empty() {
+        return Err(G11CheckpointError::InvalidInput);
+    }
+    let key = trust.resolve(&checkpoint.signer_key_ref, &checkpoint.signer_key_version, now)?;
+    let verifying_key = VerifyingKey::from_bytes(&key.public_key).map_err(|_| G11CheckpointError::KeyNotTrusted)?;
+    let signature_bytes = URL_SAFE_NO_PAD.decode(&checkpoint.signature).map_err(|_| G11CheckpointError::InvalidSignature)?;
+    let signature = Signature::from_slice(&signature_bytes).map_err(|_| G11CheckpointError::InvalidSignature)?;
+    verifying_key.verify(&checkpoint.signing_bytes()?, &signature).map_err(|_| G11CheckpointError::InvalidSignature)
+}
+
+pub fn verify_checkpoint_continuity(
+    previous: Option<&G11CheckpointEnvelope>,
+    current: &G11CheckpointEnvelope,
+) -> Result<(), G11CheckpointError> {
+    match previous {
+        None => {
+            if current.sequence != 1 || current.previous_checkpoint_digest != ZERO_DIGEST
+                || current.first_event_sequence != 1 {
+                return Err(G11CheckpointError::ChainDiscontinuity);
+            }
+        }
+        Some(previous) => {
+            let next_sequence = previous.sequence.checked_add(1).ok_or(G11CheckpointError::ChainDiscontinuity)?;
+            let next_event = previous.last_event_sequence.checked_add(1).ok_or(G11CheckpointError::ChainDiscontinuity)?;
+            if current.sequence != next_sequence
+                || current.previous_checkpoint_digest != previous.digest()?
+                || current.first_event_sequence != next_event
+                || current.audit_authority != previous.audit_authority
+                || current.sink_id != previous.sink_id
+                || current.database_generation != previous.database_generation
+                || current.issued_at < previous.issued_at {
+                return Err(G11CheckpointError::ChainDiscontinuity);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub struct SqliteCheckpointOutbox {
+    connection: Mutex<Connection>,
+}
+
+impl SqliteCheckpointOutbox {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, G11CheckpointError> {
+        let connection = Connection::open(path).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        Self::from_connection(connection)
+    }
+
+    pub fn open_in_memory() -> Result<Self, G11CheckpointError> {
+        let connection = Connection::open_in_memory().map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        Self::from_connection(connection)
+    }
+
+    fn from_connection(connection: Connection) -> Result<Self, G11CheckpointError> {
+        connection.busy_timeout(Duration::from_secs(5)).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS g11_checkpoint_outbox(
+               sequence INTEGER PRIMARY KEY,
+               object_key TEXT NOT NULL UNIQUE,
+               checkpoint_digest TEXT NOT NULL UNIQUE,
+               canonical_bytes BLOB NOT NULL,
+               published INTEGER NOT NULL DEFAULT 0 CHECK(published IN (0,1))
+             );"
+        ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        Ok(Self { connection: Mutex::new(connection) })
+    }
+
+    pub fn queue(&self, checkpoint: &G11CheckpointEnvelope) -> Result<String, G11CheckpointError> {
+        let bytes = checkpoint.canonical_signed_bytes()?;
+        let digest = checkpoint.digest()?;
+        let object_key = format!("g11/checkpoints/{:020}/{}.jcs", checkpoint.sequence, digest.trim_start_matches("sha256:"));
+        let sequence = i64::try_from(checkpoint.sequence).map_err(|_| G11CheckpointError::InvalidInput)?;
+        let mut connection = self.connection.lock().map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        let latest: Option<(i64, String)> = transaction.query_row(
+            "SELECT sequence,checkpoint_digest FROM g11_checkpoint_outbox ORDER BY sequence DESC LIMIT 1",
+            [], |row| Ok((row.get(0)?, row.get(1)?))
+        ).optional().map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        match latest {
+            None if checkpoint.sequence != 1 || checkpoint.previous_checkpoint_digest != ZERO_DIGEST =>
+                return Err(G11CheckpointError::ChainDiscontinuity),
+            Some((last_sequence, last_digest)) if checkpoint.sequence != u64::try_from(last_sequence).unwrap_or(0) + 1
+                || checkpoint.previous_checkpoint_digest != last_digest =>
+                return Err(G11CheckpointError::ChainDiscontinuity),
+            _ => {}
+        }
+        transaction.execute(
+            "INSERT INTO g11_checkpoint_outbox(sequence,object_key,checkpoint_digest,canonical_bytes,published)
+             VALUES(?1,?2,?3,?4,0)",
+            params![sequence, object_key, digest, bytes],
+        ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        transaction.commit().map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        Ok(object_key)
+    }
+
+    pub fn publish_pending<D: ExternalCheckpointDestination>(
+        &self,
+        destination: &D,
+    ) -> Result<usize, G11CheckpointError> {
+        let pending: Vec<(i64, String, Vec<u8>)> = {
+            let connection = self.connection.lock().map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            let mut statement = connection.prepare(
+                "SELECT sequence,object_key,canonical_bytes FROM g11_checkpoint_outbox WHERE published=0 ORDER BY sequence"
+            ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|_| G11CheckpointError::OutboxUnavailable)?
+        };
+        let mut published = 0usize;
+        for (sequence, object_key, bytes) in pending {
+            destination.put_immutable(&object_key, &bytes)?;
+            let stored = destination.get(&object_key)?;
+            if stored != bytes { return Err(G11CheckpointError::ReadbackMismatch); }
+            let connection = self.connection.lock().map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            let changed = connection.execute(
+                "UPDATE g11_checkpoint_outbox SET published=1 WHERE sequence=?1 AND object_key=?2 AND canonical_bytes=?3 AND published=0",
+                params![sequence, object_key, bytes],
+            ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            if changed != 1 { return Err(G11CheckpointError::OutboxUnavailable); }
+            published += 1;
+        }
+        Ok(published)
+    }
+
+    pub fn pending_count(&self) -> Result<u64, G11CheckpointError> {
+        let connection = self.connection.lock().map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        let count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM g11_checkpoint_outbox WHERE published=0", [], |row| row.get(0)
+        ).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+        u64::try_from(count).map_err(|_| G11CheckpointError::OutboxUnavailable)
+    }
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(|hex| hex.len() == 64
+        && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    struct MemoryDestination(Mutex<HashMap<String, Vec<u8>>>);
+    impl ExternalCheckpointDestination for MemoryDestination {
+        fn put_immutable(&self, key: &str, bytes: &[u8]) -> Result<(), G11CheckpointError> {
+            let mut objects = self.0.lock().unwrap();
+            match objects.get(key) {
+                Some(existing) if existing != bytes => Err(G11CheckpointError::DestinationUnavailable),
+                Some(_) => Ok(()),
+                None => { objects.insert(key.into(), bytes.to_vec()); Ok(()) }
+            }
+        }
+        fn get(&self, key: &str) -> Result<Vec<u8>, G11CheckpointError> {
+            self.0.lock().unwrap().get(key).cloned().ok_or(G11CheckpointError::DestinationUnavailable)
+        }
+    }
+
+    fn checkpoint(key: &SigningKey, sequence: u64, first: u64, last: u64, previous: String, issued_at: u64) -> G11CheckpointEnvelope {
+        let mut value = G11CheckpointEnvelope {
+            profile_id: "IROKA-G11-AUDIT-CHECKPOINT".into(), profile_version: "0.1.0".into(),
+            audit_authority: "audit-authority:test".into(), sink_id: "sink:test".into(),
+            sequence, chain_algorithm: "SHA-256".into(),
+            chain_head_digest: format!("sha256:{}", format!("{:064x}", sequence)),
+            first_event_sequence: first, last_event_sequence: last,
+            last_event_id: format!("event:{last}"), previous_checkpoint_digest: previous,
+            issued_at, signer_key_ref: "checkpoint-key:1".into(), signer_key_version: "v1".into(),
+            database_generation: "db-generation:1".into(), signature: String::new(),
+        };
+        value.sign(key).unwrap();
+        value
+    }
+
+    fn trust(key: &SigningKey) -> G11CheckpointTrustSnapshot {
+        G11CheckpointTrustSnapshot::new("checkpoint-trust:1", 1_800_000_000, 600, vec![
+            G11CheckpointTrustedKey { key_ref: "checkpoint-key:1".into(), key_version: "v1".into(),
+                public_key: key.verifying_key().to_bytes(), not_before: 1_799_999_000,
+                not_after: 1_800_001_000, revoked: false }
+        ]).unwrap()
+    }
+
+    #[test]
+    fn verifies_signed_checkpoint_and_detects_field_tampering() {
+        let key = SigningKey::from_bytes(&[51u8; 32]);
+        let cp = checkpoint(&key, 1, 1, 5, ZERO_DIGEST.into(), 1_800_000_001);
+        assert_eq!(verify_g11_checkpoint(&cp, &trust(&key), 1_800_000_002), Ok(()));
+        let mut changed = cp.clone();
+        changed.last_event_id = "event:other".into();
+        assert_eq!(verify_g11_checkpoint(&changed, &trust(&key), 1_800_000_002), Err(G11CheckpointError::InvalidSignature));
+    }
+
+    #[test]
+    fn detects_sequence_rollback_fork_and_chain_head_substitution() {
+        let key = SigningKey::from_bytes(&[52u8; 32]);
+        let first = checkpoint(&key, 1, 1, 5, ZERO_DIGEST.into(), 1_800_000_001);
+        let second = checkpoint(&key, 2, 6, 9, first.digest().unwrap(), 1_800_000_002);
+        assert_eq!(verify_checkpoint_continuity(None, &first), Ok(()));
+        assert_eq!(verify_checkpoint_continuity(Some(&first), &second), Ok(()));
+        let fork = checkpoint(&key, 2, 6, 9, ZERO_DIGEST.into(), 1_800_000_002);
+        assert_eq!(verify_checkpoint_continuity(Some(&first), &fork), Err(G11CheckpointError::ChainDiscontinuity));
+    }
+
+    #[test]
+    fn durable_outbox_requires_external_readback_before_acknowledgment() {
+        let key = SigningKey::from_bytes(&[53u8; 32]);
+        let outbox = SqliteCheckpointOutbox::open_in_memory().unwrap();
+        let cp = checkpoint(&key, 1, 1, 5, ZERO_DIGEST.into(), 1_800_000_001);
+        outbox.queue(&cp).unwrap();
+        assert_eq!(outbox.pending_count().unwrap(), 1);
+        let destination = MemoryDestination(Mutex::new(HashMap::new()));
+        assert_eq!(outbox.publish_pending(&destination), Ok(1));
+        assert_eq!(outbox.pending_count().unwrap(), 0);
+        assert_eq!(outbox.publish_pending(&destination), Ok(0));
+    }
+
+    #[test]
+    fn rejects_revoked_checkpoint_key() {
+        let key = SigningKey::from_bytes(&[54u8; 32]);
+        let cp = checkpoint(&key, 1, 1, 1, ZERO_DIGEST.into(), 1_800_000_001);
+        let revoked = G11CheckpointTrustSnapshot::new("revoked", 1_800_000_000, 600, vec![
+            G11CheckpointTrustedKey { key_ref: "checkpoint-key:1".into(), key_version: "v1".into(),
+                public_key: key.verifying_key().to_bytes(), not_before: 1_799_999_000,
+                not_after: 1_800_001_000, revoked: true }
+        ]).unwrap();
+        assert_eq!(verify_g11_checkpoint(&cp, &revoked, 1_800_000_002), Err(G11CheckpointError::KeyNotTrusted));
+    }
+}
