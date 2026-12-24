@@ -12,7 +12,8 @@ use crate::{
     critique, validate_plan, AdapterInvocation, AdapterOutcome, Answer, CriticRecommendation,
     ExecutionControl, ModelAttribution, ModelOutput, ResourceUsage, ResultEnvelope,
     ResultEnvelopeV2, ResultStatus, TaskEnvelope, TerminationReason, Verification,
-    VerificationStatus, RESULT_V2_CONTRACT_VERSION, RESULT_V2_SCHEMA_ID,
+    VerificationStatus, ResultV2ValidationContext, RESULT_V2_CONTRACT_VERSION,
+    RESULT_V2_SCHEMA_ID,
 };
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -469,19 +470,40 @@ fn base_result(task: &TaskEnvelope, details: ResultDetails) -> ResultEnvelope {
 }
 
 fn not_invoked(task: &TaskEnvelope, reason_code: &str) -> ResultEnvelopeV2 {
+    let (status, termination) = match reason_code {
+        "CANCELLED_BEFORE_INVOCATION" => {
+            (ResultStatus::Cancelled, TerminationReason::Cancellation)
+        }
+        "TIMED_OUT_BEFORE_INVOCATION" => (ResultStatus::TimedOut, TerminationReason::Timeout),
+        "MISSING_REQUIRED_APPROVAL" | "MISSING_REQUIRED_ASSURANCE" | "AUTHORITY_ESCALATION" => {
+            (ResultStatus::Abstained, TerminationReason::Abstention)
+        }
+        "REGISTRATION_SERVICE_FAILURE"
+        | "AUTHORITY_SERVICE_FAILURE"
+        | "ASSURANCE_SERVICE_FAILURE"
+        | "EXECUTION_STOPPED" => (ResultStatus::Failed, TerminationReason::ProviderError),
+        "EXPLICIT_POLICY_DENIAL" => (ResultStatus::Denied, TerminationReason::PolicyDenial),
+        _ => (ResultStatus::Denied, TerminationReason::ValidationError),
+    };
+    let mut result = base_result(
+        task,
+        ResultDetails {
+            status,
+            answer: None,
+            termination,
+            input_units: 0,
+            output_units: 0,
+            elapsed_ms: 0,
+            unresolved: vec![reason_code.to_owned()],
+        },
+    );
+    result.model_attribution = ModelAttribution {
+        adapter_id: "not-invoked".to_owned(),
+        model_id: "not-invoked".to_owned(),
+        model_version: "not-invoked".to_owned(),
+    };
     ResultEnvelopeV2 {
-        result: base_result(
-            task,
-            ResultDetails {
-                status: ResultStatus::Denied,
-                answer: None,
-                termination: TerminationReason::ValidationError,
-                input_units: 0,
-                output_units: 0,
-                elapsed_ms: 0,
-                unresolved: vec![reason_code.to_owned()],
-            },
-        ),
+        result,
         adapter_invocation: AdapterInvocation::NotInvoked {
             reason_code: reason_code.to_owned(),
         },
@@ -658,10 +680,56 @@ pub fn run_with_inga_v2(
             unresolved: Vec::new(),
         },
     );
-    let envelope = ResultEnvelopeV2 {
+    let mut envelope = ResultEnvelopeV2 {
         result,
         adapter_invocation: invocation,
     };
+    let provenance = adapter.provenance();
+    let expected_identity = crate::AdapterIdentity {
+        adapter_id: provenance.adapter_id,
+        adapter_contract_id: provenance.contract_id,
+        adapter_contract_version: provenance.contract_version,
+        inga_build_digest: provenance.inga_build_digest,
+        circuit_digest: provenance.circuit_manifest_digest,
+    };
+    let validation_context = ResultV2ValidationContext {
+        expected_identity: &expected_identity,
+        expected_model_id: D1_CIRCUIT_ID,
+        task_id: &task.task_id,
+        correlation_id: &task.correlation_id,
+        max_input_units: task.constraints.max_input_bytes,
+        max_output_units: task.constraints.max_output_tokens.saturating_mul(32),
+        max_elapsed_ms: None,
+    };
+    if let Err(error) = envelope.validate_against(&validation_context) {
+        match error {
+            crate::ResultV2ValidationError::ResourceLimitExceeded => {
+                envelope.result.status = ResultStatus::BudgetExhausted;
+                envelope.result.answer = None;
+                envelope.result.termination = TerminationReason::Budget;
+                envelope.result.unresolved_questions.push(
+                    "RESULT_V2_RESOURCE_LIMIT_EXCEEDED".to_owned(),
+                );
+            }
+            _ => {
+                envelope.result.status = ResultStatus::Failed;
+                envelope.result.answer = None;
+                envelope.result.termination = TerminationReason::ProviderError;
+                envelope.result.unresolved_questions.push(
+                    "RESULT_V2_VALIDATION_FAILED".to_owned(),
+                );
+                if let AdapterInvocation::Invoked {
+                    outcome,
+                    error_code,
+                    ..
+                } = &mut envelope.adapter_invocation
+                {
+                    *outcome = AdapterOutcome::Failed;
+                    *error_code = Some("RESULT_V2_VALIDATION_FAILED".to_owned());
+                }
+            }
+        }
+    }
     debug_assert!(envelope.validate().is_ok());
     envelope
 }
