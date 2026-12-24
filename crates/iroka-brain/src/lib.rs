@@ -16,7 +16,7 @@ mod result_v2;
 pub mod neurogenetic;
 
 pub use inga_adapter::{
-    run_with_inga_v2, AdapterCapabilities, AdapterNegotiation, AdapterNegotiationError,
+    AdapterCapabilities, AdapterNegotiation, AdapterNegotiationError,
     AdapterNegotiationRequest, AdapterProvenance, AdapterRequest, AdapterRequestError,
     AdapterResourceUsage, AdapterResult, NeuralModelAdapter, PinnedIngaAdapter,
     ValidatedAdapterRequest, CIRCUIT_MANIFEST_BLOB, D1_ADAPTER_ID, D1_CIRCUIT_ID, D1_CONTRACT_ID,
