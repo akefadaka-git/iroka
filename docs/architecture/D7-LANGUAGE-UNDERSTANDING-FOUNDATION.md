@@ -80,7 +80,13 @@ The first tokenizer implementation uses byte-level BPE. The fixed 256-byte alpha
 
 Training is deterministic: pair frequencies are counted over the supplied corpus, the highest-frequency eligible pair is selected, and ties are resolved by bytewise token ordering. The vocabulary has stable reserved IDs (`PAD`, `UNK`, `BOS`, `EOS`), then the 256 base byte IDs, then merge IDs in learned order. The default target vocabulary is 512; the hard upper bound is 32,768 entries and the default corpus bound is 8 MiB. No random seed, third-party tokenizer, network access, filesystem write, or hidden normalization is involved. Corpus bytes are used verbatim.
 
-The binary vocabulary format is versioned and deterministic. Loading validates the magic/version, reserved-token layout, base byte alphabet, vocabulary and merge counts, merge ancestry, reconstructed token bytes, truncation, and trailing data. The trainer creates an in-memory vocabulary only; persisting or adopting a trained artifact remains a separate controlled operation. This is a tokenizer/trainer foundation, not an Amharic morphology engine or a trained language model.
+The binary vocabulary format is versioned and deterministic. Loading validates the magic/version, reserved-token layout, base byte alphabet, vocabulary and merge counts, merge ancestry, reconstructed token bytes, duplicate token bytes, duplicate merge pairs, truncation, and trailing data. Serialized input is rejected above 16 MiB before parsing; decoded UTF-8 output is capped at 8 MiB. Serialization itself returns an explicit error if the artifact exceeds the same 16 MiB ceiling.
+
+Training enforces non-overridable ceilings: 8 MiB total corpus bytes, 100,000 corpus entries, 32,768 vocabulary entries, and 64,000,000 cumulative pair-window visits across all merge rounds. A caller may choose a lower byte limit, but cannot raise the hard ceiling. Corpus byte totals and pair counters use checked arithmetic. These bounds constrain the naive repeated full-corpus pair-counting algorithm; they are safety ceilings, not a performance guarantee.
+
+The trainer can emit a reproducibility manifest containing the tokenizer schema and serialization version, exact training configuration, corpus entry count, corpus SHA-256, caller-supplied corpus provenance label, and serialized vocabulary SHA-256. The corpus digest is computed over the ordered entries using an explicit domain prefix and 64-bit little-endian length framing, so entry boundaries and order affect the digest. The vocabulary digest covers the exact serialized bytes.
+
+**Integrity and trust are separate.** SHA-256 permits independent detection of byte changes and reproducibility comparison; it does not authenticate the publisher, prove that a corpus provenance label is true, or establish trusted origin. Signing, signer identity/lifecycle, independent corpus custody, approval, and artifact adoption policy remain separate governance requirements. The trainer creates an in-memory vocabulary only; persisting or adopting a trained artifact remains a separate controlled operation. This is a tokenizer/trainer foundation, not an Amharic morphology engine or a trained language model.
 
 ## 7. Security
 
@@ -94,10 +100,13 @@ The binary vocabulary format is versioned and deterministic. Loading validates t
 ## 8. Acceptance gates
 
 The initial deterministic slice requires:
-- Amharic, English, mixed-language, and unsupported-script unit tests.
+- Amharic-script, English, mixed-language, and unsupported-script unit tests.
 - Ethiopic preservation and UTF-8 byte-offset correctness.
 - Sentence segmentation and conservative intent classification tests.
 - Empty and oversized input rejection.
+- Tokenizer hard-limit tests for corpus bytes, entry count, vocabulary size, cumulative pair work, serialized artifact size, and decoded output.
+- Adversarial artifact tests for duplicate token bytes, duplicate/noncanonical merge lineage, malformed records, truncation, and trailing data.
+- Deterministic manifest/digest tests and explicit separation of integrity from trusted provenance.
 - No network or persistence dependency.
 - Exact-SHA formatting, compilation, tests, production-feature check, and Clippy evidence before acceptance.
 
@@ -113,7 +122,10 @@ Implemented in this source increment:
 - Heuristic Amharic/English intent candidates with ambiguity handling.
 - Bounded analysis API and unit tests.
 - Deterministic byte-level BPE vocabulary trainer with fixed byte IDs, deterministic frequency merges, UTF-8 round-trip encoding/decoding, and versioned serialization validation.
-- Workspace and lockfile registration.
+- Non-overridable training, pair-work, serialization, and decode-output resource ceilings with checked counters.
+- Strict duplicate-token and merge-lineage validation plus adversarial regression tests.
+- Reproducibility manifest with ordered/framed corpus digest, vocabulary digest, schema/version, configuration, and provenance label.
+- SHA-256 dependency and lockfile registration.
 
 Not yet implemented or verified:
 - No trained vocabulary artifact has yet been produced from a curated, provenance-reviewed corpus.
@@ -123,6 +135,7 @@ Not yet implemented or verified:
 - Contextual conversation memory and reference resolution.
 - Natural-language generation.
 - Native-speaker benchmark and measured accuracy.
-- Compilation, formatting, tests, and Clippy at the new exact SHA.
+- Compilation, formatting, tests, and Clippy at the new exact SHA; the added tests are source-present but remain unexecuted.
+- Trusted signer/provenance verification and controlled artifact adoption.
 
 No workflow was run as part of this increment.
