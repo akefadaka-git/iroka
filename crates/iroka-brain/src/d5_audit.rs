@@ -72,6 +72,9 @@ impl<C: G11CheckpointVerifier> D5DurableAuditSink for CheckpointedSqliteAuditSin
         &self,
         time: &TrustedTimeObservation,
     ) -> Result<(), D5AuditSinkError> {
+        if !time.is_fresh() {
+            return Err(D5AuditSinkError::Unavailable);
+        }
         self.local.verify_integrity().map_err(map_store_error)?;
         let (sequence, head_hash) = self.local.head().map_err(map_store_error)?;
         let checkpoint_ref = self
