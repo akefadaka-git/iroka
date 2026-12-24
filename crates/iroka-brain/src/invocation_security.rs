@@ -34,6 +34,14 @@ fn invocation_event_id(task: &TaskEnvelope, request: &AdapterRequest, gate: &str
     format!("brain-inga-invocation:{}:{}:{gate}", task.task_id, request.request_id)
 }
 
+/// Exact G02 resource string that Owner approvals must bind to for this adapter.
+pub fn brain_adapter_resource() -> String {
+    format!(
+        "adapter:{}@{}/circuit:{}",
+        D1_ADAPTER_ID, D1_CONTRACT_VERSION, D1_CIRCUIT_ID
+    )
+}
+
 const PINNED_CONTRACT_IDS: &[&str] = &[
     "iroka.brain.neural-model-adapter@1.0.0",
     "g01.identity-contract@0.2",
@@ -115,10 +123,7 @@ impl<'a, R: RevocationChecker, S: AuditSink> KernelD5Authority<'a, R, S> {
         }
         let identity_event_id = invocation_event_id(task, request, "g01-authentication");
         let authorization_event_id = invocation_event_id(task, request, "g02-authorization");
-        let resource = format!(
-            "adapter:{}@{}/circuit:{}",
-            D1_ADAPTER_ID, D1_CONTRACT_VERSION, D1_CIRCUIT_ID
-        );
+        let resource = brain_adapter_resource();
         let emergency_stop_active = self
             .emergency_stop
             .is_active()
