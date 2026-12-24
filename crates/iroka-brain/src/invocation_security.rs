@@ -55,7 +55,11 @@ pub enum EmergencyStopUnavailable { Unavailable }
 
 /// Must read the live owner-governed emergency-stop coordinator on every call.
 /// An unavailable state is a hard failure; callers must never default to false.
-pub trait EmergencyStopState: Send + Sync {
+///
+/// # Safety
+/// Implementors must report the authoritative live emergency-stop state and
+/// return an error whenever that state cannot be established.
+pub unsafe trait EmergencyStopState: Send + Sync {
     fn is_active(&self) -> Result<bool, EmergencyStopUnavailable>;
 }
 
@@ -217,7 +221,10 @@ pub enum G07DelegationError {
     Unavailable,
 }
 
-pub trait G07DelegationVerifier: Send + Sync {
+/// # Safety
+/// Implementors must enforce the owner-approved G07 proof, chain, attenuation,
+/// expiry and revocation rules and durably audit each decision before return.
+pub unsafe trait G07DelegationVerifier: Send + Sync {
     /// Exact supported G07 gene contract version.
     fn contract_version(&self) -> &str;
 
@@ -341,7 +348,10 @@ pub enum G11AssuranceError {
     Unavailable,
 }
 
-pub trait G11AssuranceProvider: Send + Sync {
+/// # Safety
+/// Implementors must call the authoritative G11 validator/attester, verify
+/// the attestation independently, and durably audit both outcomes before return.
+pub unsafe trait G11AssuranceProvider: Send + Sync {
     /// Version of the deployed G11 validator implementation, not its schema.
     fn validator_version(&self) -> &str;
 
