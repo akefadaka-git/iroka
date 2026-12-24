@@ -1,0 +1,23 @@
+{
+  "schema_id": "iroka.inga.circuit-manifest.v1",
+  "contract_version": "1.0.0",
+  "circuit_id": "inga.synthetic.two-input-one-output.v1",
+  "network_id": "inga.synthetic.weighted-mean.v1",
+  "region": "spatial_relational",
+  "topology": "feed_forward",
+  "inputs": [
+    {"cell_id": "input_left", "minimum_micros": -1000000, "maximum_micros": 1000000},
+    {"cell_id": "input_right", "minimum_micros": -1000000, "maximum_micros": 1000000}
+  ],
+  "outputs": [{"cell_id": "output"}],
+  "cells": [
+    {"cell_id": "input_left", "kind": "sensory_neuron", "status": "structurally_verified", "activation": "clipped_linear"},
+    {"cell_id": "input_right", "kind": "sensory_neuron", "status": "structurally_verified", "activation": "clipped_linear"},
+    {"cell_id": "output", "kind": "motor_neuron", "status": "structurally_verified", "activation": "clipped_linear"}
+  ],
+  "synapses": [
+    {"synapse_id": "left-half", "source": "input_left", "destination": "output", "weight_micros": 500000, "polarity": "excitatory", "plasticity": "frozen"},
+    {"synapse_id": "right-half", "source": "input_right", "destination": "output", "weight_micros": 500000, "polarity": "excitatory", "plasticity": "frozen"}
+  ],
+  "semantics": "Deterministic weighted mean of two caller-supplied signed fixed-point values. This circuit does not encode text, perform natural-language reasoning, learn, persist, or authorize effects."
+}

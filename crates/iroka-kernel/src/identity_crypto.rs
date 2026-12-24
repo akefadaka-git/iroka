@@ -129,6 +129,7 @@ pub enum CredentialError {
     RevokedCredential,
     RevokedKey,
     RevocationUnavailable,
+    TrustedTimeStale,
 }
 
 /// Implementations must read authoritative, current revocation state.
@@ -324,6 +325,18 @@ impl<R: RevocationChecker> Ed25519CredentialVerifier<R> {
         Ok(VerifiedPrincipal::from_verified_credential(
             claims.sub, claims.iss, claims.jti,
         ))
+    }
+    /// Authenticate using one opaque Kernel-issued time observation.
+    pub fn authenticate_at(
+        &self,
+        compact_token: &str,
+        expected_audience: &str,
+        time: &crate::TrustedTimeObservation,
+    ) -> Result<VerifiedPrincipal, CredentialError> {
+        if !time.is_fresh() {
+            return Err(CredentialError::TrustedTimeStale);
+        }
+        self.authenticate(compact_token, expected_audience, time.unix_seconds())
     }
 }
 

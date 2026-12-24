@@ -202,7 +202,7 @@ where
 pub fn authorize_authenticated_with_owner_approval<S: AuditSink>(
     request: &AuthorizationRequest,
     principal: &VerifiedPrincipal,
-    genesis: &crate::igacms::VerifiedGenesis,
+    genesis: &crate::VerifiedGenesis,
     approval: Option<&SignedOwnerApproval>,
     owner_approval_verifier: &OwnerApprovalVerifier,
     audit_sink: &S,
@@ -278,6 +278,81 @@ pub fn authorize_authenticated_with_owner_approval<S: AuditSink>(
         policy.version(),
         decision.code(),
         now,
+    );
+    record_decision(audit_sink, &event, decision)
+}
+
+/// G02 authorization entry point bound to one Kernel-issued time observation.
+/// The same observation should be reused by G01, G07 and G11 in the transaction.
+#[allow(clippy::too_many_arguments)]
+pub fn authorize_authenticated_with_owner_approval_at<S: AuditSink>(
+    request: &AuthorizationRequest,
+    principal: &VerifiedPrincipal,
+    genesis: &crate::igacms::VerifiedGenesis,
+    approval: Option<&SignedOwnerApproval>,
+    owner_approval_verifier: &OwnerApprovalVerifier,
+    audit_sink: &S,
+    policy: &Policy,
+    time: &crate::TrustedTimeObservation,
+    emergency_stop_active: bool,
+    event_id: &str,
+    correlation_id: &str,
+) -> Decision {
+    if !time.is_fresh() {
+        return Decision::new(
+            DecisionCode::Escalate,
+            DecisionReason::TrustedTimeUnavailable,
+            policy.version(),
+        );
+    }
+    authorize_authenticated_with_owner_approval(
+        request,
+        principal,
+        genesis,
+        approval,
+        owner_approval_verifier,
+        audit_sink,
+        policy,
+        time.unix_seconds(),
+        emergency_stop_active,
+        event_id,
+        correlation_id,
+    )
+}
+
+/// Append a G01 credential rejection to the G11 audit sink using the same
+/// Kernel-issued time observation as the surrounding invocation transaction.
+#[allow(clippy::too_many_arguments)]
+pub fn record_authentication_failure_at<S: AuditSink>(
+    audit_sink: &S,
+    policy: &Policy,
+    time: &crate::TrustedTimeObservation,
+    event_id: &str,
+    correlation_id: &str,
+    capability: &str,
+    resource: &str,
+) -> Decision {
+    if !time.is_fresh() {
+        return Decision::new(
+            DecisionCode::Escalate,
+            DecisionReason::TrustedTimeUnavailable,
+            policy.version(),
+        );
+    }
+    let decision = Decision::new(
+        DecisionCode::Deny,
+        DecisionReason::IdentityVerificationFailed,
+        policy.version(),
+    );
+    let event = AuditEvent::new(
+        event_id,
+        correlation_id,
+        "unverified-principal",
+        capability,
+        resource,
+        policy.version(),
+        DecisionCode::Deny,
+        time.unix_seconds(),
     );
     record_decision(audit_sink, &event, decision)
 }

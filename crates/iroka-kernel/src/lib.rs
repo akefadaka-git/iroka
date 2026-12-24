@@ -16,6 +16,7 @@ mod policy;
 mod request;
 mod security_store;
 mod service;
+mod time;
 mod trust_lifecycle;
 
 pub use assurance::{record_decision, AuditError, AuditEvent, AuditSink};
@@ -47,12 +48,16 @@ pub use owner_approval::{
     OwnerApprovalError, OwnerApprovalPayload, OwnerApprovalVerifier, OwnerSecurityAction,
     OwnerSecurityCommandPayload, SignedOwnerApproval, SignedOwnerSecurityCommand, TrustedOwnerKey,
 };
-pub use policy::{Policy, RiskLevel};
+pub use policy::{Policy, PolicyDigestError, RiskLevel};
 pub use request::AuthorizationRequest;
 pub use security_store::{SecurityStoreError, SqliteSecurityStore};
-pub use service::authorize_authenticated_with_owner_approval;
 #[cfg(test)]
 pub(crate) use service::{authorize, authorize_authenticated};
+pub use service::{
+    authorize_authenticated_with_owner_approval, authorize_authenticated_with_owner_approval_at,
+    record_authentication_failure_at,
+};
+pub use time::{TrustedClock, TrustedTimeError, TrustedTimeObservation};
 pub use trust_lifecycle::{
     verify_and_install_trust_bundle, verify_and_install_trust_bundle_with_roots, SignedTrustBundle,
     TrustBundleError, TrustBundlePayload, TrustRoot, TrustRootSet, TrustSnapshotManager,

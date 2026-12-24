@@ -1,14 +1,44 @@
 //! IROKA BRAIN G03 bounded cognitive core.
 //!
-//! This crate implements the offline synthetic first increment. It validates
-//! versioned task envelopes, applies strict local resource bounds, produces a
-//! deterministic plan, invokes only an injected model adapter, critiques the
-//! result, and returns an attributable terminal envelope.
+//! This crate implements the bounded BRAIN core and D5's authorization-gated
+//! INGA adapter composition. It validates versioned task envelopes, applies
+//! local resource bounds, produces deterministic plans, invokes the pinned
+//! adapter only through the G01/G02/G07/G11 gate, critiques results, and returns
+//! attributable result-v2 envelopes.
 //!
-//! It deliberately does not authenticate principals, resolve tenants, decide
-//! policy, retrieve knowledge, access memory/perception, persist state, delegate
-//! agents, invoke tools, or perform protected effects. Those authorities remain
-//! with their owning Genome domains and a separately verified composition root.
+//! BRAIN does not implement parallel identity, governance, delegation, assurance,
+//! memory, learning, persistence, tool, or protected-effect authorities. D5
+//! delegates identity and Owner approval to Kernel G01/G02, delegation to G07,
+//! and artifact validation/attestation/audit to G11. G05 remains the sole memory
+//! authority; G10 remains the Learning authority. No raw adapter execution API
+//! or public neurogenetic module is exposed.
+
+mod inga_adapter;
+mod invocation_security;
+mod result_v2;
+
+#[allow(dead_code)]
+mod neurogenetic;
+
+pub use inga_adapter::{
+    AdapterCapabilities, AdapterNegotiation, AdapterNegotiationError, AdapterNegotiationRequest,
+    AdapterProvenance, AdapterRequest, AdapterRequestError, AdapterResourceUsage, AdapterResult,
+    PinnedIngaAdapter, CIRCUIT_MANIFEST_BLOB, D1_ADAPTER_ID, D1_CIRCUIT_ID, D1_CONTRACT_ID,
+    D1_CONTRACT_VERSION, INGA_BUILD_DIGEST, INGA_SOURCE_COMMIT,
+};
+pub use invocation_security::{
+    brain_adapter_resource, run_with_inga_v2_authorized, D5AuditSinkError, D5DurableAuditSink,
+    EmergencyStopState, EmergencyStopUnavailable, G07DelegationError, G07DelegationInput,
+    G07DelegationOutput, G07DelegationVerifier, G11AssuranceError, G11AssuranceProvider,
+    G11AttestationInput, G11AttestationOutput, G11ValidatorInput, G11ValidatorOutput,
+    G11VerificationStatus, KernelD5Authority, BRAIN_ADAPTER_INVOKE_CAPABILITY,
+    D4_INTEGRATION_SPEC_VERSION, G11_VALIDATOR_SCHEMA_VERSION,
+};
+pub use result_v2::{
+    AdapterIdentity, AdapterInvocation, AdapterInvocationState, AdapterOutcome, ResultEnvelopeV2,
+    ResultV2ValidationContext, ResultV2ValidationError, RESULT_V2_CONTRACT_VERSION,
+    RESULT_V2_SCHEMA_ID,
+};
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -16,7 +46,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const TASK_SCHEMA_ID: &str = "iroka.brain.task.v1";
 pub const RESULT_SCHEMA_ID: &str = "iroka.brain.result.v1";
@@ -338,6 +368,13 @@ impl ExecutionControl {
     }
     pub fn cancellation_token(&self) -> CancellationToken {
         self.cancellation.clone()
+    }
+    /// Require a trusted monotonic deadline no farther than max_window away.
+    pub fn deadline_within(&self, max_window: Duration) -> bool {
+        self.deadline.is_some_and(|deadline| {
+            let now = Instant::now();
+            deadline > now && deadline.duration_since(now) <= max_window
+        })
     }
     pub fn stop_reason(&self) -> Option<ExecutionStop> {
         if self.cancellation.is_cancelled() {
@@ -1108,5 +1145,27 @@ mod tests {
         let answer = result.answer.unwrap();
         assert_eq!(answer.locale, "am-ET");
         assert!(answer.content.starts_with("Synthetic response"));
+    }
+}
+#[cfg(test)]
+mod execution_control_tests {
+    use super::*;
+
+    #[test]
+    fn d5_deadline_must_be_present_and_within_the_maximum_window() {
+        let absent = ExecutionControl::default();
+        assert!(!absent.deadline_within(Duration::from_secs(30)));
+
+        let bounded = ExecutionControl::new(
+            CancellationToken::new(),
+            Some(Instant::now() + Duration::from_secs(10)),
+        );
+        assert!(bounded.deadline_within(Duration::from_secs(30)));
+
+        let excessive = ExecutionControl::new(
+            CancellationToken::new(),
+            Some(Instant::now() + Duration::from_secs(31)),
+        );
+        assert!(!excessive.deadline_within(Duration::from_secs(30)));
     }
 }
