@@ -100,20 +100,9 @@ pub enum AdapterRequestError {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ValidatedAdapterRequest {
-    request_id: String,
     inputs: [CellInput; 2],
     input_bytes: usize,
     max_output_bytes: usize,
-}
-
-impl ValidatedAdapterRequest {
-    pub fn request_id(&self) -> &str {
-        &self.request_id
-    }
-
-    pub fn inputs(&self) -> &[CellInput; 2] {
-        &self.inputs
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -353,7 +342,6 @@ impl NeuralModelAdapter for PinnedIngaAdapter {
             return Err(AdapterRequestError::InputTooLarge);
         }
         Ok(ValidatedAdapterRequest {
-            request_id: request.request_id.clone(),
             inputs,
             input_bytes,
             max_output_bytes: task.constraints.max_output_tokens.saturating_mul(32),
