@@ -13,9 +13,9 @@ pub const DEFAULT_MAX_INPUT_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
-    Amharic,
+    EthiopicScript,
     English,
-    MixedAmharicEnglish,
+    MixedEthiopicEnglish,
     Unknown,
 }
 
@@ -117,8 +117,9 @@ fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || is_ethiopic_mark(ch)
 }
 
-/// Identify supported scripts conservatively. Non-ASCII scripts other than
-/// Ethiopic are not mislabeled as English.
+/// Identify supported scripts conservatively. Ethiopic script is not sufficient
+/// to distinguish Amharic from Tigrinya or other Ethiopic-script languages.
+/// Non-ASCII scripts other than Ethiopic are not mislabeled as English.
 pub fn identify_language(input: &str) -> (Language, f32) {
     let mut ethiopic = 0usize;
     let mut latin = 0usize;
@@ -137,8 +138,8 @@ pub fn identify_language(input: &str) -> (Language, f32) {
         return (Language::Unknown, 0.0);
     }
     let language = match (ethiopic > 0, latin > 0) {
-        (true, true) => Language::MixedAmharicEnglish,
-        (true, false) => Language::Amharic,
+        (true, true) => Language::MixedEthiopicEnglish,
+        (true, false) => Language::EthiopicScript,
         (false, true) => Language::English,
         (false, false) => Language::Unknown,
     };
@@ -291,9 +292,9 @@ mod tests {
 
     #[test]
     fn identifies_supported_and_mixed_languages() {
-        assert_eq!(identify_language("ሰላም ዓለም").0, Language::Amharic);
+        assert_eq!(identify_language("ሰላም ዓለም").0, Language::EthiopicScript);
         assert_eq!(identify_language("Hello world").0, Language::English);
-        assert_eq!(identify_language("ሰላም hello").0, Language::MixedAmharicEnglish);
+        assert_eq!(identify_language("ሰላም hello").0, Language::MixedEthiopicEnglish);
         assert_eq!(identify_language("مرحبا").0, Language::Unknown);
     }
 
