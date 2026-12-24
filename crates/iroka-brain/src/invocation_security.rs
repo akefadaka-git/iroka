@@ -278,6 +278,7 @@ pub unsafe trait G07DelegationVerifier: Send + Sync {
         &self,
         input: &G07DelegationInput,
         time: &TrustedTimeObservation,
+        audit_sink: &dyn D5DurableAuditSink,
         event_id: &str,
         correlation_id: &str,
     ) -> Result<G07DelegationOutput, G07DelegationError>;
@@ -405,6 +406,7 @@ pub unsafe trait G11AssuranceProvider: Send + Sync {
         &self,
         input: &G11ValidatorInput,
         time: &TrustedTimeObservation,
+        audit_sink: &dyn D5DurableAuditSink,
         event_id: &str,
         correlation_id: &str,
     ) -> Result<G11ValidatorOutput, G11AssuranceError>;
@@ -427,6 +429,7 @@ pub unsafe trait G11AssuranceProvider: Send + Sync {
         &self,
         input: &G11AttestationInput,
         time: &TrustedTimeObservation,
+        audit_sink: &dyn D5DurableAuditSink,
         event_id: &str,
         correlation_id: &str,
     ) -> Result<G11AttestationOutput, G11AssuranceError>;
@@ -550,12 +553,17 @@ where
             return not_invoked(task, "DELEGATION_REJECTED");
         }
         let delegation_event_id = invocation_event_id(task, request, "g07-delegation");
-        let delegation_output = match delegation_verifier.verify(
+        let delegation_result = delegation_verifier.verify(
             delegation_input,
             &time,
+            authority.audit_sink,
             &delegation_event_id,
             &task.correlation_id,
-        ) {
+        );
+        if authority.audit_sink.ensure_integrity(&time).is_err() {
+            return not_invoked(task, "AUTHORITY_SERVICE_FAILURE");
+        }
+        let delegation_output = match delegation_result {
             Ok(output) => output,
             Err(G07DelegationError::Rejected) => {
                 return not_invoked(task, "DELEGATION_REJECTED")
@@ -662,12 +670,17 @@ where
         return not_invoked(task, "ASSURANCE_SERVICE_FAILURE");
     }
     let validation_event_id = invocation_event_id(task, request, "g11-validator");
-    let validation = match assurance_provider.validate(
+    let validation_result = assurance_provider.validate(
         &validator_input,
         &time,
+        authority.audit_sink,
         &validation_event_id,
         &task.correlation_id,
-    ) {
+    );
+    if authority.audit_sink.ensure_integrity(&time).is_err() {
+        return not_invoked(task, "ASSURANCE_SERVICE_FAILURE");
+    }
+    let validation = match validation_result {
         Ok(output) => output,
         Err(G11AssuranceError::Rejected) => {
             return not_invoked(task, "MISSING_REQUIRED_ASSURANCE")
@@ -715,12 +728,17 @@ where
         return not_invoked(task, "ASSURANCE_SERVICE_FAILURE");
     }
     let attestation_event_id = invocation_event_id(task, request, "g11-attestation");
-    let attestation = match assurance_provider.attest(
+    let attestation_result = assurance_provider.attest(
         &attestation_input,
         &time,
+        authority.audit_sink,
         &attestation_event_id,
         &task.correlation_id,
-    ) {
+    );
+    if authority.audit_sink.ensure_integrity(&time).is_err() {
+        return not_invoked(task, "ASSURANCE_SERVICE_FAILURE");
+    }
+    let attestation = match attestation_result {
         Ok(output) => output,
         Err(G11AssuranceError::Rejected) => {
             return not_invoked(task, "MISSING_REQUIRED_ASSURANCE")
