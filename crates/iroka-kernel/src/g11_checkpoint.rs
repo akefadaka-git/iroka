@@ -1192,3 +1192,176 @@ fn reconcile_checkpoint_records(
         findings,
     }
 }
+
+
+#[cfg(test)]
+mod reconciliation_tests {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+
+    fn test_checkpoint(
+        key: &SigningKey,
+        sequence: u64,
+        first: u64,
+        last: u64,
+        previous: String,
+        issued_at: u64,
+    ) -> G11CheckpointEnvelope {
+        let mut checkpoint = G11CheckpointEnvelope {
+            profile_id: "IROKA-G11-AUDIT-CHECKPOINT".into(),
+            profile_version: "0.1.0".into(),
+            audit_authority: "audit-authority:test".into(),
+            sink_id: "sink:test".into(),
+            sequence,
+            chain_algorithm: "SHA-256".into(),
+            chain_head_digest: format!("sha256:{:064x}", sequence),
+            first_event_sequence: first,
+            last_event_sequence: last,
+            last_event_id: format!("event:{last}"),
+            previous_checkpoint_digest: previous,
+            issued_at,
+            signer_key_ref: "checkpoint-key:reconcile".into(),
+            signer_key_version: "v1".into(),
+            database_generation: "db-generation:reconcile".into(),
+            signature: String::new(),
+        };
+        checkpoint.sign(key).unwrap();
+        checkpoint
+    }
+
+    fn test_trust(key: &SigningKey) -> G11CheckpointTrustSnapshot {
+        G11CheckpointTrustSnapshot::new(
+            "reconciliation-trust-v1",
+            1_800_000_000,
+            600,
+            vec![G11CheckpointTrustedKey {
+                key_ref: "checkpoint-key:reconcile".into(),
+                key_version: "v1".into(),
+                public_key: key.verifying_key().to_bytes(),
+                not_before: 1_799_999_000,
+                not_after: 1_800_001_000,
+                revoked: false,
+            }],
+        )
+        .unwrap()
+    }
+
+    fn record(checkpoint: &G11CheckpointEnvelope) -> ExternalCheckpointRecord {
+        ExternalCheckpointRecord {
+            object_key: format!(
+                "g11/checkpoints/{:020}/{}.jcs",
+                checkpoint.sequence,
+                checkpoint.digest().unwrap().trim_start_matches("sha256:")
+            ),
+            bytes: checkpoint.canonical_signed_bytes().unwrap(),
+        }
+    }
+
+    fn local_record(checkpoint: &G11CheckpointEnvelope) -> (u64, String, Vec<u8>) {
+        let external = record(checkpoint);
+        (checkpoint.sequence, external.object_key, external.bytes)
+    }
+
+    #[test]
+    fn reconciliation_accepts_complete_trusted_sequential_history() {
+        let key = SigningKey::from_bytes(&[81u8; 32]);
+        let first = test_checkpoint(&key, 1, 1, 4, ZERO_DIGEST.into(), 1_800_000_001);
+        let second = test_checkpoint(
+            &key,
+            2,
+            5,
+            8,
+            first.digest().unwrap(),
+            1_800_000_002,
+        );
+        let local = vec![local_record(&first), local_record(&second)];
+        let external = vec![record(&first), record(&second)];
+        let report =
+            reconcile_checkpoint_records(&local, &external, &test_trust(&key), 1_800_000_003);
+        assert!(report.is_consistent(), "{:?}", report.findings);
+        assert_eq!(report.local_record_count, 2);
+        assert_eq!(report.external_record_count, 2);
+    }
+
+    #[test]
+    fn reconciliation_detects_missing_unknown_duplicate_and_reordered_records() {
+        let key = SigningKey::from_bytes(&[82u8; 32]);
+        let first = test_checkpoint(&key, 1, 1, 4, ZERO_DIGEST.into(), 1_800_000_001);
+        let second = test_checkpoint(
+            &key,
+            2,
+            5,
+            8,
+            first.digest().unwrap(),
+            1_800_000_002,
+        );
+        let third = test_checkpoint(
+            &key,
+            3,
+            9,
+            12,
+            second.digest().unwrap(),
+            1_800_000_003,
+        );
+        let local = vec![local_record(&first), local_record(&second)];
+        let external = vec![record(&second), record(&first), record(&first), record(&third)];
+        let report =
+            reconcile_checkpoint_records(&local, &external, &test_trust(&key), 1_800_000_004);
+        assert!(report.findings.iter().any(|finding| matches!(
+            finding,
+            G11CheckpointReconciliationFinding::ReorderedExternalRecords { .. }
+        )));
+        assert!(report.findings.iter().any(|finding| matches!(
+            finding,
+            G11CheckpointReconciliationFinding::DuplicateExternalSequence { sequence: 1 }
+        )));
+        assert!(report.findings.iter().any(|finding| matches!(
+            finding,
+            G11CheckpointReconciliationFinding::UnknownExternalRecord { sequence: 3, .. }
+        )));
+        assert!(report.findings.iter().any(|finding| matches!(
+            finding,
+            G11CheckpointReconciliationFinding::MissingExternalRecord { sequence: 2, .. }
+        )));
+    }
+
+    #[test]
+    fn reconciliation_detects_conflicting_fork_invalid_bytes_and_untrusted_key() {
+        let key = SigningKey::from_bytes(&[83u8; 32]);
+        let first = test_checkpoint(&key, 1, 1, 4, ZERO_DIGEST.into(), 1_800_000_001);
+        let mut fork = first.clone();
+        fork.chain_head_digest = format!("sha256:{:064x}", 99);
+        fork.sign(&key).unwrap();
+        let mut invalid = record(&first);
+        invalid.bytes[0] ^= 0x01;
+        let mut revoked = test_trust(&key);
+        revoked = G11CheckpointTrustSnapshot::new(
+            "revoked-reconciliation-trust",
+            1_800_000_000,
+            600,
+            vec![G11CheckpointTrustedKey {
+                key_ref: "checkpoint-key:reconcile".into(),
+                key_version: "v1".into(),
+                public_key: key.verifying_key().to_bytes(),
+                not_before: 1_799_999_000,
+                not_after: 1_800_001_000,
+                revoked: true,
+            }],
+        )
+        .unwrap();
+        let external = vec![record(&first), record(&fork), invalid];
+        let report = reconcile_checkpoint_records(&[], &external, &revoked, 1_800_000_003);
+        assert!(report.findings.iter().any(|finding| matches!(
+            finding,
+            G11CheckpointReconciliationFinding::ConflictingExternalSequence { sequence: 1 }
+        )));
+        assert!(report.findings.iter().any(|finding| matches!(
+            finding,
+            G11CheckpointReconciliationFinding::InvalidExternalRecord { .. }
+        )));
+        assert!(report.findings.iter().any(|finding| matches!(
+            finding,
+            G11CheckpointReconciliationFinding::UntrustedExternalRecord { sequence: 1 }
+        )));
+    }
+}
