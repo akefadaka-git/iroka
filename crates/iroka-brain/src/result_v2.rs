@@ -241,7 +241,8 @@ fn expected_pre_invocation_status(reason_code: &str) -> Option<ResultStatus> {
         "TIMED_OUT_BEFORE_INVOCATION" => Some(ResultStatus::TimedOut),
         "REGISTRATION_SERVICE_FAILURE"
         | "AUTHORITY_SERVICE_FAILURE"
-        | "ASSURANCE_SERVICE_FAILURE" => Some(ResultStatus::Failed),
+        | "ASSURANCE_SERVICE_FAILURE"
+        | "EXECUTION_STOPPED" => Some(ResultStatus::Failed),
         _ => None,
     }
 }
@@ -374,10 +375,16 @@ mod tests {
 
     #[test]
     fn pre_invocation_rejection_is_distinct_from_adapter_rejection() {
+        let mut result = base_result(ResultStatus::Denied);
+        result.model_attribution = ModelAttribution {
+            adapter_id: "not-invoked".to_owned(),
+            model_id: "not-invoked".to_owned(),
+            model_version: "not-invoked".to_owned(),
+        };
         let envelope = ResultEnvelopeV2 {
-            result: base_result(ResultStatus::Denied),
+            result,
             adapter_invocation: AdapterInvocation::NotInvoked {
-                reason_code: "UNSUPPORTED_ADAPTER_VERSION".to_owned(),
+                reason_code: "UNSUPPORTED_ADAPTER_CONTRACT_VERSION".to_owned(),
             },
         };
         envelope.validate().unwrap();
@@ -433,6 +440,162 @@ mod tests {
         assert_eq!(
             envelope.validate(),
             Err(ResultV2ValidationError::IncompleteAdapterIdentity)
+        );
+    }
+
+    #[test]
+    fn completed_outcome_accepts_only_the_four_d4_brain_statuses() {
+        for status in [
+            ResultStatus::Completed,
+            ResultStatus::Partial,
+            ResultStatus::Abstained,
+            ResultStatus::BudgetExhausted,
+        ] {
+            let envelope = ResultEnvelopeV2 {
+                result: base_result(status),
+                adapter_invocation: AdapterInvocation::Invoked {
+                    identity: identity(),
+                    outcome: AdapterOutcome::Completed,
+                    error_code: None,
+                },
+            };
+            assert!(envelope.validate().is_ok());
+        }
+        let invalid = ResultEnvelopeV2 {
+            result: base_result(ResultStatus::Denied),
+            adapter_invocation: AdapterInvocation::Invoked {
+                identity: identity(),
+                outcome: AdapterOutcome::Completed,
+                error_code: None,
+            },
+        };
+        assert_eq!(
+            invalid.validate(),
+            Err(ResultV2ValidationError::IncompatibleBrainStatus)
+        );
+    }
+
+    #[test]
+    fn completed_outcome_rejects_even_an_empty_error_code() {
+        let envelope = ResultEnvelopeV2 {
+            result: base_result(ResultStatus::Completed),
+            adapter_invocation: AdapterInvocation::Invoked {
+                identity: identity(),
+                outcome: AdapterOutcome::Completed,
+                error_code: Some(String::new()),
+            },
+        };
+        assert_eq!(
+            envelope.validate(),
+            Err(ResultV2ValidationError::UnexpectedErrorCode)
+        );
+    }
+
+    #[test]
+    fn pre_invocation_statuses_are_reason_bound_and_fail_closed() {
+        let cases = [
+            ("UNSUPPORTED_ADAPTER_CONTRACT_VERSION", ResultStatus::Denied),
+            ("MISSING_REQUIRED_APPROVAL", ResultStatus::Abstained),
+            ("MISSING_REQUIRED_ASSURANCE", ResultStatus::Abstained),
+            ("AUTHORITY_ESCALATION", ResultStatus::Abstained),
+            ("CANCELLED_BEFORE_INVOCATION", ResultStatus::Cancelled),
+            ("TIMED_OUT_BEFORE_INVOCATION", ResultStatus::TimedOut),
+            ("AUTHORITY_SERVICE_FAILURE", ResultStatus::Failed),
+        ];
+        for (reason, status) in cases {
+            let mut result = base_result(status);
+            result.answer = None;
+            result.model_attribution = ModelAttribution {
+                adapter_id: "not-invoked".to_owned(),
+                model_id: "not-invoked".to_owned(),
+                model_version: "not-invoked".to_owned(),
+            };
+            result.resource_usage = ResourceUsage {
+                input_units: 0,
+                output_units: 0,
+                elapsed_ms: 0,
+            };
+            let envelope = ResultEnvelopeV2 {
+                result,
+                adapter_invocation: AdapterInvocation::NotInvoked {
+                    reason_code: reason.to_owned(),
+                },
+            };
+            assert!(envelope.validate().is_ok(), "{reason}");
+        }
+    }
+
+    #[test]
+    fn pre_invocation_cannot_claim_invocation_identity_or_resources() {
+        let mut result = base_result(ResultStatus::Cancelled);
+        result.answer = None;
+        result.resource_usage = ResourceUsage {
+            input_units: 0,
+            output_units: 0,
+            elapsed_ms: 0,
+        };
+        let envelope = ResultEnvelopeV2 {
+            result,
+            adapter_invocation: AdapterInvocation::NotInvoked {
+                reason_code: "CANCELLED_BEFORE_INVOCATION".to_owned(),
+            },
+        };
+        assert_eq!(
+            envelope.validate(),
+            Err(ResultV2ValidationError::InvalidPreInvocationPayload)
+        );
+    }
+
+    #[test]
+    fn validate_against_binds_pinned_identity_and_resource_limits() {
+        let expected = identity();
+        let context = ResultV2ValidationContext {
+            expected_identity: &expected,
+            expected_model_id: "inga",
+            task_id: "task-v2",
+            correlation_id: "corr-v2",
+            max_input_units: 2,
+            max_output_units: 100,
+            max_elapsed_ms: Some(10),
+        };
+        let envelope = ResultEnvelopeV2 {
+            result: {
+                let mut result = base_result(ResultStatus::Completed);
+                result.model_attribution.model_id = "inga".to_owned();
+                result.model_attribution.model_version = expected.inga_build_digest.clone();
+                result
+            },
+            adapter_invocation: AdapterInvocation::Invoked {
+                identity: expected.clone(),
+                outcome: AdapterOutcome::Completed,
+                error_code: None,
+            },
+        };
+        assert_eq!(
+            envelope.validate_against(&context),
+            Err(ResultV2ValidationError::ResourceLimitExceeded)
+        );
+        let wrong_identity = AdapterIdentity {
+            circuit_digest: "sha256:other".to_owned(),
+            ..expected.clone()
+        };
+        let wrong = ResultEnvelopeV2 {
+            result: envelope.result.clone(),
+            adapter_invocation: AdapterInvocation::Invoked {
+                identity: wrong_identity,
+                outcome: AdapterOutcome::Completed,
+                error_code: None,
+            },
+        };
+        let generous = ResultV2ValidationContext {
+            max_input_units: usize::MAX,
+            max_output_units: usize::MAX,
+            max_elapsed_ms: None,
+            ..context
+        };
+        assert_eq!(
+            wrong.validate_against(&generous),
+            Err(ResultV2ValidationError::PinnedIdentityMismatch)
         );
     }
 
