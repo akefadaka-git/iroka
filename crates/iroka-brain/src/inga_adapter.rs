@@ -510,6 +510,69 @@ pub(crate) fn not_invoked(task: &TaskEnvelope, reason_code: &str) -> ResultEnvel
 /// Run the D1 pinned adapter through BRAIN validation and critique.
 /// The caller must supply exactly two explicit fixed-point values; task text is
 /// never transformed into neural inputs.
+
+fn validate_invoked_envelope(
+    mut envelope: ResultEnvelopeV2,
+    task: &TaskEnvelope,
+) -> ResultEnvelopeV2 {
+    let expected_identity = crate::AdapterIdentity {
+        adapter_id: D1_ADAPTER_ID.to_owned(),
+        adapter_contract_id: D1_CONTRACT_ID.to_owned(),
+        adapter_contract_version: D1_CONTRACT_VERSION.to_owned(),
+        inga_build_digest: INGA_BUILD_DIGEST.to_owned(),
+        circuit_digest: CIRCUIT_MANIFEST_BLOB.to_owned(),
+    };
+    let context = ResultV2ValidationContext {
+        expected_identity: &expected_identity,
+        expected_model_id: D1_CIRCUIT_ID,
+        task_id: &task.task_id,
+        correlation_id: &task.correlation_id,
+        max_input_units: task.constraints.max_input_bytes,
+        max_output_units: task.constraints.max_output_tokens.saturating_mul(32),
+        max_elapsed_ms: None,
+    };
+    match envelope.validate_against(&context) {
+        Ok(()) => {}
+        Err(crate::ResultV2ValidationError::ResourceLimitExceeded) => {
+            envelope
+                .result
+                .unresolved_questions
+                .push("RESULT_V2_RESOURCE_LIMIT_EXCEEDED".to_owned());
+            if matches!(
+                &envelope.adapter_invocation,
+                AdapterInvocation::Invoked {
+                    outcome: AdapterOutcome::Completed,
+                    ..
+                }
+            ) {
+                envelope.result.status = ResultStatus::BudgetExhausted;
+                envelope.result.answer = None;
+                envelope.result.termination = TerminationReason::Budget;
+            }
+        }
+        Err(_) => {
+            envelope.result.status = ResultStatus::Failed;
+            envelope.result.answer = None;
+            envelope.result.termination = TerminationReason::ProviderError;
+            envelope
+                .result
+                .unresolved_questions
+                .push("RESULT_V2_VALIDATION_FAILED".to_owned());
+            if let AdapterInvocation::Invoked {
+                outcome,
+                error_code,
+                ..
+            } = &mut envelope.adapter_invocation
+            {
+                *outcome = AdapterOutcome::Failed;
+                *error_code = Some("RESULT_V2_VALIDATION_FAILED".to_owned());
+            }
+        }
+    }
+    debug_assert!(envelope.validate().is_ok());
+    envelope
+}
+
 pub(crate) fn run_with_inga_v2(
     task: &TaskEnvelope,
     request: &AdapterRequest,
@@ -599,44 +662,51 @@ pub(crate) fn run_with_inga_v2(
                 answer: None,
                 termination,
                 input_units: adapter_result.resource_usage.input_bytes,
-                output_units: 0,
+                output_units: adapter_result.resource_usage.output_bytes,
                 elapsed_ms: adapter_result.resource_usage.elapsed_ms,
                 unresolved: adapter_result.error_code.iter().cloned().collect(),
             },
         );
         result.model_attribution.model_version = adapter_result.provenance.inga_build_digest;
-        return ResultEnvelopeV2 {
-            result,
-            adapter_invocation: invocation,
-        };
+        return validate_invoked_envelope(
+            ResultEnvelopeV2 {
+                result,
+                adapter_invocation: invocation,
+            },
+            task,
+        );
     }
 
     let Some(circuit_output) = adapter_result.output else {
-        return ResultEnvelopeV2 {
-            result: base_result(
-                task,
-                ResultDetails {
-                    status: ResultStatus::Failed,
-                    answer: None,
-                    termination: TerminationReason::ProviderError,
-                    input_units: adapter_result.resource_usage.input_bytes,
-                    output_units: 0,
-                    elapsed_ms: adapter_result.resource_usage.elapsed_ms,
-                    unresolved: vec!["ADAPTER_COMPLETED_WITHOUT_OUTPUT".to_owned()],
-                },
-            ),
-            adapter_invocation: AdapterInvocation::Invoked {
-                identity: crate::AdapterIdentity {
-                    adapter_id: D1_ADAPTER_ID.to_owned(),
-                    adapter_contract_id: D1_CONTRACT_ID.to_owned(),
-                    adapter_contract_version: D1_CONTRACT_VERSION.to_owned(),
-                    inga_build_digest: INGA_BUILD_DIGEST.to_owned(),
-                    circuit_digest: CIRCUIT_MANIFEST_BLOB.to_owned(),
-                },
-                outcome: AdapterOutcome::Failed,
-                error_code: Some("ADAPTER_COMPLETED_WITHOUT_OUTPUT".to_owned()),
+        let result = base_result(
+            task,
+            ResultDetails {
+                status: ResultStatus::Failed,
+                answer: None,
+                termination: TerminationReason::ProviderError,
+                input_units: adapter_result.resource_usage.input_bytes,
+                output_units: adapter_result.resource_usage.output_bytes,
+                elapsed_ms: adapter_result.resource_usage.elapsed_ms,
+                unresolved: vec!["ADAPTER_COMPLETED_WITHOUT_OUTPUT".to_owned()],
             },
-        };
+        );
+        return validate_invoked_envelope(
+            ResultEnvelopeV2 {
+                result,
+                adapter_invocation: AdapterInvocation::Invoked {
+                    identity: crate::AdapterIdentity {
+                        adapter_id: D1_ADAPTER_ID.to_owned(),
+                        adapter_contract_id: D1_CONTRACT_ID.to_owned(),
+                        adapter_contract_version: D1_CONTRACT_VERSION.to_owned(),
+                        inga_build_digest: INGA_BUILD_DIGEST.to_owned(),
+                        circuit_digest: CIRCUIT_MANIFEST_BLOB.to_owned(),
+                    },
+                    outcome: AdapterOutcome::Failed,
+                    error_code: Some("ADAPTER_COMPLETED_WITHOUT_OUTPUT".to_owned()),
+                },
+            },
+            task,
+        );
     };
 
     let content = serde_json::to_string(&circuit_output).unwrap_or_default();
@@ -677,60 +747,13 @@ pub(crate) fn run_with_inga_v2(
             unresolved: Vec::new(),
         },
     );
-    let mut envelope = ResultEnvelopeV2 {
-        result,
-        adapter_invocation: invocation,
-    };
-    let provenance = adapter.provenance();
-    let expected_identity = crate::AdapterIdentity {
-        adapter_id: provenance.adapter_id,
-        adapter_contract_id: provenance.contract_id,
-        adapter_contract_version: provenance.contract_version,
-        inga_build_digest: provenance.inga_build_digest,
-        circuit_digest: provenance.circuit_manifest_digest,
-    };
-    let validation_context = ResultV2ValidationContext {
-        expected_identity: &expected_identity,
-        expected_model_id: D1_CIRCUIT_ID,
-        task_id: &task.task_id,
-        correlation_id: &task.correlation_id,
-        max_input_units: task.constraints.max_input_bytes,
-        max_output_units: task.constraints.max_output_tokens.saturating_mul(32),
-        max_elapsed_ms: None,
-    };
-    if let Err(error) = envelope.validate_against(&validation_context) {
-        match error {
-            crate::ResultV2ValidationError::ResourceLimitExceeded => {
-                envelope.result.status = ResultStatus::BudgetExhausted;
-                envelope.result.answer = None;
-                envelope.result.termination = TerminationReason::Budget;
-                envelope
-                    .result
-                    .unresolved_questions
-                    .push("RESULT_V2_RESOURCE_LIMIT_EXCEEDED".to_owned());
-            }
-            _ => {
-                envelope.result.status = ResultStatus::Failed;
-                envelope.result.answer = None;
-                envelope.result.termination = TerminationReason::ProviderError;
-                envelope
-                    .result
-                    .unresolved_questions
-                    .push("RESULT_V2_VALIDATION_FAILED".to_owned());
-                if let AdapterInvocation::Invoked {
-                    outcome,
-                    error_code,
-                    ..
-                } = &mut envelope.adapter_invocation
-                {
-                    *outcome = AdapterOutcome::Failed;
-                    *error_code = Some("RESULT_V2_VALIDATION_FAILED".to_owned());
-                }
-            }
-        }
-    }
-    debug_assert!(envelope.validate().is_ok());
-    envelope
+    validate_invoked_envelope(
+        ResultEnvelopeV2 {
+            result,
+            adapter_invocation: invocation,
+        },
+        task,
+    )
 }
 
 #[cfg(test)]
