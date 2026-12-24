@@ -282,6 +282,7 @@ impl G11AttesterTrustSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct G11AttestationEnvelope {
     pub profile_id: String,
     pub profile_version: String,
