@@ -1127,4 +1127,3 @@ mod tests {
         assert!(answer.content.starts_with("Synthetic response"));
     }
 }
-
