@@ -198,7 +198,9 @@ impl ResultEnvelopeV2 {
         let usage = &self.result.resource_usage;
         if usage.input_units > context.max_input_units
             || usage.output_units > context.max_output_units
-            || context.max_elapsed_ms.is_some_and(|limit| usage.elapsed_ms > limit)
+            || context
+                .max_elapsed_ms
+                .is_some_and(|limit| usage.elapsed_ms > limit)
         {
             return Err(ResultV2ValidationError::ResourceLimitExceeded);
         }
