@@ -619,6 +619,7 @@ where
         "d1_contract_version": D1_CONTRACT_VERSION,
         "d4_integration_spec_version": D4_INTEGRATION_SPEC_VERSION,
         "brain_base_sha": BRAIN_INTEGRATION_BASE_SHA,
+        "circuit_manifest_source_commit": "71d34b017c307eae9186e29e25c4675f04c7bcbe",
         "inga_source_commit": INGA_SOURCE_COMMIT,
         "inga_build_digest": INGA_BUILD_DIGEST,
         "circuit_manifest_digest": CIRCUIT_MANIFEST_BLOB,
