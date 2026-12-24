@@ -25,6 +25,9 @@ fn main() {
         panic!("cannot establish rustc build identity");
     }
     let rustc_version = String::from_utf8(rustc.stdout).expect("rustc version is UTF-8");
+    println!("cargo:rerun-if-env-changed=RUSTC");
+    println!("cargo:rerun-if-env-changed=TARGET");
+    println!("cargo:rerun-if-env-changed=PROFILE");
     let target = env::var("TARGET").expect("target triple");
     let profile = env::var("PROFILE").expect("build profile");
     let features = env::vars()
@@ -32,7 +35,7 @@ fn main() {
         .map(|(key, value)| format!("{key}={value}"))
         .collect::<Vec<_>>();
     let canonical = format!(
-        "schema=iroka.inga.build-manifest.v1\ninga_source_commit={INGA_SOURCE_COMMIT}\nd5_implementation_base={D5_IMPLEMENTATION_BASE}\ncircuit_manifest={CIRCUIT_MANIFEST_BLOB}\nrustc={}target={target}\nprofile={profile}\nfeatures={}\n",
+        "schema=iroka.inga.build-manifest.v1\ninga_source_commit={INGA_SOURCE_COMMIT}\nd5_implementation_base={D5_IMPLEMENTATION_BASE}\ncircuit_manifest={CIRCUIT_MANIFEST_BLOB}\nrustc={}\ntarget={target}\nprofile={profile}\nfeatures={}\n",
         rustc_version.trim(),
         features.join(",")
     );

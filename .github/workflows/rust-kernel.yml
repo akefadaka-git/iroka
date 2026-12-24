@@ -3,7 +3,7 @@ name: Rust workspace verification
 
 on:
   push:
-    branches: [feat/igacms-a3-implementation, feat/inga-neurogenetic-a3-foundation]
+    branches: [feat/igacms-a3-implementation, feat/inga-neurogenetic-a3-foundation, feat/brain-d5-inga-integration]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"

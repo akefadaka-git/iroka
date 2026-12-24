@@ -782,6 +782,7 @@ mod tests {
         assert_eq!(response.selected_contract_version, D1_CONTRACT_VERSION);
         assert!(response.capabilities.deterministic);
         assert!(!response.capabilities.memory_access);
+        assert!(!response.capabilities.persistence);
         assert!(!response.capabilities.training);
         assert!(!response.capabilities.protected_effects);
     }
@@ -924,6 +925,24 @@ mod tests {
             result.adapter_invocation.state(),
             crate::AdapterInvocationState::NotInvoked
         );
+        assert_eq!(result.result.status, ResultStatus::Cancelled);
+        assert_eq!(result.result.termination, TerminationReason::Cancellation);
+    }
+
+    #[test]
+    fn deadline_before_invocation_maps_to_timed_out_not_denied() {
+        let control = ExecutionControl::new(
+            crate::CancellationToken::new(),
+            Some(Instant::now() - std::time::Duration::from_millis(1)),
+        );
+        let result = run_with_inga_v2(&task(), &request(0, 0), &PinnedIngaAdapter::new(), &control);
+        result.validate().unwrap();
+        assert_eq!(
+            result.adapter_invocation.state(),
+            crate::AdapterInvocationState::NotInvoked
+        );
+        assert_eq!(result.result.status, ResultStatus::TimedOut);
+        assert_eq!(result.result.termination, TerminationReason::Timeout);
     }
 
     #[test]
