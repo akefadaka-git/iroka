@@ -276,6 +276,32 @@ pub struct SqliteCheckpointOutbox {
 
 impl SqliteCheckpointOutbox {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, G11CheckpointError> {
+        let path = path.as_ref();
+        #[cfg(unix)]
+        {
+            use std::{
+                fs::{symlink_metadata, OpenOptions},
+                os::unix::fs::{OpenOptionsExt, PermissionsExt},
+            };
+            match symlink_metadata(path) {
+                Ok(metadata)
+                    if metadata.file_type().is_symlink()
+                        || metadata.permissions().mode() & 0o077 != 0 =>
+                {
+                    return Err(G11CheckpointError::OutboxUnavailable);
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(path)
+                        .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+                }
+                Err(_) => return Err(G11CheckpointError::OutboxUnavailable),
+            }
+        }
         let connection =
             Connection::open(path).map_err(|_| G11CheckpointError::OutboxUnavailable)?;
         Self::from_connection(connection)
@@ -293,7 +319,7 @@ impl SqliteCheckpointOutbox {
             .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
         connection
             .execute_batch(
-                "CREATE TABLE IF NOT EXISTS g11_checkpoint_outbox(
+                "PRAGMA journal_mode=WAL;\n             PRAGMA synchronous=FULL;\n             CREATE TABLE IF NOT EXISTS g11_checkpoint_outbox(
                sequence INTEGER PRIMARY KEY,
                object_key TEXT NOT NULL UNIQUE,
                checkpoint_digest TEXT NOT NULL UNIQUE,
