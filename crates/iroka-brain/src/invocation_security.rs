@@ -460,8 +460,21 @@ where
         }
         if delegation_input.delegator_id.trim().is_empty()
             || delegation_input.delegate_id.trim().is_empty()
+            || !has_unique_nonempty_values(&delegation_input.capability_subset)
+            || !delegation_input
+                .capability_subset
+                .iter()
+                .any(|capability| capability == BRAIN_ADAPTER_INVOKE_CAPABILITY)
             || !delegation_input.provenance.is_object()
+            || delegation_input
+                .provenance
+                .as_object()
+                .is_some_and(|map| map.is_empty())
             || !delegation_input.version_bound_evidence.is_object()
+            || delegation_input
+                .version_bound_evidence
+                .as_object()
+                .is_some_and(|map| map.is_empty())
             || delegation_input.delegation_proof.trim().is_empty()
             || delegation_input.expires_at.trim().is_empty()
         {
@@ -548,6 +561,7 @@ where
             "g11_attestation_input": "449cbc622c0b0b49145a8fce3e1b9e8163fc4ea1",
             "g11_attestation_output": "88ac9a17b91dd181fa607255c873f4e0b1dfbb5b"
         },
+        "policy_version": authority.policy.version(),
         "policy_digest": policy_digest
     });
     let validator_version = assurance_provider.validator_version();
