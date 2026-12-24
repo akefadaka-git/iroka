@@ -1149,3 +1149,25 @@ mod tests {
         assert!(answer.content.starts_with("Synthetic response"));
     }
 }
+#[cfg(test)]
+mod execution_control_tests {
+    use super::*;
+
+    #[test]
+    fn d5_deadline_must_be_present_and_within_the_maximum_window() {
+        let absent = ExecutionControl::default();
+        assert!(!absent.deadline_within(Duration::from_secs(30)));
+
+        let bounded = ExecutionControl::new(
+            CancellationToken::new(),
+            Some(Instant::now() + Duration::from_secs(10)),
+        );
+        assert!(bounded.deadline_within(Duration::from_secs(30)));
+
+        let excessive = ExecutionControl::new(
+            CancellationToken::new(),
+            Some(Instant::now() + Duration::from_secs(31)),
+        );
+        assert!(!excessive.deadline_within(Duration::from_secs(30)));
+    }
+}
