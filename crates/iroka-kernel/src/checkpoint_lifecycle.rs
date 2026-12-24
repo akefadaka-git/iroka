@@ -63,9 +63,7 @@ impl CheckpointLifecycle {
 
     /// Record success only after authenticated enumeration, signature checks,
     /// trusted-key checks, and full chain reconciliation have succeeded.
-    pub fn record_verified_reconciliation(
-        &mut self,
-    ) -> Result<(), CheckpointLifecycleError> {
+    pub fn record_verified_reconciliation(&mut self) -> Result<(), CheckpointLifecycleError> {
         match self.state {
             CheckpointPublicationState::Published
             | CheckpointPublicationState::ReconciliationRequired => {
@@ -147,7 +145,10 @@ mod tests {
         lifecycle.record_retryable_failure().unwrap();
         lifecycle.begin_publication().unwrap();
         lifecycle.record_permanent_failure().unwrap();
-        assert_eq!(lifecycle.state(), CheckpointPublicationState::PermanentFailure);
+        assert_eq!(
+            lifecycle.state(),
+            CheckpointPublicationState::PermanentFailure
+        );
         assert_eq!(
             lifecycle.begin_publication(),
             Err(CheckpointLifecycleError::InvalidTransition)
