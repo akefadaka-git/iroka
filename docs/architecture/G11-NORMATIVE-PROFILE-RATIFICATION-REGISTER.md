@@ -56,10 +56,13 @@ The following parameters were deliberately left unspecified in the approved prof
 
 - Ratifying authority: **Owner — explicit approval received in this conversation**
 - Approval reference: **Owner instruction: “I approve Profiles A, B and C as written.”**
-- Approval recorded by commit: **PENDING — this commit**
+- Approval recorded by commit: **05a50ec0bfc6eb145880c0a36be8f241da17d01f**
 - Approved profile A source blob: `0a46b0dc0b116b753ba1bac877bc82935342fc00`
 - Approved profile B source blob: `d1b8821c504b891455d805dac3387fc6bf684464`
 - Approved profile C source blob: `2ce1890bd6f6f3955d4a80ea618f376efecd75c2`
+- Ratified Profile A document blob (status metadata): `9fa748bc6e52a68432ab4ed7dd593ce6da76c859`
+- Ratified Profile B document blob (status metadata): `c1d6063cc71d6c0bb0b77a04e671c603b101d8a2`
+- Ratified Profile C document blob (status metadata): `c2731c2437bb0965fd43e92f89a06bc4600e91fb`
 - Approved profile versions: **A 0.1.0; B 0.1.0; C 0.1.0** (the exact 0.1.0-draft proposal contents above, now ratified)
 - Conditions or amendments: **None; approved as written**
 - Approval timestamp: **Recorded by the Git commit timestamp; no separate trusted-time authority is asserted**
@@ -70,7 +73,7 @@ This approval applies to the exact profile contents identified by the source blo
 ## Implementation gate
 
 Following this recorded approval:
-1. Freeze the approved profile versions and record their content digests.
+1. The approved profile versions and original proposal content digests are frozen above; metadata-only status updates are recorded separately.
 2. Implement adapters and durable stores against those exact versions.
 3. Add executable conformance tests using independent vectors and fault injection.
 4. Run one exact-SHA CI action at a time, inspecting results before any next action.
