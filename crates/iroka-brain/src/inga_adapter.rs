@@ -26,6 +26,7 @@ pub const D1_NETWORK_ID: &str = "inga.synthetic.weighted-mean.v1";
 pub const INGA_SOURCE_COMMIT: &str = "80ac0530bbe44065c7ab6a18d745f8dbd7f61e49";
 pub const INGA_BUILD_DIGEST: &str = env!("IROKA_INGA_BUILD_DIGEST");
 pub const CIRCUIT_MANIFEST_BLOB: &str = "git-blob-sha1:c4251e43a5575870b3114b7eed01dc14b5a83d82";
+pub const CIRCUIT_MANIFEST_DIGEST: &str = env!("IROKA_CIRCUIT_MANIFEST_DIGEST");
 const MAX_CELLS: usize = 3;
 const MAX_SYNAPSES: usize = 2;
 const INPUT_LEFT: &str = "input_left";
@@ -232,7 +233,7 @@ impl PinnedIngaAdapter {
             inga_source_commit: INGA_SOURCE_COMMIT.to_owned(),
             inga_build_digest: INGA_BUILD_DIGEST.to_owned(),
             circuit_id: D1_CIRCUIT_ID.to_owned(),
-            circuit_manifest_digest: CIRCUIT_MANIFEST_BLOB.to_owned(),
+            circuit_manifest_digest: CIRCUIT_MANIFEST_DIGEST.to_owned(),
         }
     }
 

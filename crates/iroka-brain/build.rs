@@ -16,6 +16,7 @@ fn main() {
         "src/neurogenetic.rs",
         "src/inga_adapter.rs",
         "src/result_v2.rs",
+        "circuits/inga-circuit-manifest.json",
     ];
     let rustc = Command::new(env::var("RUSTC").expect("rustc path"))
         .arg("-Vv")
@@ -61,5 +62,11 @@ fn main() {
     hasher.update(&cargo_lock);
     println!("cargo:rerun-if-changed=../../Cargo.lock");
     let digest = format!("sha256:{:x}", hasher.finalize());
+    let circuit_manifest = fs::read(format!(
+        "{manifest_dir}/circuits/inga-circuit-manifest.json"
+    ))
+    .expect("read pinned INGA circuit manifest");
+    let circuit_digest = format!("sha256:{:x}", Sha256::digest(&circuit_manifest));
     println!("cargo:rustc-env=IROKA_INGA_BUILD_DIGEST={digest}");
+    println!("cargo:rustc-env=IROKA_CIRCUIT_MANIFEST_DIGEST={circuit_digest}");
 }
