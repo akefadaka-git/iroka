@@ -1263,12 +1263,21 @@ fn reconcile_checkpoint_records(
             });
             continue;
         }
-        if let Err(error) = verify_g11_checkpoint(&checkpoint, trust, checked_at) {
-            findings.push(G11CheckpointReconciliationFinding::LocalTrustFailure {
-                sequence: *sequence,
-                error,
-            });
-            continue;
+        match verify_g11_checkpoint(&checkpoint, trust, checked_at) {
+            Ok(()) => {}
+            Err(G11CheckpointError::InvalidInput) => {
+                findings.push(G11CheckpointReconciliationFinding::LocalInvalidRecord {
+                    sequence: *sequence,
+                });
+                continue;
+            }
+            Err(error) => {
+                findings.push(G11CheckpointReconciliationFinding::LocalTrustFailure {
+                    sequence: *sequence,
+                    error,
+                });
+                continue;
+            }
         }
         let digest = match checkpoint.digest() {
             Ok(digest) => digest,
@@ -1323,11 +1332,22 @@ fn reconcile_checkpoint_records(
         }
         previous_observed = Some(sequence);
 
-        if verify_g11_checkpoint(&checkpoint, trust, checked_at).is_err() {
-            findings.push(
-                G11CheckpointReconciliationFinding::UntrustedExternalRecord { sequence },
-            );
-            continue;
+        match verify_g11_checkpoint(&checkpoint, trust, checked_at) {
+            Ok(()) => {}
+            Err(G11CheckpointError::InvalidInput) => {
+                findings.push(
+                    G11CheckpointReconciliationFinding::InvalidExternalRecord {
+                        object_key: record.object_key.clone(),
+                    },
+                );
+                continue;
+            }
+            Err(_) => {
+                findings.push(
+                    G11CheckpointReconciliationFinding::UntrustedExternalRecord { sequence },
+                );
+                continue;
+            }
         }
         let digest = match checkpoint.digest() {
             Ok(digest) => digest,
