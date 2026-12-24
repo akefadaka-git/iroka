@@ -263,7 +263,7 @@ impl SubwordTokenizer {
     /// Load a serialized vocabulary only after checking structure and merge lineage.
     pub fn from_bytes(input: &[u8]) -> Result<Self, TokenizerError> {
         let mut cursor = 0usize;
-        if take(input, &mut cursor, 8)? != SERIALIZATION_MAGIC {
+        if take(input, &mut cursor, 8)? != &SERIALIZATION_MAGIC[..] {
             return Err(TokenizerError::InvalidSerialization("bad magic"));
         }
         let version = read_u32(input, &mut cursor)?;
@@ -372,7 +372,8 @@ mod tests {
     #[test]
     fn vocabulary_and_merge_ids_are_bounded_and_reserved() {
         let tokenizer = trained();
-        assert!(tokenizer.vocabulary_size() >= BASE_VOCAB_SIZE);
+        assert!(tokenizer.vocabulary_size() > BASE_VOCAB_SIZE);
+        assert!(tokenizer.merge_count() > 0);
         assert_eq!(tokenizer.merge_count(), tokenizer.vocabulary_size() - BASE_VOCAB_SIZE);
         assert_eq!(tokenizer.encode("").len(), 0);
         assert!(tokenizer.decode(&[PAD_ID]).is_err());
