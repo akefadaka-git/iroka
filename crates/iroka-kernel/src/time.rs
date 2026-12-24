@@ -49,9 +49,7 @@ pub struct TrustedClock;
 impl TrustedClock {
     pub fn observe() -> Result<TrustedTimeObservation, TrustedTimeError> {
         let monotonic = Instant::now();
-        let unix_seconds = SystemTime::now()
-            .duration_since(UNIX_EPOCH)?
-            .as_secs();
+        let unix_seconds = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         Ok(TrustedTimeObservation {
             unix_seconds,
             monotonic,
