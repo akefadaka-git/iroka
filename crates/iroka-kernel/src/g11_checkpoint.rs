@@ -624,6 +624,53 @@ impl SqliteCheckpointOutbox {
         Ok(())
     }
 
+    /// Reconcile the durable local outbox against an independently supplied
+    /// enumeration. This produces evidence only; it never repairs or deletes
+    /// either side and never upgrades local publication state to assurance.
+    pub fn reconcile<E: ExternalCheckpointEnumerator, C: G11CheckpointClock>(
+        &self,
+        enumerator: &E,
+        trust: &G11CheckpointTrustSnapshot,
+        clock: &C,
+    ) -> Result<G11CheckpointReconciliationReport, G11CheckpointError> {
+        let checked_at = clock.now_unix_seconds()?;
+        let local: Vec<(u64, String, Vec<u8>)> = {
+            let connection = self
+                .connection
+                .lock()
+                .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            let mut statement = connection
+                .prepare("SELECT sequence,object_key,canonical_bytes FROM g11_checkpoint_outbox ORDER BY sequence")
+                .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Vec<u8>>(2)?,
+                    ))
+                })
+                .map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+            rows.map(|row| {
+                let (sequence, key, bytes) =
+                    row.map_err(|_| G11CheckpointError::OutboxUnavailable)?;
+                Ok((
+                    u64::try_from(sequence).map_err(|_| G11CheckpointError::OutboxUnavailable)?,
+                    key,
+                    bytes,
+                ))
+            })
+            .collect::<Result<Vec<_>, G11CheckpointError>>()?
+        };
+        let external = enumerator.enumerate()?;
+        Ok(reconcile_checkpoint_records(
+            &local,
+            &external,
+            trust,
+            checked_at,
+        ))
+    }
+
     pub fn pending_count(&self) -> Result<u64, G11CheckpointError> {
         let connection = self
             .connection
@@ -952,5 +999,196 @@ mod tests {
             verify_g11_checkpoint(&cp, &revoked, 1_800_000_002),
             Err(G11CheckpointError::KeyNotTrusted)
         );
+    }
+}
+
+
+/// One externally enumerated object. The key and bytes are treated as
+/// untrusted evidence until canonical encoding, signature, trust and chain
+/// checks have completed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalCheckpointRecord {
+    pub object_key: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Separate from the write destination so read-only recovery can be granted
+/// independently and implementations must expose a complete stable listing.
+pub trait ExternalCheckpointEnumerator {
+    fn enumerate(&self) -> Result<Vec<ExternalCheckpointRecord>, G11CheckpointError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum G11CheckpointReconciliationFinding {
+    MissingExternalRecord { sequence: u64, object_key: String },
+    UnknownExternalRecord { sequence: u64, object_key: String },
+    DuplicateExternalSequence { sequence: u64 },
+    ConflictingExternalSequence { sequence: u64 },
+    ReorderedExternalRecords { previous: u64, current: u64 },
+    InvalidExternalRecord { object_key: String },
+    UntrustedExternalRecord { sequence: u64 },
+    BrokenExternalChain { sequence: u64 },
+    LocalExternalMismatch { sequence: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct G11CheckpointReconciliationReport {
+    pub checked_at: u64,
+    pub trust_snapshot_version: String,
+    pub local_record_count: usize,
+    pub external_record_count: usize,
+    pub findings: Vec<G11CheckpointReconciliationFinding>,
+}
+
+impl G11CheckpointReconciliationReport {
+    pub fn is_consistent(&self) -> bool {
+        self.findings.is_empty()
+    }
+}
+
+fn reconcile_checkpoint_records(
+    local: &[(u64, String, Vec<u8>)],
+    external: &[ExternalCheckpointRecord],
+    trust: &G11CheckpointTrustSnapshot,
+    checked_at: u64,
+) -> G11CheckpointReconciliationReport {
+    let mut findings = Vec::new();
+    let mut local_by_sequence = BTreeMap::new();
+    let mut external_by_sequence: BTreeMap<u64, (String, Vec<u8>, G11CheckpointEnvelope)> =
+        BTreeMap::new();
+
+    for (sequence, object_key, bytes) in local {
+        if local_by_sequence
+            .insert(*sequence, (object_key.as_str(), bytes.as_slice()))
+            .is_some()
+        {
+            findings.push(G11CheckpointReconciliationFinding::LocalExternalMismatch {
+                sequence: *sequence,
+            });
+        }
+        match serde_json::from_slice::<G11CheckpointEnvelope>(bytes) {
+            Ok(checkpoint)
+                if checkpoint.canonical_signed_bytes().ok().as_deref() == Some(bytes.as_slice())
+                    && checkpoint.sequence == *sequence
+                    && verify_g11_checkpoint(&checkpoint, trust, checked_at).is_ok() => {}
+            _ => findings.push(
+                G11CheckpointReconciliationFinding::LocalExternalMismatch {
+                    sequence: *sequence,
+                },
+            ),
+        }
+        let expected_key = serde_json::from_slice::<G11CheckpointEnvelope>(bytes)
+            .ok()
+            .and_then(|checkpoint| checkpoint.digest().ok().map(|digest| (checkpoint, digest)))
+            .map(|(_, digest)| {
+                format!(
+                    "g11/checkpoints/{:020}/{}.jcs",
+                    sequence,
+                    digest.trim_start_matches("sha256:")
+                )
+            });
+        if expected_key.as_deref() != Some(object_key.as_str()) {
+            findings.push(G11CheckpointReconciliationFinding::LocalExternalMismatch {
+                sequence: *sequence,
+            });
+        }
+    }
+
+    let mut previous_observed = None;
+    for record in external {
+        let parsed = serde_json::from_slice::<G11CheckpointEnvelope>(&record.bytes);
+        let checkpoint = match parsed {
+            Ok(checkpoint)
+                if checkpoint.canonical_signed_bytes().ok().as_deref()
+                    == Some(record.bytes.as_slice()) =>
+            {
+                checkpoint
+            }
+            _ => {
+                findings.push(
+                    G11CheckpointReconciliationFinding::InvalidExternalRecord {
+                        object_key: record.object_key.clone(),
+                    },
+                );
+                continue;
+            }
+        };
+        let sequence = checkpoint.sequence;
+        if let Some(previous) = previous_observed {
+            if sequence <= previous {
+                findings.push(
+                    G11CheckpointReconciliationFinding::ReorderedExternalRecords {
+                        previous,
+                        current: sequence,
+                    },
+                );
+            }
+        }
+        previous_observed = Some(sequence);
+
+        if verify_g11_checkpoint(&checkpoint, trust, checked_at).is_err() {
+            findings.push(
+                G11CheckpointReconciliationFinding::UntrustedExternalRecord { sequence },
+            );
+            continue;
+        }
+
+        if let Some((existing_key, existing_bytes, _)) = external_by_sequence.get(&sequence) {
+            if existing_bytes == &record.bytes && existing_key == &record.object_key {
+                findings.push(
+                    G11CheckpointReconciliationFinding::DuplicateExternalSequence { sequence },
+                );
+            } else {
+                findings.push(
+                    G11CheckpointReconciliationFinding::ConflictingExternalSequence { sequence },
+                );
+            }
+            continue;
+        }
+
+        if let Some((local_key, local_bytes)) = local_by_sequence.get(&sequence) {
+            if *local_key != record.object_key || *local_bytes != record.bytes.as_slice() {
+                findings.push(
+                    G11CheckpointReconciliationFinding::LocalExternalMismatch { sequence },
+                );
+            }
+        } else {
+            findings.push(G11CheckpointReconciliationFinding::UnknownExternalRecord {
+                sequence,
+                object_key: record.object_key.clone(),
+            });
+        }
+
+        external_by_sequence.insert(
+            sequence,
+            (record.object_key.clone(), record.bytes.clone(), checkpoint),
+        );
+    }
+
+    let mut previous: Option<G11CheckpointEnvelope> = None;
+    for (sequence, (_, _, checkpoint)) in &external_by_sequence {
+        if verify_checkpoint_continuity(previous.as_ref(), checkpoint).is_err() {
+            findings.push(G11CheckpointReconciliationFinding::BrokenExternalChain {
+                sequence: *sequence,
+            });
+        }
+        previous = Some(checkpoint.clone());
+    }
+
+    for (sequence, (object_key, _)) in &local_by_sequence {
+        if !external_by_sequence.contains_key(sequence) {
+            findings.push(G11CheckpointReconciliationFinding::MissingExternalRecord {
+                sequence: *sequence,
+                object_key: (*object_key).to_owned(),
+            });
+        }
+    }
+
+    G11CheckpointReconciliationReport {
+        checked_at,
+        trust_snapshot_version: trust.snapshot_version.clone(),
+        local_record_count: local.len(),
+        external_record_count: external.len(),
+        findings,
     }
 }
