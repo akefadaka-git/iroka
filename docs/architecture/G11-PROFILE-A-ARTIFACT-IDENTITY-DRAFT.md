@@ -1,12 +1,12 @@
 # G11 Profile A — Artifact Identity and SHA-256 Digest Binding
 
 **Profile ID:** IROKA-G11-ARTIFACT-IDENTITY  
-**Proposed version:** 0.1.0-draft  
-**Status:** PROPOSED — NOT RATIFIED  
+**Ratified version:** 0.1.0  
+**Status:** RATIFIED — Owner-approved as written  
 **Applies to:** D5.3 G11 validator and artifact resolver  
 **Compatibility:** Additive proposal; does not amend D1–D4 or the accepted G11 gene schema.
 
-> This document is a ratification proposal. No implementation may treat these rules as approved until the Owner/governing authority records explicit approval in the G11 ratification register.
+> Ratification record: `G11-NORMATIVE-PROFILE-RATIFICATION-REGISTER.md`. Owner approval applies to this exact normative content; its pre-ratification source blob is recorded there. Subsequent normative changes require renewed approval.
 
 ## 1. Security objectives
 
