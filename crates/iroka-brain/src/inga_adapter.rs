@@ -99,7 +99,7 @@ pub enum AdapterRequestError {
 }
 
 #[derive(Debug, Clone)]
-pub struct ValidatedAdapterRequest {
+pub(crate) struct ValidatedAdapterRequest {
     request_id: String,
     inputs: [CellInput; 2],
     input_bytes: usize,
@@ -145,7 +145,7 @@ pub struct AdapterResult {
     pub resource_usage: AdapterResourceUsage,
 }
 
-pub trait NeuralModelAdapter {
+pub(crate) trait NeuralModelAdapter {
     fn negotiate(
         &self,
         request: &AdapterNegotiationRequest,
