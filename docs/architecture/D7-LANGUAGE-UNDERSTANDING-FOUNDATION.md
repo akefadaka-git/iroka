@@ -62,7 +62,7 @@ Analysis output includes language label, script evidence ratio, normalized text,
 The language front-end is deterministic and model-independent. It is not itself a neural language model.
 
 Subsequent D7 increments must establish:
-1. IROKA-owned tokenizer vocabulary and versioned encoding contract. The first implementation is deterministic byte-level BPE with a fixed byte alphabet, frequency-based merges, stable tie-breaking, and versioned serialization.
+1. IROKA-owned tokenizer vocabulary and versioned encoding contract — first deterministic byte-level BPE trainer, encoder/decoder, and validated serialization format are now implemented in source.
 2. Amharic/English linguistic and intent benchmark.
 3. Model architecture and training-data provenance contract.
 4. Reproducible local training and evaluation pipeline.
@@ -112,10 +112,12 @@ Implemented in this source increment:
 - Sentence segmentation and UTF-8-offset tokenization.
 - Heuristic Amharic/English intent candidates with ambiguity handling.
 - Bounded analysis API and unit tests.
+- Deterministic byte-level BPE vocabulary trainer with fixed byte IDs, deterministic frequency merges, UTF-8 round-trip encoding/decoding, and versioned serialization validation.
 - Workspace and lockfile registration.
 
 Not yet implemented or verified:
-- Native neural language model and trained corpus artifact.
+- No trained vocabulary artifact has yet been produced from a curated, provenance-reviewed corpus.
+- Native neural language model.
 - Semantic parsing beyond lexical heuristics.
 - Robust morphology and syntax.
 - Contextual conversation memory and reference resolution.
