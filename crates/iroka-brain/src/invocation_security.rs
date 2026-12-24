@@ -450,7 +450,9 @@ where
         if delegation_verifier.contract_version() != "1.0.0" {
             return not_invoked(task, "DELEGATION_REJECTED");
         }
-        if !delegation_input.provenance.is_object()
+        if delegation_input.delegator_id.trim().is_empty()
+            || delegation_input.delegate_id.trim().is_empty()
+            || !delegation_input.provenance.is_object()
             || !delegation_input.version_bound_evidence.is_object()
             || delegation_input.delegation_proof.trim().is_empty()
             || delegation_input.expires_at.trim().is_empty()
@@ -510,6 +512,28 @@ where
         "g11_validator_schema_version": G11_VALIDATOR_SCHEMA_VERSION,
         "g11_validator_implementation_version": assurance_provider.validator_version(),
         "pinned_contract_ids": PINNED_CONTRACT_IDS,
+        "contract_docs_snapshot_commit": "0968221b55563a9aacbec4fa499fdac7679e9915",
+        "authoritative_contract_blobs": {
+            "g01_identity": "bb3786ba04b5163b39896d871a1447ec757759b7",
+            "g01_credential_verification": "d64a33f360c23b737f1d3e775369d47219a26212",
+            "g02_governance": "5bfdaab549b8879e2d3dabe46fa593fe6e412bae",
+            "g11_assurance": "3373a0ac3ed2a1f6a17d128064150ef0f278d352",
+            "g11_audit_integrity": "69aa4f5dd02255ff05f47a0b60fc8195c72ac060"
+        },
+        "gene_schema_snapshot_commit": "61354cfa06fb2b17d488c248e9cb6939e192097a",
+        "owner_approved_gene_io_baseline": "df9df652e4d6e0f5b523f50b7016d06f31598e75",
+        "gene_schema_blobs": {
+            "g01_identity_root_input": "8ad605390250290a94784974bc7cb43f2535a0f4",
+            "g01_identity_root_output": "896fce0d6265c0936dd5e41b6e182649e0758d23",
+            "g02_owner_governance_input": "6740749eb5ba5179dd9800196dfaf50bd7748888",
+            "g02_owner_governance_output": "266b841931d3901b950727ce57f9f922b1548c7c",
+            "g07_delegation_boundary_input": "e997c10c79cb029004c153d4abe67968537c9257",
+            "g07_delegation_boundary_output": "1c6220ad59a63a53b4b5c6507798f1e4525a528a",
+            "g11_validator_input": "cbcaf37ce8858aab084a7478e8b694a3449ffc49",
+            "g11_validator_output": "9ab64175faa162d78449267632c2f093eeef396c",
+            "g11_attestation_input": "449cbc622c0b0b49145a8fce3e1b9e8163fc4ea1",
+            "g11_attestation_output": "88ac9a17b91dd181fa607255c873f4e0b1dfbb5b"
+        },
         "policy_digest": policy_digest
     });
     let validator_version = assurance_provider.validator_version();
