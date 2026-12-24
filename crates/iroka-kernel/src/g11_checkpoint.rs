@@ -1471,3 +1471,136 @@ mod enumerator_contract_tests {
         assert!(report.is_consistent(), "{:?}", report.findings);
     }
 }
+
+
+#[cfg(test)]
+mod publication_interruption_tests {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+    use std::collections::HashMap;
+
+    struct PutThenReadFailure(Mutex<HashMap<String, Vec<u8>>>);
+
+    impl ExternalCheckpointDestination for PutThenReadFailure {
+        fn put_immutable(&self, key: &str, bytes: &[u8]) -> Result<(), G11CheckpointError> {
+            self.0.lock().unwrap().insert(key.into(), bytes.to_vec());
+            Ok(())
+        }
+
+        fn get(&self, _key: &str) -> Result<Vec<u8>, G11CheckpointError> {
+            Err(G11CheckpointError::DestinationUnavailable)
+        }
+    }
+
+    struct PutThenCorruptReadback(Mutex<HashMap<String, Vec<u8>>>);
+
+    impl ExternalCheckpointDestination for PutThenCorruptReadback {
+        fn put_immutable(&self, key: &str, bytes: &[u8]) -> Result<(), G11CheckpointError> {
+            self.0.lock().unwrap().insert(key.into(), bytes.to_vec());
+            Ok(())
+        }
+
+        fn get(&self, key: &str) -> Result<Vec<u8>, G11CheckpointError> {
+            let mut bytes = self
+                .0
+                .lock()
+                .unwrap()
+                .get(key)
+                .cloned()
+                .ok_or(G11CheckpointError::DestinationUnavailable)?;
+            if let Some(first) = bytes.first_mut() {
+                *first ^= 0x01;
+            }
+            Ok(bytes)
+        }
+    }
+
+    fn signed_checkpoint(key: &SigningKey) -> G11CheckpointEnvelope {
+        let mut checkpoint = G11CheckpointEnvelope {
+            profile_id: "IROKA-G11-AUDIT-CHECKPOINT".into(),
+            profile_version: "0.1.0".into(),
+            audit_authority: "audit-authority:interruption".into(),
+            sink_id: "sink:interruption".into(),
+            sequence: 1,
+            chain_algorithm: "SHA-256".into(),
+            chain_head_digest: format!("sha256:{:064x}", 1),
+            first_event_sequence: 1,
+            last_event_sequence: 2,
+            last_event_id: "event:2".into(),
+            previous_checkpoint_digest: ZERO_DIGEST.into(),
+            issued_at: 1_800_000_001,
+            signer_key_ref: "checkpoint-key:interruption".into(),
+            signer_key_version: "v1".into(),
+            database_generation: "db-generation:interruption".into(),
+            signature: String::new(),
+        };
+        checkpoint.sign(key).unwrap();
+        checkpoint
+    }
+
+    fn trusted_key(key: &SigningKey) -> G11CheckpointTrustSnapshot {
+        G11CheckpointTrustSnapshot::new(
+            "interruption-trust-v1",
+            1_800_000_000,
+            600,
+            vec![G11CheckpointTrustedKey {
+                key_ref: "checkpoint-key:interruption".into(),
+                key_version: "v1".into(),
+                public_key: key.verifying_key().to_bytes(),
+                not_before: 1_799_999_000,
+                not_after: 1_800_001_000,
+                revoked: false,
+            }],
+        )
+        .unwrap()
+    }
+
+    fn assert_reconciliation_required(outbox: &SqliteCheckpointOutbox, expected: &str) {
+        let connection = outbox.connection.lock().unwrap();
+        let (state, error): (String, String) = connection
+            .query_row(
+                "SELECT publication_state,last_error_code FROM g11_checkpoint_outbox WHERE sequence=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(state, "reconciliation_required");
+        assert_eq!(error, expected);
+    }
+
+    #[test]
+    fn successful_write_without_readback_never_acknowledges_publication() {
+        let key = SigningKey::from_bytes(&[85u8; 32]);
+        let outbox = SqliteCheckpointOutbox::open_in_memory().unwrap();
+        outbox.queue(&signed_checkpoint(&key)).unwrap();
+        let destination = PutThenReadFailure(Mutex::new(HashMap::new()));
+        assert_eq!(
+            outbox.publish_pending(
+                &destination,
+                &trusted_key(&key),
+                &TestClock(1_800_000_002)
+            ),
+            Err(G11CheckpointError::DestinationUnavailable)
+        );
+        assert_eq!(outbox.pending_count().unwrap(), 1);
+        assert_reconciliation_required(&outbox, "DESTINATION_READBACK_UNAVAILABLE");
+    }
+
+    #[test]
+    fn mismatched_readback_never_acknowledges_publication() {
+        let key = SigningKey::from_bytes(&[86u8; 32]);
+        let outbox = SqliteCheckpointOutbox::open_in_memory().unwrap();
+        outbox.queue(&signed_checkpoint(&key)).unwrap();
+        let destination = PutThenCorruptReadback(Mutex::new(HashMap::new()));
+        assert_eq!(
+            outbox.publish_pending(
+                &destination,
+                &trusted_key(&key),
+                &TestClock(1_800_000_002)
+            ),
+            Err(G11CheckpointError::ReadbackMismatch)
+        );
+        assert_eq!(outbox.pending_count().unwrap(), 1);
+        assert_reconciliation_required(&outbox, "DESTINATION_READBACK_MISMATCH");
+    }
+}
