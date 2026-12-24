@@ -244,14 +244,22 @@ mod tests {
     }
 
     impl G07DelegationVerifier for FixtureVerifier {
-        fn verify_proof(&self, _: &DelegationInput, _: u64) -> Result<DelegationProofClaims, DelegationError> {
+        fn verify_proof(
+            &self,
+            _: &DelegationInput,
+            _: u64,
+        ) -> Result<DelegationProofClaims, DelegationError> {
             Ok(self.claims.clone())
         }
-        fn current_capabilities(&self, _: &str, _: u64) -> Result<Vec<String>, DelegationError> {
+
+        fn current_capabilities(
+            &self,
+            _: &str,
+            _: u64,
+        ) -> Result<Vec<String>, DelegationError> {
             Ok(self.live.clone())
         }
     }
-
 
     fn input() -> DelegationInput {
         DelegationInput {
@@ -265,70 +273,93 @@ mod tests {
         }
     }
 
-    fn fixture_verifier() -> FixtureVerifier {
+    fn verifier() -> FixtureVerifier {
         FixtureVerifier {
             claims: DelegationProofClaims::from_verified_verifier(
-                "delegation:1", "principal:delegator", "principal:delegate",
-                vec!["reasoning".into(), "planning".into()], 2000,
+                "delegation:1",
+                "principal:delegator",
+                "principal:delegate",
+                vec!["reasoning".into(), "planning".into()],
+                2000,
                 format!("sha256:{}", "a".repeat(64)),
             ),
             live: vec!["reasoning".into()],
         }
     }
 
+    fn evaluate(
+        request: &DelegationInput,
+        verifier: &FixtureVerifier,
+    ) -> Result<DelegationOutput, DelegationError> {
+        evaluate_g07_delegation_for_subjects(
+            request,
+            "principal:delegator",
+            "principal:delegate",
+            verifier,
+            1000,
+        )
+    }
+
     #[test]
     fn intersects_signed_subset_with_live_authority() {
-        let result = evaluate_g07_delegation_for_subjects(&input(), "principal:delegator", "principal:delegate", &fixture_verifier(), 1000).unwrap();
-        assert!(result.accepted);
-        assert_eq!(result.effective_capabilities, vec!["reasoning"]);
+        let output = evaluate(&input(), &verifier()).expect("valid delegation");
+        assert!(output.accepted);
+        assert_eq!(output.effective_capabilities, vec!["reasoning"]);
+        assert_eq!(output.expiry, "2000");
     }
 
     #[test]
     fn rejects_principal_substitution_and_expiry() {
-        let (delegator, delegate) = ("principal:delegator", "principal:delegate");
         let mut bad = input();
         bad.delegate_id = "principal:attacker".into();
-        assert_eq!(evaluate_g07_delegation_for_subjects(&bad, delegator, delegate, &fixture_verifier(), 1000), Err(DelegationError::PrincipalMismatch));
+        assert_eq!(evaluate(&bad, &verifier()), Err(DelegationError::PrincipalMismatch));
+
         let mut expired = input();
         expired.expires_at = "1000".into();
-        assert_eq!(evaluate_g07_delegation_for_subjects(&expired, delegator, delegate, &fixture_verifier(), 1000), Err(DelegationError::Expired));
+        assert_eq!(evaluate(&expired, &verifier()), Err(DelegationError::Expired));
     }
 
     #[test]
     fn rejects_duplicate_capabilities_empty_evidence_and_noncanonical_expiry() {
-        let (delegator, delegate) = principals();
         let mut bad = input();
         bad.capability_subset.push("reasoning".into());
-        assert_eq!(evaluate_g07_delegation_for_subjects(&bad, delegator, delegate, &fixture_verifier(), 1000), Err(DelegationError::Malformed));
+        assert_eq!(evaluate(&bad, &verifier()), Err(DelegationError::Malformed));
+
         bad = input();
         bad.provenance = serde_json::json!({});
-        assert_eq!(evaluate_g07_delegation(&bad, &delegator, &delegate, &verifier(), 1000), Err(DelegationError::Malformed));
+        assert_eq!(evaluate(&bad, &verifier()), Err(DelegationError::Malformed));
+
+        bad = input();
+        bad.version_bound_evidence = serde_json::json!({});
+        assert_eq!(evaluate(&bad, &verifier()), Err(DelegationError::Malformed));
+
         bad = input();
         bad.expires_at = "02000".into();
-        assert_eq!(evaluate_g07_delegation(&bad, &delegator, &delegate, &verifier(), 1000), Err(DelegationError::Malformed));
+        assert_eq!(evaluate(&bad, &verifier()), Err(DelegationError::Malformed));
     }
 
     #[test]
-    fn rejects_proof_scope_digest_and_subset_widening() {
-        let (delegator, delegate) = principals();
-        let mut verifier = fixture_verifier();
-        verifier.claims.delegate_id = "principal:attacker".into();
-        assert_eq!(evaluate_g07_delegation_for_subjects(&input(), delegator, delegate, &verifier, 1000), Err(DelegationError::InvalidProof));
-        verifier = fixture_verifier();
-        verifier.claims.chain_digest = "invalid".into();
-        assert_eq!(evaluate_g07_delegation_for_subjects(&input(), delegator, delegate, &verifier, 1000), Err(DelegationError::InvalidProof));
-        let mut bad = input();
-        bad.capability_subset.push("tool.execute".into());
-        assert_eq!(evaluate_g07_delegation(&bad, &delegator, &delegate, &verifier(), 1000), Err(DelegationError::Malformed));
+    fn rejects_proof_identity_digest_and_subset_mismatch() {
+        let mut bad_verifier = verifier();
+        bad_verifier.claims.delegate_id = "principal:attacker".into();
+        assert_eq!(evaluate(&input(), &bad_verifier), Err(DelegationError::InvalidProof));
+
+        bad_verifier = verifier();
+        bad_verifier.claims.chain_digest = "invalid".into();
+        assert_eq!(evaluate(&input(), &bad_verifier), Err(DelegationError::InvalidProof));
+
+        bad_verifier = verifier();
+        bad_verifier.claims.capability_subset = vec!["reasoning".into()];
+        assert_eq!(evaluate(&input(), &bad_verifier), Err(DelegationError::ScopeMismatch));
     }
 
     #[test]
-    fn rejects_empty_live_intersection_and_malformed_authority() {
-        let (delegator, delegate) = principals();
-        let mut verifier = verifier();
-        verifier.live.clear();
-        assert_eq!(evaluate_g07_delegation(&input(), &delegator, &delegate, &verifier, 1000), Err(DelegationError::CapabilityEscalation));
-        verifier.live = vec!["reasoning".into(), "reasoning".into()];
-        assert_eq!(evaluate_g07_delegation(&input(), &delegator, &delegate, &verifier, 1000), Err(DelegationError::AuthorityUnavailable));
+    fn rejects_empty_live_intersection_and_malformed_live_authority() {
+        let mut bad_verifier = verifier();
+        bad_verifier.live.clear();
+        assert_eq!(evaluate(&input(), &bad_verifier), Err(DelegationError::CapabilityEscalation));
+
+        bad_verifier.live = vec!["reasoning".into(), "reasoning".into()];
+        assert_eq!(evaluate(&input(), &bad_verifier), Err(DelegationError::AuthorityUnavailable));
     }
 }
