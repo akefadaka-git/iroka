@@ -1,12 +1,12 @@
 # G11 Profile B — Ed25519 Attestation, Key Trust and Single-Use Nonces
 
 **Profile ID:** IROKA-G11-ATTESTATION-ED25519  
-**Proposed version:** 0.1.0-draft  
-**Status:** PROPOSED — NOT RATIFIED  
+**Ratified version:** 0.1.0  
+**Status:** RATIFIED — Owner-approved as written  
 **Applies to:** D5.3 G11 attestation producer/verifier and Kernel nonce service  
 **Compatibility:** Additive proposal; does not amend D1–D4 or the accepted G11 gene schema.
 
-> This document is a ratification proposal. No key, signature, nonce, or trust rule described here is approved until explicit Owner/governing-authority ratification is recorded.
+> Ratification record: `G11-NORMATIVE-PROFILE-RATIFICATION-REGISTER.md`. Owner approval applies to this exact normative content; its pre-ratification source blob is recorded there. Subsequent normative changes require renewed approval.
 
 ## 1. Security objectives
 
