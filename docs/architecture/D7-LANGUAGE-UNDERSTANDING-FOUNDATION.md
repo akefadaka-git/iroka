@@ -1,0 +1,115 @@
+# D7 — IROKA Native Language Understanding Foundation
+
+**Status:** Authorized implementation baseline; initial source increment delivered  
+**Architecture parent:** D6 Independent Intelligence Architecture  
+**Repository:** `akefadaka-git/iroka`  
+**Branch:** `feat/brain-d5-inga-integration`
+
+## 1. Objective
+
+Develop an IROKA-owned, offline-first language subsystem beginning with Amharic and English. The subsystem must expose explicit, versioned language-analysis contracts and must not require a remote AI provider.
+
+D7 is not complete merely because a deterministic parser or keyword classifier exists. The first increment is a bounded linguistic front-end. A trained neural language model, robust semantic understanding, contextual dialogue resolution, and generative language capability remain later deliverables.
+
+## 2. Boundaries
+
+The language subsystem:
+- Accepts bounded UTF-8 text.
+- Preserves original Ethiopic code points and punctuation.
+- Normalizes line endings and horizontal whitespace only.
+- Identifies Amharic, English, mixed Amharic-English, or unknown script.
+- Segments sentences and tokenizes Unicode word sequences with byte offsets.
+- Emits transparent, heuristic intent candidates and requests clarification when evidence is weak or conflicting.
+- Has no network access, persistence, tool execution, authority, or protected effects.
+
+The subsystem does not:
+- Claim general natural-language understanding.
+- Claim calibrated confidence or semantic certainty.
+- Perform Unicode NFC/NFKC normalization.
+- Infer that every non-Ethiopic Latin-script language is English.
+- Treat lexical intent matches as authorization.
+- Replace G03 cognitive reasoning or G01/G02/G07 authority controls.
+
+## 3. Module contract
+
+Crate: `iroka-language`
+
+Public API:
+- `normalize_text`
+- `identify_language`
+- `segment_sentences`
+- `tokenize`
+- `classify_intent`
+- `analyze`
+- `analyze_with_limit`
+
+Schema identifier: `iroka.language.analysis.v1`
+
+Analysis output includes language label, script evidence ratio, normalized text, sentence segments, token byte offsets, an intent candidate, and a clarification flag.
+
+## 4. Amharic and Ethiopic safeguards
+
+- Preserve source Unicode code points; do not strip Ethiopic combining marks.
+- Keep punctuation and word order.
+- Distinguish Ethiopic letters from Ethiopic punctuation when identifying language.
+- Treat unsupported scripts as unknown rather than silently labeling them English.
+- Expand benchmark coverage to spelling variants, morphology, names, colloquial usage, code-switching, and Ethiopic punctuation before claiming production-quality Amharic support.
+- Human-reviewed native-speaker evaluation is required.
+
+## 5. Local intelligence and model ownership
+
+The language front-end is deterministic and model-independent. It is not itself a neural language model.
+
+Subsequent D7 increments must establish:
+1. IROKA-owned tokenizer vocabulary and versioned encoding contract.
+2. Amharic/English linguistic and intent benchmark.
+3. Model architecture and training-data provenance contract.
+4. Reproducible local training and evaluation pipeline.
+5. Model manifest, integrity, compatibility, and rollback contracts.
+6. Offline inference adapter owned and controlled by IROKA.
+7. Contextual understanding and generation evaluation.
+
+External model APIs must not be required for core language operation. Any research reference model must be explicitly licensed, isolated, and never represented as IROKA's own model.
+
+## 6. Security
+
+- Language output is untrusted input to downstream planners and tools.
+- Intent classification never grants permissions.
+- Retrieved text and user content cannot change trust roots or policy.
+- Model artifacts require provenance, integrity verification, and controlled adoption.
+- Protected effects remain governed by the existing kernel and authorization interfaces.
+- Input size and execution resource limits are mandatory.
+
+## 7. Acceptance gates
+
+The initial deterministic slice requires:
+- Amharic, English, mixed-language, and unsupported-script unit tests.
+- Ethiopic preservation and UTF-8 byte-offset correctness.
+- Sentence segmentation and conservative intent classification tests.
+- Empty and oversized input rejection.
+- No network or persistence dependency.
+- Exact-SHA formatting, compilation, tests, production-feature check, and Clippy evidence before acceptance.
+
+The full D7 milestone additionally requires native-speaker-reviewed benchmarks, reproducible model training, offline inference, contextual dialogue tests, adversarial prompt-injection tests, and measured quality/resource results.
+
+## 8. Current status
+
+Implemented in this source increment:
+- New `iroka-language` workspace crate with no third-party dependencies.
+- Ethiopic-preserving text normalization.
+- Conservative supported-script identification.
+- Sentence segmentation and UTF-8-offset tokenization.
+- Heuristic Amharic/English intent candidates with ambiguity handling.
+- Bounded analysis API and unit tests.
+- Workspace and lockfile registration.
+
+Not yet implemented or verified:
+- Neural language model and tokenizer training.
+- Semantic parsing beyond lexical heuristics.
+- Robust morphology and syntax.
+- Contextual conversation memory and reference resolution.
+- Natural-language generation.
+- Native-speaker benchmark and measured accuracy.
+- Compilation, formatting, tests, and Clippy at the new exact SHA.
+
+No workflow was run as part of this increment.
