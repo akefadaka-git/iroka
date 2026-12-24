@@ -972,6 +972,17 @@ mod tests {
     }
 
     #[test]
+    fn missing_execution_deadline_fails_before_invocation() {
+        let result = not_invoked(&task(), "EXECUTION_LIMIT_UNAVAILABLE");
+        result.validate().unwrap();
+        assert_eq!(result.result.status, ResultStatus::Failed);
+        assert_eq!(
+            result.adapter_invocation.state(),
+            crate::AdapterInvocationState::NotInvoked
+        );
+    }
+
+    #[test]
     fn result_v2_preserves_invocation_identity_and_completed_outcome() {
         let result = run_with_inga_v2(
             &task(),
