@@ -220,6 +220,7 @@ dependencies = [
 name = "iroka-brain"
 version = "0.1.0"
 dependencies = [
+ "iroka-kernel",
  "serde",
  "serde_json",
  "sha2",

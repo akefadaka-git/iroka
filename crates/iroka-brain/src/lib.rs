@@ -10,11 +10,22 @@
 //! agents, invoke tools, or perform protected effects. Those authorities remain
 //! with their owning Genome domains and a separately verified composition root.
 
+mod authority;
 mod inga_adapter;
 mod result_v2;
 
 pub mod neurogenetic;
 
+pub use authority::{
+    authenticate_g01, authorize_g02_owner_approval, evaluate_g07_delegation,
+    DelegationError, DelegationEvidence, DelegationInput, DelegationOutput,
+    DelegationProofClaims, G07DelegationVerifier,
+};
+pub use iroka_kernel::{
+    AuditSink, AuthorizationRequest, CredentialError, Decision, DecisionCode, DecisionReason,
+    Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy, RevocationChecker, RiskLevel,
+    SignedOwnerApproval, VerifiedGenesis, VerifiedPrincipal,
+};
 pub use inga_adapter::{
     run_with_inga_v2, AdapterCapabilities, AdapterNegotiation, AdapterNegotiationError,
     AdapterNegotiationRequest, AdapterProvenance, AdapterRequest, AdapterRequestError,
