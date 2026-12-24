@@ -7,7 +7,7 @@
 |---|---|---|
 | Workspace crate and public contract | Implemented in source | `crates/iroka-language` |
 | Ethiopic-preserving normalization | Implemented in source | Unit test added |
-| Amharic/English/mixed/unknown script identification | Implemented in source | Unit tests added |
+| Ethiopic-script/English/mixed/unknown script identification | Implemented in source | Unit tests added |
 | Sentence segmentation | Implemented in source | Unit test added |
 | Unicode tokenization and byte offsets | Implemented in source | Unit test added |
 | Conservative intent candidates | Implemented in source | Unit tests added |
