@@ -471,6 +471,35 @@ impl SqliteCheckpointOutbox {
         trust: &G11CheckpointTrustSnapshot,
         clock: &C,
     ) -> Result<usize, G11CheckpointError> {
+        self.publish_pending_inner(destination, trust, clock, || Ok(()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_pending_with_interruption_hook<
+        D: ExternalCheckpointDestination,
+        C: G11CheckpointClock,
+        F: FnMut() -> Result<(), G11CheckpointError>,
+    >(
+        &self,
+        destination: &D,
+        trust: &G11CheckpointTrustSnapshot,
+        clock: &C,
+        after_readback: F,
+    ) -> Result<usize, G11CheckpointError> {
+        self.publish_pending_inner(destination, trust, clock, after_readback)
+    }
+
+    fn publish_pending_inner<
+        D: ExternalCheckpointDestination,
+        C: G11CheckpointClock,
+        F: FnMut() -> Result<(), G11CheckpointError>,
+    >(
+        &self,
+        destination: &D,
+        trust: &G11CheckpointTrustSnapshot,
+        clock: &C,
+        mut after_readback: F,
+    ) -> Result<usize, G11CheckpointError> {
         let trusted_now = clock.now_unix_seconds()?;
         let pending: Vec<(i64, String, Vec<u8>)> = {
             let connection = self
@@ -584,6 +613,9 @@ impl SqliteCheckpointOutbox {
                 )?;
                 return Err(G11CheckpointError::ReadbackMismatch);
             }
+            // The test hook models abrupt process loss after confirmed remote
+            // readback but before the local acknowledgement transaction.
+            after_readback()?;
             let mut connection = self
                 .connection
                 .lock()
@@ -1166,6 +1198,10 @@ pub enum G11CheckpointReconciliationFinding {
     UntrustedExternalRecord { sequence: u64 },
     BrokenExternalChain { sequence: u64 },
     LocalExternalMismatch { sequence: u64 },
+    LocalInvalidRecord { sequence: u64 },
+    LocalTrustFailure { sequence: u64, error: G11CheckpointError },
+    LocalDigestFailure { sequence: u64 },
+    ExternalDigestFailure { sequence: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1203,28 +1239,52 @@ fn reconcile_checkpoint_records(
                 sequence: *sequence,
             });
         }
-        match serde_json::from_slice::<G11CheckpointEnvelope>(bytes) {
-            Ok(checkpoint)
-                if checkpoint.canonical_signed_bytes().ok().as_deref() == Some(bytes.as_slice())
-                    && checkpoint.sequence == *sequence
-                    && verify_g11_checkpoint(&checkpoint, trust, checked_at).is_ok() => {}
-            _ => findings.push(
-                G11CheckpointReconciliationFinding::LocalExternalMismatch {
+        let checkpoint = match serde_json::from_slice::<G11CheckpointEnvelope>(bytes) {
+            Ok(checkpoint) => checkpoint,
+            Err(_) => {
+                findings.push(G11CheckpointReconciliationFinding::LocalInvalidRecord {
                     sequence: *sequence,
-                },
-            ),
+                });
+                continue;
+            }
+        };
+        match checkpoint.canonical_signed_bytes() {
+            Ok(canonical) if canonical == *bytes => {}
+            _ => {
+                findings.push(G11CheckpointReconciliationFinding::LocalInvalidRecord {
+                    sequence: *sequence,
+                });
+                continue;
+            }
         }
-        let expected_key = serde_json::from_slice::<G11CheckpointEnvelope>(bytes)
-            .ok()
-            .and_then(|checkpoint| checkpoint.digest().ok().map(|digest| (checkpoint, digest)))
-            .map(|(_, digest)| {
-                format!(
-                    "g11/checkpoints/{:020}/{}.jcs",
-                    sequence,
-                    digest.trim_start_matches("sha256:")
-                )
+        if checkpoint.sequence != *sequence {
+            findings.push(G11CheckpointReconciliationFinding::LocalInvalidRecord {
+                sequence: *sequence,
             });
-        if expected_key.as_deref() != Some(object_key.as_str()) {
+            continue;
+        }
+        if let Err(error) = verify_g11_checkpoint(&checkpoint, trust, checked_at) {
+            findings.push(G11CheckpointReconciliationFinding::LocalTrustFailure {
+                sequence: *sequence,
+                error,
+            });
+            continue;
+        }
+        let digest = match checkpoint.digest() {
+            Ok(digest) => digest,
+            Err(_) => {
+                findings.push(G11CheckpointReconciliationFinding::LocalDigestFailure {
+                    sequence: *sequence,
+                });
+                continue;
+            }
+        };
+        let expected_key = format!(
+            "g11/checkpoints/{:020}/{}.jcs",
+            sequence,
+            digest.trim_start_matches("sha256:")
+        );
+        if expected_key != *object_key {
             findings.push(G11CheckpointReconciliationFinding::LocalExternalMismatch {
                 sequence: *sequence,
             });
@@ -1269,13 +1329,19 @@ fn reconcile_checkpoint_records(
             );
             continue;
         }
+        let digest = match checkpoint.digest() {
+            Ok(digest) => digest,
+            Err(_) => {
+                findings.push(
+                    G11CheckpointReconciliationFinding::ExternalDigestFailure { sequence },
+                );
+                continue;
+            }
+        };
         let expected_key = format!(
             "g11/checkpoints/{:020}/{}.jcs",
             sequence,
-            checkpoint
-                .digest()
-                .unwrap_or_default()
-                .trim_start_matches("sha256:")
+            digest.trim_start_matches("sha256:")
         );
         if record.object_key != expected_key {
             findings.push(
