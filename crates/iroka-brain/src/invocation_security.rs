@@ -12,8 +12,8 @@
 use iroka_kernel::{
     authorize_authenticated_with_owner_approval_at, record_authentication_failure_at, AuditSink,
     CredentialError, DecisionCode, Ed25519CredentialVerifier, OwnerApprovalVerifier, Policy,
-    RevocationChecker, RiskLevel,
-    SignedOwnerApproval, TrustedClock, TrustedTimeObservation, VerifiedGenesis,
+    RevocationChecker, RiskLevel, SignedOwnerApproval, TrustedClock, TrustedTimeObservation,
+    VerifiedGenesis,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -31,7 +31,10 @@ pub const D4_INTEGRATION_SPEC_VERSION: &str = "0.1.0";
 pub const BRAIN_INTEGRATION_BASE_SHA: &str = "5c551a7ab023b05adf98022903cdc0ea8640ae02";
 
 fn invocation_event_id(task: &TaskEnvelope, request: &AdapterRequest, gate: &str) -> String {
-    format!("brain-inga-invocation:{}:{}:{gate}", task.task_id, request.request_id)
+    format!(
+        "brain-inga-invocation:{}:{}:{gate}",
+        task.task_id, request.request_id
+    )
 }
 
 /// Exact G02 resource string that Owner approvals must bind to for this adapter.
@@ -63,7 +66,9 @@ const PINNED_CONTRACT_IDS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EmergencyStopUnavailable { Unavailable }
+pub enum EmergencyStopUnavailable {
+    Unavailable,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum D5AuditSinkError {
@@ -77,10 +82,7 @@ pub enum D5AuditSinkError {
 /// verification and externally checkpointed state. ensure_integrity must fail
 /// closed if any of those guarantees cannot be established.
 pub unsafe trait D5DurableAuditSink: AuditSink + Send + Sync {
-    fn ensure_integrity(
-        &self,
-        time: &TrustedTimeObservation,
-    ) -> Result<(), D5AuditSinkError>;
+    fn ensure_integrity(&self, time: &TrustedTimeObservation) -> Result<(), D5AuditSinkError>;
 }
 
 /// Must read the live owner-governed emergency-stop coordinator on every call.
@@ -286,12 +288,12 @@ pub unsafe trait G07DelegationVerifier: Send + Sync {
 
 fn valid_gene_evidence(evidence: &Value) -> bool {
     evidence.is_object()
-        && evidence
-            .get("provenance")
-            .is_some_and(|value| value.is_object() && !value.as_object().is_some_and(|map| map.is_empty()))
-        && evidence
-            .get("version_bound_evidence")
-            .is_some_and(|value| value.is_object() && !value.as_object().is_some_and(|map| map.is_empty()))
+        && evidence.get("provenance").is_some_and(|value| {
+            value.is_object() && !value.as_object().is_some_and(|map| map.is_empty())
+        })
+        && evidence.get("version_bound_evidence").is_some_and(|value| {
+            value.is_object() && !value.as_object().is_some_and(|map| map.is_empty())
+        })
 }
 
 fn has_unique_nonempty_values(values: &[String]) -> bool {
@@ -313,9 +315,15 @@ fn valid_delegation(
             .iter()
             .any(|capability| capability == BRAIN_ADAPTER_INVOKE_CAPABILITY)
         && input.provenance.is_object()
-        && !input.provenance.as_object().is_some_and(|map| map.is_empty())
+        && !input
+            .provenance
+            .as_object()
+            .is_some_and(|map| map.is_empty())
         && input.version_bound_evidence.is_object()
-        && !input.version_bound_evidence.as_object().is_some_and(|map| map.is_empty())
+        && !input
+            .version_bound_evidence
+            .as_object()
+            .is_some_and(|map| map.is_empty())
         && output.accepted
         && !output.delegation_id.trim().is_empty()
         && !output.expiry.trim().is_empty()
@@ -462,10 +470,7 @@ fn valid_attestation_input(
         && !input.version_bound_evidence.as_object().is_some_and(|map| map.is_empty())
 }
 
-fn valid_attestation_output(
-    input: &G11AttestationInput,
-    output: &G11AttestationOutput,
-) -> bool {
+fn valid_attestation_output(input: &G11AttestationInput, output: &G11AttestationOutput) -> bool {
     !output.attestation_id.trim().is_empty()
         && output.subject_digest == input.subject_digest
         && output.attester_id == input.attester_id
@@ -508,13 +513,8 @@ where
         Err(_) => return not_invoked(task, "AUTHORITY_SERVICE_FAILURE"),
     };
 
-    let authorization = authority.authorize(
-        compact_credential,
-        owner_approval,
-        &time,
-        task,
-        request,
-    );
+    let authorization =
+        authority.authorize(compact_credential, owner_approval, &time, task, request);
     if control.stop_reason().is_some() {
         return run_with_inga_v2(task, request, adapter, control);
     }
@@ -568,9 +568,7 @@ where
         }
         let delegation_output = match delegation_result {
             Ok(output) => output,
-            Err(G07DelegationError::Rejected) => {
-                return not_invoked(task, "DELEGATION_REJECTED")
-            }
+            Err(G07DelegationError::Rejected) => return not_invoked(task, "DELEGATION_REJECTED"),
             Err(G07DelegationError::Unavailable) => {
                 return not_invoked(task, "AUTHORITY_SERVICE_FAILURE")
             }
@@ -664,7 +662,10 @@ where
     }
     let validator_input = G11ValidatorInput {
         artifact_ref: INGA_BUILD_DIGEST.to_owned(),
-        contract_ids: PINNED_CONTRACT_IDS.iter().map(|id| (*id).to_owned()).collect(),
+        contract_ids: PINNED_CONTRACT_IDS
+            .iter()
+            .map(|id| (*id).to_owned())
+            .collect(),
         validator_version: validator_version.to_owned(),
         policy_digest,
         provenance: provenance_value.clone(),
@@ -689,9 +690,7 @@ where
     }
     let validation = match validation_result {
         Ok(output) => output,
-        Err(G11AssuranceError::Rejected) => {
-            return not_invoked(task, "MISSING_REQUIRED_ASSURANCE")
-        }
+        Err(G11AssuranceError::Rejected) => return not_invoked(task, "MISSING_REQUIRED_ASSURANCE"),
         Err(G11AssuranceError::Unavailable) => {
             return not_invoked(task, "ASSURANCE_SERVICE_FAILURE")
         }
@@ -813,7 +812,9 @@ mod tests {
         assert!(valid_delegation(&input, &output, "principal:delegate"));
         assert!(!valid_delegation(&input, &output, "principal:other"));
         let mut overbroad = output.clone();
-        overbroad.effective_capabilities.push("admin.root".to_owned());
+        overbroad
+            .effective_capabilities
+            .push("admin.root".to_owned());
         assert!(!valid_delegation(&input, &overbroad, "principal:delegate"));
     }
 
