@@ -10,7 +10,7 @@ use crate::{
 };
 use ed25519_dalek::SigningKey;
 use rusqlite::Connection;
-use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
+use std::{collections::HashMap, fs, sync::Mutex};
 
 const ZERO: &str =
     "sha256:0000000000000000000000000000000000000000000000000000000000000000";
@@ -239,7 +239,7 @@ fn conflicting_external_histories_are_rejected_for_the_same_sequence() {
 fn restart_after_remote_put_before_local_ack_recovers_as_reconciliation_required() {
     let key = SigningKey::from_bytes(&[95u8; 32]);
     let cp = checkpoint(&key, 1, ZERO.into(), NOW - 1, 1);
-    let mut path = PathBuf::from(std::env::temp_dir());
+    let mut path = std::env::temp_dir();
     path.push(format!("iroka-g11-c6-restart-{}.sqlite", std::process::id()));
     let _ = fs::remove_file(&path);
     let _ = fs::remove_file(path.with_extension("sqlite-wal"));
