@@ -80,7 +80,7 @@ impl<C: G11CheckpointVerifier> D5DurableAuditSink for CheckpointedSqliteAuditSin
         let checkpoint_ref = self
             .checkpoint
             .anchor_and_verify(sequence, &head_hash, time)?;
-        if checkpoint_ref.trim().is_empty() {
+        if checkpoint_ref.trim().is_empty() || checkpoint_ref.len() > 256 {
             return Err(D5AuditSinkError::IntegrityFailure);
         }
         Ok(())
