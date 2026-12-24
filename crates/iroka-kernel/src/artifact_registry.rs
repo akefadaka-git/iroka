@@ -87,8 +87,8 @@ impl<C: G11TrustedClock> FilesystemArtifactResolver<C> {
         clock: C,
     ) -> Result<Self, ArtifactResolveError> {
         let root = fs::canonicalize(root).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
-        let metadata = fs::symlink_metadata(&root)
-            .map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
+        let metadata =
+            fs::symlink_metadata(&root).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(ArtifactResolveError::RegistryUnavailable);
         }
@@ -96,7 +96,11 @@ impl<C: G11TrustedClock> FilesystemArtifactResolver<C> {
         if identity.trim().is_empty() {
             return Err(ArtifactResolveError::RegistryUnavailable);
         }
-        Ok(Self { root, resolver_identity: identity, clock })
+        Ok(Self {
+            root,
+            resolver_identity: identity,
+            clock,
+        })
     }
 
     pub fn resolve(
@@ -116,27 +120,28 @@ impl<C: G11TrustedClock> FilesystemArtifactResolver<C> {
         }
         validate_dependencies(&manifest.dependencies)?;
 
-        let object = self.root
+        let object = self
+            .root
             .join(&manifest.artifact_id)
             .join(&manifest.immutable_version)
             .join("artifact.bin");
-        let metadata = fs::symlink_metadata(&object)
-            .map_err(|_| ArtifactResolveError::MissingArtifact)?;
+        let metadata =
+            fs::symlink_metadata(&object).map_err(|_| ArtifactResolveError::MissingArtifact)?;
         if metadata.file_type().is_symlink() || !metadata.is_file() {
             return Err(ArtifactResolveError::MutableOrAmbiguousReference);
         }
-        let canonical = fs::canonicalize(&object)
-            .map_err(|_| ArtifactResolveError::MissingArtifact)?;
+        let canonical =
+            fs::canonicalize(&object).map_err(|_| ArtifactResolveError::MissingArtifact)?;
         if !canonical.starts_with(&self.root) {
             return Err(ArtifactResolveError::MutableOrAmbiguousReference);
         }
-        let mut file = fs::File::open(&canonical)
-            .map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
+        let mut file =
+            fs::File::open(&canonical).map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
             .map_err(|_| ArtifactResolveError::RegistryUnavailable)?;
-        let byte_length = u64::try_from(bytes.len())
-            .map_err(|_| ArtifactResolveError::LengthMismatch)?;
+        let byte_length =
+            u64::try_from(bytes.len()).map_err(|_| ArtifactResolveError::LengthMismatch)?;
         if byte_length != manifest.expected_byte_length {
             return Err(ArtifactResolveError::LengthMismatch);
         }
@@ -184,7 +189,10 @@ fn hex_lower(bytes: &[u8]) -> String {
 
 fn valid_digest(value: &str) -> bool {
     value.strip_prefix("sha256:").is_some_and(|hex| {
-        hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     })
 }
 
@@ -193,8 +201,12 @@ fn safe_segment(value: &str) -> bool {
         && value.len() <= 128
         && value != "."
         && value != ".."
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
-        && Path::new(value).components().all(|c| matches!(c, Component::Normal(_)))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        && Path::new(value)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
 }
 
 fn validate_dependencies(dependencies: &[PinnedDependency]) -> Result<(), ArtifactResolveError> {
@@ -214,16 +226,25 @@ fn validate_dependencies(dependencies: &[PinnedDependency]) -> Result<(), Artifa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
     struct FixedClock;
     impl G11TrustedClock for FixedClock {
-        fn now_unix_seconds(&self) -> Result<u64, ArtifactResolveError> { Ok(1_800_000_000) }
+        fn now_unix_seconds(&self) -> Result<u64, ArtifactResolveError> {
+            Ok(1_800_000_000)
+        }
     }
 
     fn root() -> PathBuf {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let path = std::env::temp_dir().join(format!("iroka-g11-registry-{}-{nonce}", std::process::id()));
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("iroka-g11-registry-{}-{nonce}", std::process::id()));
         fs::create_dir_all(path.join("artifact-1").join("v1")).unwrap();
         path
     }
@@ -273,10 +294,16 @@ mod tests {
         let root = root();
         fs::write(root.join("artifact-1/v1/artifact.bin"), b"tampered-bytes").unwrap();
         let resolver = FilesystemArtifactResolver::new(&root, "resolver:test", FixedClock).unwrap();
-        assert_eq!(resolver.resolve(&manifest(b"artifact-bytes"), "trace:1"), Err(ArtifactResolveError::LengthMismatch));
+        assert_eq!(
+            resolver.resolve(&manifest(b"artifact-bytes"), "trace:1"),
+            Err(ArtifactResolveError::LengthMismatch)
+        );
         let mut m = manifest(b"tampered-bytes");
         m.expected_digest = artifact_digest(b"artifact-bytes");
-        assert_eq!(resolver.resolve(&m, "trace:1"), Err(ArtifactResolveError::DigestMismatch));
+        assert_eq!(
+            resolver.resolve(&m, "trace:1"),
+            Err(ArtifactResolveError::DigestMismatch)
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -286,10 +313,16 @@ mod tests {
         let resolver = FilesystemArtifactResolver::new(&root, "resolver:test", FixedClock).unwrap();
         let mut m = manifest(b"artifact-bytes");
         m.artifact_id = "../outside".into();
-        assert_eq!(resolver.resolve(&m, "trace:1"), Err(ArtifactResolveError::InvalidReference));
+        assert_eq!(
+            resolver.resolve(&m, "trace:1"),
+            Err(ArtifactResolveError::InvalidReference)
+        );
         let mut m = manifest(b"artifact-bytes");
         m.dependencies.push(m.dependencies[0].clone());
-        assert_eq!(resolver.resolve(&m, "trace:1"), Err(ArtifactResolveError::InvalidDependencySnapshot));
+        assert_eq!(
+            resolver.resolve(&m, "trace:1"),
+            Err(ArtifactResolveError::InvalidDependencySnapshot)
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }
