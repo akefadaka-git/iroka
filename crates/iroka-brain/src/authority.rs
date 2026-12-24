@@ -146,6 +146,18 @@ pub fn evaluate_g07_delegation<V: G07DelegationVerifier>(
     verifier: &V,
     trusted_now: u64,
 ) -> Result<DelegationOutput, DelegationError> {
+    evaluate_g07_delegation_for_subjects(
+        input, delegator.subject(), delegate.subject(), verifier, trusted_now,
+    )
+}
+
+fn evaluate_g07_delegation_for_subjects<V: G07DelegationVerifier>(
+    input: &DelegationInput,
+    delegator_id: &str,
+    delegate_id: &str,
+    verifier: &V,
+    trusted_now: u64,
+) -> Result<DelegationOutput, DelegationError> {
     if input.delegator_id.trim().is_empty()
         || input.delegate_id.trim().is_empty()
         || input.delegation_proof.trim().is_empty()
@@ -157,7 +169,7 @@ pub fn evaluate_g07_delegation<V: G07DelegationVerifier>(
     {
         return Err(DelegationError::Malformed);
     }
-    if input.delegator_id != delegator.subject() || input.delegate_id != delegate.subject() {
+    if input.delegator_id != delegator_id || input.delegate_id != delegate_id {
         return Err(DelegationError::PrincipalMismatch);
     }
     let expiry = input.expires_at.parse::<u64>().map_err(|_| DelegationError::Malformed)?;
@@ -170,8 +182,8 @@ pub fn evaluate_g07_delegation<V: G07DelegationVerifier>(
 
     let proof = verifier.verify_proof(input, trusted_now)?;
     if proof.delegation_id.trim().is_empty()
-        || proof.delegator_id != delegator.subject()
-        || proof.delegate_id != delegate.subject()
+        || proof.delegator_id != delegator_id
+        || proof.delegate_id != delegate_id
         || proof.expires_at != expiry
         || !valid_sha256_digest(&proof.chain_digest)
         || proof.capability_subset.is_empty()
@@ -186,7 +198,7 @@ pub fn evaluate_g07_delegation<V: G07DelegationVerifier>(
         return Err(DelegationError::ScopeMismatch);
     }
 
-    let live = verifier.current_capabilities(delegator.subject(), trusted_now)?;
+    let live = verifier.current_capabilities(delegator_id, trusted_now)?;
     if live.iter().any(|c| c.trim().is_empty())
         || live.iter().collect::<BTreeSet<_>>().len() != live.len()
     {
@@ -240,12 +252,6 @@ mod tests {
         }
     }
 
-    fn principals() -> (VerifiedPrincipal, VerifiedPrincipal) {
-        (
-            VerifiedPrincipal::from_verified_credential("principal:delegator".into(), "issuer:test".into(), "credential:1".into()),
-            VerifiedPrincipal::from_verified_credential("principal:delegate".into(), "issuer:test".into(), "credential:2".into()),
-        )
-    }
 
     fn input() -> DelegationInput {
         DelegationInput {
@@ -259,7 +265,7 @@ mod tests {
         }
     }
 
-    fn verifier() -> FixtureVerifier {
+    fn fixture_verifier() -> FixtureVerifier {
         FixtureVerifier {
             claims: DelegationProofClaims::from_verified_verifier(
                 "delegation:1", "principal:delegator", "principal:delegate",
@@ -272,21 +278,20 @@ mod tests {
 
     #[test]
     fn intersects_signed_subset_with_live_authority() {
-        let (delegator, delegate) = principals();
-        let result = evaluate_g07_delegation(&input(), &delegator, &delegate, &verifier(), 1000).unwrap();
+        let result = evaluate_g07_delegation_for_subjects(&input(), "principal:delegator", "principal:delegate", &fixture_verifier(), 1000).unwrap();
         assert!(result.accepted);
         assert_eq!(result.effective_capabilities, vec!["reasoning"]);
     }
 
     #[test]
     fn rejects_principal_substitution_and_expiry() {
-        let (delegator, delegate) = principals();
+        let (delegator, delegate) = ("principal:delegator", "principal:delegate");
         let mut bad = input();
         bad.delegate_id = "principal:attacker".into();
-        assert_eq!(evaluate_g07_delegation(&bad, &delegator, &delegate, &verifier(), 1000), Err(DelegationError::PrincipalMismatch));
+        assert_eq!(evaluate_g07_delegation_for_subjects(&bad, delegator, delegate, &fixture_verifier(), 1000), Err(DelegationError::PrincipalMismatch));
         let mut expired = input();
         expired.expires_at = "1000".into();
-        assert_eq!(evaluate_g07_delegation(&expired, &delegator, &delegate, &verifier(), 1000), Err(DelegationError::Expired));
+        assert_eq!(evaluate_g07_delegation_for_subjects(&expired, delegator, delegate, &fixture_verifier(), 1000), Err(DelegationError::Expired));
     }
 
     #[test]
@@ -294,7 +299,7 @@ mod tests {
         let (delegator, delegate) = principals();
         let mut bad = input();
         bad.capability_subset.push("reasoning".into());
-        assert_eq!(evaluate_g07_delegation(&bad, &delegator, &delegate, &verifier(), 1000), Err(DelegationError::Malformed));
+        assert_eq!(evaluate_g07_delegation_for_subjects(&bad, delegator, delegate, &fixture_verifier(), 1000), Err(DelegationError::Malformed));
         bad = input();
         bad.provenance = serde_json::json!({});
         assert_eq!(evaluate_g07_delegation(&bad, &delegator, &delegate, &verifier(), 1000), Err(DelegationError::Malformed));
@@ -306,12 +311,12 @@ mod tests {
     #[test]
     fn rejects_proof_scope_digest_and_subset_widening() {
         let (delegator, delegate) = principals();
-        let mut verifier = verifier();
+        let mut verifier = fixture_verifier();
         verifier.claims.delegate_id = "principal:attacker".into();
-        assert_eq!(evaluate_g07_delegation(&input(), &delegator, &delegate, &verifier, 1000), Err(DelegationError::InvalidProof));
-        verifier = verifier();
+        assert_eq!(evaluate_g07_delegation_for_subjects(&input(), delegator, delegate, &verifier, 1000), Err(DelegationError::InvalidProof));
+        verifier = fixture_verifier();
         verifier.claims.chain_digest = "invalid".into();
-        assert_eq!(evaluate_g07_delegation(&input(), &delegator, &delegate, &verifier, 1000), Err(DelegationError::InvalidProof));
+        assert_eq!(evaluate_g07_delegation_for_subjects(&input(), delegator, delegate, &verifier, 1000), Err(DelegationError::InvalidProof));
         let mut bad = input();
         bad.capability_subset.push("tool.execute".into());
         assert_eq!(evaluate_g07_delegation(&bad, &delegator, &delegate, &verifier(), 1000), Err(DelegationError::Malformed));
