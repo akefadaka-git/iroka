@@ -17,7 +17,7 @@ The language subsystem:
 - Accepts bounded UTF-8 text.
 - Preserves original Ethiopic code points and punctuation.
 - Normalizes line endings and horizontal whitespace only.
-- Identifies Amharic, English, mixed Amharic-English, or unknown script.
+- Identifies Ethiopic-script, English, mixed Ethiopic-English, or unknown script.
 - Segments sentences and tokenizes Unicode word sequences with byte offsets.
 - Emits transparent, heuristic intent candidates and requests clarification when evidence is weak or conflicting.
 - Has no network access, persistence, tool execution, authority, or protected effects.
@@ -51,7 +51,8 @@ Analysis output includes language label, script evidence ratio, normalized text,
 
 - Preserve source Unicode code points; do not strip Ethiopic combining marks.
 - Keep punctuation and word order.
-- Distinguish Ethiopic letters from Ethiopic punctuation when identifying language.
+- Distinguish Ethiopic letters from Ethiopic punctuation when identifying script.
+- Do not equate Ethiopic script with Amharic language identity; Tigrinya and other languages also use Ethiopic script.
 - Treat unsupported scripts as unknown rather than silently labeling them English.
 - Expand benchmark coverage to spelling variants, morphology, names, colloquial usage, code-switching, and Ethiopic punctuation before claiming production-quality Amharic support.
 - Human-reviewed native-speaker evaluation is required.
