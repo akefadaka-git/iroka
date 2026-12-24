@@ -496,10 +496,6 @@ pub(crate) fn not_invoked(task: &TaskEnvelope, reason_code: &str) -> ResultEnvel
     }
 }
 
-/// Run the D1 pinned adapter through BRAIN validation and critique.
-/// The caller must supply exactly two explicit fixed-point values; task text is
-/// never transformed into neural inputs.
-
 fn validate_invoked_envelope(
     mut envelope: ResultEnvelopeV2,
     task: &TaskEnvelope,
@@ -562,6 +558,9 @@ fn validate_invoked_envelope(
     envelope
 }
 
+/// Run the D1 pinned adapter through BRAIN validation and critique.
+/// The caller must supply exactly two explicit fixed-point values; task text is
+/// never transformed into neural inputs.
 pub(crate) fn run_with_inga_v2(
     task: &TaskEnvelope,
     request: &AdapterRequest,
