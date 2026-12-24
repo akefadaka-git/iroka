@@ -201,20 +201,44 @@ pub trait G07DelegationVerifier: Send + Sync {
     ) -> Result<G07DelegationOutput, G07DelegationError>;
 }
 
+fn valid_gene_evidence(evidence: &Value) -> bool {
+    evidence.is_object()
+        && evidence
+            .get("provenance")
+            .is_some_and(|value| value.is_object() && !value.as_object().is_some_and(|map| map.is_empty()))
+        && evidence
+            .get("version_bound_evidence")
+            .is_some_and(|value| value.is_object() && !value.as_object().is_some_and(|map| map.is_empty()))
+}
+
+fn has_unique_nonempty_values(values: &[String]) -> bool {
+    let mut seen = std::collections::HashSet::with_capacity(values.len());
+    values
+        .iter()
+        .all(|value| !value.trim().is_empty() && seen.insert(value.as_str()))
+}
+
 fn valid_delegation(
     input: &G07DelegationInput,
     output: &G07DelegationOutput,
     authenticated_delegate: &str,
 ) -> bool {
     input.delegate_id == authenticated_delegate
+        && has_unique_nonempty_values(&input.capability_subset)
         && input
             .capability_subset
             .iter()
             .any(|capability| capability == BRAIN_ADAPTER_INVOKE_CAPABILITY)
+        && input.provenance.is_object()
+        && !input.provenance.as_object().is_some_and(|map| map.is_empty())
+        && input.version_bound_evidence.is_object()
+        && !input.version_bound_evidence.as_object().is_some_and(|map| map.is_empty())
         && output.accepted
         && !output.delegation_id.trim().is_empty()
         && !output.expiry.trim().is_empty()
         && !output.chain_digest.trim().is_empty()
+        && valid_gene_evidence(&output.evidence)
+        && has_unique_nonempty_values(&output.effective_capabilities)
         && output
             .effective_capabilities
             .iter()
@@ -316,10 +340,13 @@ pub trait G11AssuranceProvider: Send + Sync {
 
 fn valid_validator_output(input: &G11ValidatorInput, output: &G11ValidatorOutput) -> bool {
     output.valid
+        // Until the G11 finding disposition policy is separately pinned, fail
+        // closed on any finding rather than guessing which severities block.
         && output.findings.is_empty()
         && !output.validation_id.trim().is_empty()
         && output.validated_digest == input.artifact_ref
         && output.validator_version == input.validator_version
+        && valid_gene_evidence(&output.evidence)
 }
 
 fn valid_attestation_input(
@@ -333,7 +360,9 @@ fn valid_attestation_input(
         && !input.key_ref.trim().is_empty()
         && !input.challenge_nonce.trim().is_empty()
         && input.provenance.is_object()
+        && !input.provenance.as_object().is_some_and(|map| map.is_empty())
         && input.version_bound_evidence.is_object()
+        && !input.version_bound_evidence.as_object().is_some_and(|map| map.is_empty())
 }
 
 fn valid_attestation_output(
@@ -346,6 +375,7 @@ fn valid_attestation_output(
         && !output.signature.trim().is_empty()
         && !output.issued_at.trim().is_empty()
         && output.verification_status == G11VerificationStatus::Valid
+        && valid_gene_evidence(&output.evidence)
 }
 
 /// Execute the D1 adapter only after G01, G02, optional G07, and mandatory G11
@@ -451,10 +481,14 @@ where
         "g11_validator_implementation_version": assurance_provider.validator_version(),
         "policy_digest": policy_digest
     });
+    let validator_version = assurance_provider.validator_version();
+    if validator_version.trim().is_empty() {
+        return not_invoked(task, "ASSURANCE_SERVICE_FAILURE");
+    }
     let validator_input = G11ValidatorInput {
         artifact_ref: INGA_BUILD_DIGEST.to_owned(),
         contract_ids: PINNED_CONTRACT_IDS.iter().map(|id| (*id).to_owned()).collect(),
-        validator_version: assurance_provider.validator_version().to_owned(),
+        validator_version: validator_version.to_owned(),
         policy_digest,
         provenance: provenance_value.clone(),
         version_bound_evidence: version_bound_evidence.clone(),
