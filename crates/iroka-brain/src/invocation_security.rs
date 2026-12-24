@@ -576,7 +576,7 @@ mod tests {
             effective_capabilities: vec![BRAIN_ADAPTER_INVOKE_CAPABILITY.to_owned()],
             expiry: "2030-01-01T00:00:00Z".to_owned(),
             chain_digest: "sha256:chain".to_owned(),
-            evidence: json!({"verified":true}),
+            evidence: json!({"provenance":{"source":"g07"},"version_bound_evidence":{"schema":"g07.v1"}}),
         }
     }
 
@@ -607,7 +607,7 @@ mod tests {
             findings: Vec::new(),
             validated_digest: input.artifact_ref.clone(),
             validator_version: input.validator_version.clone(),
-            evidence: json!({"checked":true}),
+            evidence: json!({"provenance":{"source":"g11-validator"},"version_bound_evidence":{"schema":"g11-validator.v1"}}),
         };
         assert!(valid_validator_output(&input, &output));
         let mut substituted = output;
@@ -633,7 +633,7 @@ mod tests {
             signature: "opaque-signature".to_owned(),
             issued_at: "2026-12-24T00:00:00Z".to_owned(),
             verification_status: G11VerificationStatus::Valid,
-            evidence: json!({"verified":true}),
+            evidence: json!({"provenance":{"source":"g11-attestation"},"version_bound_evidence":{"schema":"g11-attestation.v1"}}),
         };
         assert!(valid_attestation_input(
             &input,
