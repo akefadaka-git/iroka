@@ -21,7 +21,7 @@ use crate::{
 };
 
 pub const BRAIN_ADAPTER_INVOKE_CAPABILITY: &str = "brain.neural_adapter.invoke";
-pub const G11_VALIDATOR_VERSION: &str = "1.0.0";
+pub const G11_VALIDATOR_SCHEMA_VERSION: &str = "1.0.0";
 pub const D4_INTEGRATION_SPEC_VERSION: &str = "0.1.0";
 pub const BRAIN_INTEGRATION_BASE_SHA: &str = "5c551a7ab023b05adf98022903cdc0ea8640ae02";
 
@@ -285,6 +285,9 @@ pub enum G11AssuranceError {
 }
 
 pub trait G11AssuranceProvider: Send + Sync {
+    /// Version of the deployed G11 validator implementation, not its schema.
+    fn validator_version(&self) -> &str;
+
     /// Execute the G11 validator gene against the exact artifact and contract pins.
     fn validate(
         &self,
@@ -444,12 +447,14 @@ where
         "circuit_manifest_digest": CIRCUIT_MANIFEST_BLOB,
         "result_v2_schema_id": RESULT_V2_SCHEMA_ID,
         "result_v2_contract_version": RESULT_V2_CONTRACT_VERSION,
+        "g11_validator_schema_version": G11_VALIDATOR_SCHEMA_VERSION,
+        "g11_validator_implementation_version": assurance_provider.validator_version(),
         "policy_digest": policy_digest
     });
     let validator_input = G11ValidatorInput {
         artifact_ref: INGA_BUILD_DIGEST.to_owned(),
         contract_ids: PINNED_CONTRACT_IDS.iter().map(|id| (*id).to_owned()).collect(),
-        validator_version: G11_VALIDATOR_VERSION.to_owned(),
+        validator_version: assurance_provider.validator_version().to_owned(),
         policy_digest,
         provenance: provenance_value.clone(),
         version_bound_evidence: version_bound_evidence.clone(),
@@ -502,7 +507,16 @@ where
         return not_invoked(task, "MISSING_REQUIRED_ASSURANCE");
     }
 
-    run_with_inga_v2(task, request, adapter, control)
+    let mut envelope = run_with_inga_v2(task, request, adapter, control);
+    if matches!(
+        &envelope.adapter_invocation,
+        crate::AdapterInvocation::Invoked { .. }
+    ) {
+        // This reference identifies the attested adapter artifact only; the
+        // result itself remains NotVerified until separately verified.
+        envelope.result.verification.assurance_ref = Some(attestation.attestation_id);
+    }
+    envelope
 }
 
 #[cfg(test)]
