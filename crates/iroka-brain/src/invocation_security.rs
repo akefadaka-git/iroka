@@ -462,6 +462,9 @@ where
     if control.stop_reason().is_some() {
         return run_with_inga_v2(task, request, adapter, control);
     }
+    if !control.deadline_within(std::time::Duration::from_secs(30)) {
+        return not_invoked(task, "EXECUTION_LIMIT_UNAVAILABLE");
+    }
 
     let time = match TrustedClock::observe() {
         Ok(time) => time,
@@ -597,6 +600,7 @@ where
         "policy_version": authority.policy.version(),
         "policy_digest": policy_digest,
         "trusted_time_observation_max_age_seconds": 30,
+        "max_execution_window_ms": 30_000,
         "g05_memory_access": false,
         "g05_classification_authority": "G05-only",
         "g10_learning_or_mutation": false
