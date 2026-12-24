@@ -22,19 +22,16 @@ mod neurogenetic;
 pub use inga_adapter::{
     AdapterCapabilities, AdapterNegotiation, AdapterNegotiationError, AdapterNegotiationRequest,
     AdapterProvenance, AdapterRequest, AdapterRequestError, AdapterResourceUsage, AdapterResult,
-    PinnedIngaAdapter, CIRCUIT_MANIFEST_BLOB,
-    D1_ADAPTER_ID, D1_CIRCUIT_ID, D1_CONTRACT_ID, D1_CONTRACT_VERSION, INGA_BUILD_DIGEST,
-    INGA_SOURCE_COMMIT,
+    PinnedIngaAdapter, CIRCUIT_MANIFEST_BLOB, D1_ADAPTER_ID, D1_CIRCUIT_ID, D1_CONTRACT_ID,
+    D1_CONTRACT_VERSION, INGA_BUILD_DIGEST, INGA_SOURCE_COMMIT,
 };
 pub use invocation_security::{
-    run_with_inga_v2_authorized, D5AuditSinkError, D5DurableAuditSink, EmergencyStopState,
-    EmergencyStopUnavailable, G07DelegationError,
-    G07DelegationInput, G07DelegationOutput, G07DelegationVerifier, G11AssuranceError,
-    G11AssuranceProvider, G11AttestationInput,
-    G11AttestationOutput, G11ValidatorInput, G11ValidatorOutput, G11VerificationStatus,
-    KernelD5Authority, brain_adapter_resource, BRAIN_ADAPTER_INVOKE_CAPABILITY,
-    D4_INTEGRATION_SPEC_VERSION,
-    G11_VALIDATOR_SCHEMA_VERSION,
+    brain_adapter_resource, run_with_inga_v2_authorized, D5AuditSinkError, D5DurableAuditSink,
+    EmergencyStopState, EmergencyStopUnavailable, G07DelegationError, G07DelegationInput,
+    G07DelegationOutput, G07DelegationVerifier, G11AssuranceError, G11AssuranceProvider,
+    G11AttestationInput, G11AttestationOutput, G11ValidatorInput, G11ValidatorOutput,
+    G11VerificationStatus, KernelD5Authority, BRAIN_ADAPTER_INVOKE_CAPABILITY,
+    D4_INTEGRATION_SPEC_VERSION, G11_VALIDATOR_SCHEMA_VERSION,
 };
 pub use result_v2::{
     AdapterIdentity, AdapterInvocation, AdapterInvocationState, AdapterOutcome, ResultEnvelopeV2,
