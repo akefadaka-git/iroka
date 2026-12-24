@@ -478,6 +478,7 @@ pub(crate) fn not_invoked(task: &TaskEnvelope, reason_code: &str) -> ResultEnvel
         "REGISTRATION_SERVICE_FAILURE"
         | "AUTHORITY_SERVICE_FAILURE"
         | "ASSURANCE_SERVICE_FAILURE"
+        | "EXECUTION_LIMIT_UNAVAILABLE"
         | "EXECUTION_STOPPED" => (ResultStatus::Failed, TerminationReason::ProviderError),
         "EXPLICIT_POLICY_DENIAL" => (ResultStatus::Denied, TerminationReason::PolicyDenial),
         _ => (ResultStatus::Denied, TerminationReason::ValidationError),
@@ -529,7 +530,7 @@ fn validate_invoked_envelope(
         correlation_id: &task.correlation_id,
         max_input_units: task.constraints.max_input_bytes,
         max_output_units: task.constraints.max_output_tokens.saturating_mul(32),
-        max_elapsed_ms: None,
+        max_elapsed_ms: Some(30_000),
     };
     match envelope.validate_against(&context) {
         Ok(()) => {}
