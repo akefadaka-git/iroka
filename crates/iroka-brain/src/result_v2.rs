@@ -553,6 +553,32 @@ mod tests {
     }
 
     #[test]
+    fn unknown_pre_invocation_reason_is_rejected() {
+        let mut result = base_result(ResultStatus::Denied);
+        result.answer = None;
+        result.resource_usage = ResourceUsage {
+            input_units: 0,
+            output_units: 0,
+            elapsed_ms: 0,
+        };
+        result.model_attribution = ModelAttribution {
+            adapter_id: "not-invoked".to_owned(),
+            model_id: "not-invoked".to_owned(),
+            model_version: "not-invoked".to_owned(),
+        };
+        let envelope = ResultEnvelopeV2 {
+            result,
+            adapter_invocation: AdapterInvocation::NotInvoked {
+                reason_code: "UNRECOGNIZED_REASON".to_owned(),
+            },
+        };
+        assert_eq!(
+            envelope.validate(),
+            Err(ResultV2ValidationError::UnknownPreInvocationReason)
+        );
+    }
+
+    #[test]
     fn validate_against_binds_pinned_identity_and_resource_limits() {
         let expected = identity();
         let context = ResultV2ValidationContext {
