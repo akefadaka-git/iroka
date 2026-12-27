@@ -174,3 +174,26 @@ A subsystem is accepted only when all mandatory tests for its current scope pass
 - Immediate disposition: apply the one-character rustfmt correction on this same PR branch, then await and inspect a fresh push-triggered exact-SHA workflow before accepting BMA-G03-02 or starting another implementation slice.
 - Scope/security: BMA-2 remains PARTIAL. No compilation or runtime behavior is established by this run. GovernancePending remains a non-authorizing handoff marker; Kernel/G02 authority, G05 memory controls, G11 independent assurance and G09 effect-boundary authorization remain separate. External-provider execution remains disabled.
 - No merge, release, deployment, production migration, role change or provider activation was performed.
+
+
+## Exact-SHA regression repair and first acceptance-gate execution — 2026-12-27
+
+### BRAIN regression
+
+- Root cause: `CognitiveTask::advance` checked the forward transition budget before checking whether the requested edge was legal. The task had reached `GovernancePending` after consuming its nine allowed transitions; requesting `Failed` therefore returned `TransitionBudgetExhausted` rather than `InvalidTransition`.
+- Repair SHA: `380bf6406bc8f62192cb05d4a847ab4b70c86da9`.
+- Repair: preserve liveness/deadline/monotonic checks, validate the transition edge next, and only then enforce the budget for a legal edge. The regression test now also asserts no stage or history mutation.
+- Authority boundary unchanged: `GovernancePending` remains a handoff marker only; no tool, provider, authorization or execution grant was added.
+- Repair SHA validation: [run #52071486832](https://github.com/akefadaka-git/iroka/actions/runs/52071486832), job `161007120082`, SUCCESS.
+- Current PR head `4350b6cf83584a0abc5807107336d3209c5f4176` validation: [run #52071506553](https://github.com/akefadaka-git/iroka/actions/runs/52071506553), job `161007615872`, SUCCESS; exact checkout and ancestry verified.
+- Current-head results: formatting, all-target compilation, production feature check, full workspace tests, production API construction barriers, OpenAPI conformance and Clippy all passed. Reported total: 172 unit/contract tests plus 3 documentation tests, zero failures/ignored. BRAIN regression test passed.
+
+### Gate execution status
+
+| Gate | Evidence | Disposition |
+|---|---|---|
+| GATE-1 Kernel & identity | 71 Kernel unit tests + 2 authorization contract tests passed; includes Ed25519 signature, wrong audience, expiry, trust-window, revoked credential/key and unavailable revocation-store cases | TECHNICAL CI PASS; formal acceptance awaits independent assurance review and production trust-composition evidence |
+| GATE-2 Durable data & memory | PostgreSQL 16 disposable-service G0/G11 integration tests passed; SQLite trust/revocation and consent-ledger durability, replay, revocation and concurrency tests passed | BLOCKED: consent ledger is not a general memory service; G05 runtime memory read/write/correct/export/delete, retention and derived-index deletion lifecycle remain unwired/unaccepted |
+| G03/BRAIN | 8/8 state-machine tests passed on repair and current head; GovernancePending has no outgoing execution transition | Regression fixed; subsystem remains PARTIAL pending wider runtime/workflow integration and independent assurance |
+
+No production database migration, production role provisioning, merge, deployment, external provider activation, or live sensor/actuator operation occurred. Historical failed run #52070801353 on SHA `caa95d7307f79693d6e3b266f593b6f940514a02` is retained; it is superseded only as the current candidate validation by the successful exact-head run, not deleted.

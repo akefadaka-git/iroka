@@ -307,3 +307,56 @@ A passing CI run alone does not approve a subsystem, enable a sensor/actuator, a
 ---
 
 **Current program disposition:** ACTIVE / BASELINE ESTABLISHED / IMPLEMENTATION ACCEPTANCE OPEN / TRAINING READINESS BLOCKED.
+
+
+## 14. Exact-SHA validation and first gate execution update — 2026-12-27
+
+### BRAIN regression repair
+
+The regression was caused by error-precedence ordering in `CognitiveTask::advance`: after reaching `GovernancePending`, the task had consumed all nine forward transitions, so the budget check returned `TransitionBudgetExhausted` before the illegal outgoing edge could be rejected.
+
+Repair commit: `380bf6406bc8f62192cb05d4a847ab4b70c86da9`.
+
+- `advance` now checks liveness, monotonic time and deadline first, then validates the requested edge, then checks the forward-transition budget for a legal edge.
+- Illegal edges from `GovernancePending` remain `InvalidTransition`, even after the valid forward-transition budget has been consumed.
+- Valid forward transitions still fail with `TransitionBudgetExhausted` when the budget is exhausted.
+- The regression test confirms the stage remains `GovernancePending` and transition history remains exactly nine entries after rejection.
+- No execution stage, permit, authority token, tool call, provider call, or G09 effect was added to BRAIN.
+
+### Exact-SHA CI evidence
+
+**Repair commit SHA:** `380bf6406bc8f62192cb05d4a847ab4b70c86da9`  
+**Workflow:** [#52071486832](https://github.com/akefadaka-git/iroka/actions/runs/52071486832)  
+**Job:** `161007120082`  
+**Result:** SUCCESS.
+
+**Current PR head SHA:** `4350b6cf83584a0abc5807107336d3209c5f4176`  
+**Workflow:** [#52071506553](https://github.com/akefadaka-git/iroka/actions/runs/52071506553)  
+**Job:** `161007615872`  
+**Result:** SUCCESS; exact SHA checkout and selected-branch ancestry checks passed.
+
+For run #52071506553:
+- PostgreSQL 16 service initialization: PASS.
+- Exact checkout and branch ancestry: PASS.
+- Formatting: PASS.
+- All-target compilation: PASS.
+- Production feature-set check without development bypasses: PASS.
+- Complete workspace unit/contract suite: PASS — 172 tests across the reported suites, 0 failed, 0 ignored; 3 documentation tests passed.
+- Production API construction barriers: PASS.
+- OpenAPI conformance: PASS.
+- Clippy with warnings denied (except the configured pedantic allowance): PASS.
+- Cleanup: PASS.
+
+The BRAIN regression test `governance_pending_does_not_become_a_tool_or_execution_grant` passed on the repair SHA and current PR head SHA. The earlier failure on SHA `caa95d7307f79693d6e3b266f593b6f940514a02` remains preserved as historical evidence and is not overwritten.
+
+### Gate disposition after first execution
+
+| Gate | Execution evidence | Disposition |
+|---|---|---|
+| GATE-1 Kernel & identity | Exact-SHA full CI; 71 Kernel unit tests, 2 authorization contract tests; Ed25519 signature, issuer/key validity, audience, expiry, key/credential revocation and revocation-store-unavailable tests passed | TECHNICAL CI PASS; formal gate remains OPEN pending independent assurance review of the authorization invariants and deployment trust composition |
+| GATE-2 Durable data & memory | PostgreSQL 16 G0/G11 migration, stop-state, audit immutability, rollback, pool, TLS, restricted-role, unavailable-store and recovery tests passed; SQLite trust/revocation and consent-ledger persistence/replay/concurrency tests passed | BLOCKED for G05 memory acceptance: no general-purpose runtime memory service is wired to G05; provider-consent ledger is not a memory service; object-store lifecycle, memory access/export/correction/deletion and derived-index deletion are not accepted |
+| BRAIN / G03 regression | Exact-SHA BRAIN suite 8/8 passed; governance handoff remains non-authoritative | REGRESSION FIXED; subsystem remains PARTIAL pending runtime/workflow integration and independent assurance |
+
+All PostgreSQL acceptance evidence above came from an isolated disposable CI PostgreSQL 16 service. No production database was migrated, provisioned or modified. SQLite tests used isolated test stores. No live sensors, actuators or external providers were enabled.
+
+**Current disposition:** BRAIN regression fixed and exact-SHA validated. GATE-1 technical CI checks pass but independent review remains outstanding. GATE-2 remains blocked until a real G05-governed memory service and its lifecycle tests are implemented and accepted. Do not advance to retrieval/knowledge integration as if memory had passed.
