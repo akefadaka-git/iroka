@@ -100,3 +100,16 @@ A subsystem is accepted only when all mandatory tests for its current scope pass
 - Compilation, production feature-set check, full tests, API construction barriers, OpenAPI validation and Clippy: SKIPPED because the formatting step failed first. These are not passing results.
 - Corrective commit: `a048e19b960ee035a5b080488c9c709e2967b38e`, removing the extra blank line in that test file.
 - Revalidation of corrective commit: pending. Do not treat the formatting repair as validated until an exact-SHA run completes successfully.
+
+
+## Exact-SHA revalidation status — corrective candidate
+
+- Candidate SHA: `a048e19b960ee035a5b080488c9c709e2967b38e`.
+- Workflow: [#52054369139](https://github.com/akefadaka-git/iroka/actions/runs/52054369139), job `160952587650`.
+- Exact checkout: PASS.
+- Branch ancestry verification: PASS.
+- Stable Rust toolchain installation: PASS.
+- Formatting: PASS — the earlier `cargo fmt` failure is corrected.
+- Compilation: IN PROGRESS at the time of this register update.
+- Production feature-set check, complete tests, production API construction barriers, OpenAPI validation and Clippy: NOT RUN YET (dependent on compilation).
+- This register entry is intentionally not a final validation pass. Update it again only after run #52054369139 reaches a terminal conclusion and its complete job result is inspected.
