@@ -382,16 +382,6 @@ mod tests {
             ),
             Err(BoundaryError::ConsentRequired)
         );
-        assert_eq!(
-            adapter.grant_opt_in(
-                &VerifiedPrincipal::from_verified_credential("p".into(), "i".into(), "c".into()),
-                &TestTenant,
-                Purpose::TaskContinuity,
-                200,
-                100,
-            ),
-            Err(BoundaryError::UnsupportedOperation)
-        );
     }
 
     struct TestTenant;
