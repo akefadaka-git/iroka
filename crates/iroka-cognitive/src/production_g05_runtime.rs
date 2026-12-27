@@ -13,7 +13,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use sha2::{Digest, Sha256};
 
-use iroka_kernel::{MemoryLifecycleAuditSink, MemoryLifecycleEvent, VerifiedPrincipal};
+use iroka_kernel::{MemoryLifecycleAuditSink, MemoryLifecycleEvent, SignedReviewerProof, VerifiedPrincipal};
 
 use crate::{
     host_key_authority::SystemdCredentialKeyAuthority,
@@ -299,10 +299,10 @@ where
         self.cipher.open(&payload, &associated_data(&metadata))
     }
 
-    /// Authorize the reviewer through current tenant/G02 policy, reconstruct the
-    /// authenticated canonical record, then verify and consume its G05 approval.
-    /// The runtime receipt carries serialized SignedReviewerProof bytes; the G01
-    /// adapter consumes proof replay state before G05 consumes approval replay state.
+    /// Authorize the reviewer, durably journal the exact operation, consume
+    /// G01/G05 authority idempotently, then atomically activate the encrypted
+    /// canonical record and enqueue its content-free G11 event. An exact retry
+    /// resumes the same operation; a different receipt cannot reuse it.
     pub fn verify_durable_approval(
         &self,
         request: &crate::memory_boundary::AuthorizationRequest,
@@ -321,9 +321,7 @@ where
             return Err(BoundaryError::TenantScopeMismatch);
         }
         let tenant = self.tenant_authority.resolve(
-            reviewer,
-            Some(&request.tenant_ref),
-            &request.application_ref,
+            reviewer, Some(&request.tenant_ref), &request.application_ref,
         )?;
         if tenant.tenant_ref() != request.tenant_ref
             || tenant.application_ref() != request.application_ref
@@ -332,11 +330,7 @@ where
         }
         self.g02.authorize(reviewer, &tenant, request, now)?;
         self.g02.authorize_organization_scope(
-            reviewer,
-            &tenant,
-            &request.subject_ref,
-            request,
-            now,
+            reviewer, &tenant, &request.subject_ref, request, now,
         )?;
         if receipt.tenant_ref != tenant.tenant_ref()
             || receipt.reviewer_ref != reviewer.subject()
@@ -350,12 +344,44 @@ where
             return Err(BoundaryError::ReviewerNotAuthorized);
         }
 
-        // Activation is authorized before either metadata or ciphertext is read.
+        // Decode only the signed envelope; G01 still performs signature,
+        // principal, key-binding, revocation, expiry and replay validation.
+        let signed: SignedReviewerProof = serde_json::from_slice(&receipt.proof)
+            .map_err(|_| BoundaryError::ReviewerNotAuthorized)?;
+        if signed.payload.designation_id != receipt.designation_ref
+            || signed.payload.designation_version != receipt.designation_version
+            || signed.payload.issued_at != receipt.issued_at
+            || signed.payload.expires_at != receipt.expires_at
+        {
+            return Err(BoundaryError::ReviewerNotAuthorized);
+        }
+        let canonical_receipt = iroka_g05_memory::DurableApprovalReceipt {
+            approval_ref: receipt.approval_ref.clone(),
+            memory_id: receipt.memory_id.clone(),
+            tenant_ref: receipt.tenant_ref.clone(),
+            subject_ref: receipt.organization_ref.clone(),
+            content_sha256: receipt.content_sha256.clone(),
+            reviewer_ref: receipt.reviewer_ref.clone(),
+            issued_at: receipt.issued_at,
+            expires_at: receipt.expires_at,
+            proof_ref: signed.payload.proof_id.clone(),
+        };
+        let receipt_bytes = serde_json::to_vec(&canonical_receipt)
+            .map_err(|_| BoundaryError::IntegrityFailure)?;
+        let receipt_digest = encode_hex(&Sha256::digest(&receipt_bytes));
         let memory_id = request.memory_id.as_deref().ok_or(BoundaryError::InvalidRequest)?;
+
+        // If the atomic repository transaction already committed before a
+        // process interruption, the exact receipt is sufficient to recover
+        // success after fresh G02 authorization; no authority is re-consumed.
+        if self.repository.durable_activation_committed(
+            &receipt_digest, &request.tenant_ref, &request.subject_ref, memory_id,
+        )? {
+            return Ok(());
+        }
+
         let metadata = self.repository.read_metadata(
-            &request.tenant_ref,
-            &request.subject_ref,
-            memory_id,
+            &request.tenant_ref, &request.subject_ref, memory_id,
         )?.ok_or(BoundaryError::RecordNotFound)?;
         validate_metadata_scope(&metadata, request)?;
         if metadata.memory_class != crate::memory_boundary::MemoryClass::Durable
@@ -366,15 +392,11 @@ where
             return Err(BoundaryError::IntegrityFailure);
         }
         let payload = self.repository.read_payload(
-            &metadata.tenant_ref,
-            &metadata.subject_ref,
-            &metadata.memory_id,
+            &metadata.tenant_ref, &metadata.subject_ref, &metadata.memory_id,
             metadata.record_version,
         )?;
         let record = crate::canonical_g05_record::open_canonical_record(
-            &self.cipher,
-            &metadata,
-            &payload,
+            &self.cipher, &metadata, &payload,
         )?;
         if record.candidate.memory_class != iroka_g05_memory::MemoryClass::Durable
             || record.lifecycle_state != iroka_g05_memory::LifecycleState::PendingReview
@@ -385,7 +407,49 @@ where
         {
             return Err(BoundaryError::IntegrityFailure);
         }
-        self.reviewers.verify_and_consume(receipt, reviewer, &tenant, &record, now)
+
+        // This is the same trusted, domain-separated operation ID used inside
+        // G01 and G05. It is never accepted from the caller.
+        let operation_id = iroka_g05_memory::durable_activation_operation_id(
+            &canonical_receipt, &record, &signed.payload.proof_id,
+            &signed.payload.designation_id, signed.payload.designation_version,
+        );
+        let event_id = format!("g05:durable-activated:{operation_id}");
+        self.repository.begin_durable_activation(
+            &operation_id, &receipt_digest, &metadata, &event_id,
+        )?;
+
+        // If a crash happened after G01 consumption, its operation-bound retry
+        // revalidates the signed proof and returns a fresh opaque verification
+        // token. G05 independently resumes its exact receipt/operation consume.
+        self.reviewers.verify_and_consume(receipt, reviewer, &tenant, &record, now)?;
+
+        let mut activated = record;
+        activated.candidate.record_version = activated.candidate.record_version
+            .checked_add(1).ok_or(BoundaryError::VersionConflict)?;
+        activated.lifecycle_state = iroka_g05_memory::LifecycleState::Active;
+        activated.approval_ref = Some(receipt.approval_ref.clone());
+        activated.approved_by_ref = Some(reviewer.subject().to_owned());
+        activated.approved_at = Some(now);
+        activated.updated_at = now;
+
+        let mut activated_metadata = metadata;
+        activated_metadata.lifecycle_state = MemoryLifecycleState::Active;
+        activated_metadata.record_version = activated.candidate.record_version;
+        activated_metadata.approval_ref = Some(receipt.approval_ref.clone());
+        let activated_payload = crate::canonical_g05_record::seal_canonical_record(
+            &self.cipher, &activated_metadata, &activated,
+        )?;
+        let event = MemoryLifecycleEvent::new(
+            event_id, "memory.durable.activated", activated.candidate.memory_id.clone(),
+            activated.candidate.tenant_ref.clone(), reviewer.subject().to_owned(),
+            purpose_key(activated.candidate.purpose), activated.candidate.record_version,
+            "accepted", request.correlation_ref.clone(), now,
+        );
+        self.repository.commit_durable_activation(
+            &operation_id, &receipt_digest, &activated_metadata, &activated_payload,
+            receipt.record_version, &event,
+        )
     }
 
     /// G11 items are acknowledged only after canonical sink acceptance.

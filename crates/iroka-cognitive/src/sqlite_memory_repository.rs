@@ -68,6 +68,20 @@ impl SqliteEncryptedMemoryRepository {
                 deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0,1)),
                 PRIMARY KEY(tenant_ref,subject_ref,memory_id)
             ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS main.g05_durable_activation_journal (
+                operation_id TEXT PRIMARY KEY NOT NULL,
+                receipt_digest TEXT NOT NULL,
+                tenant_ref TEXT NOT NULL,
+                subject_ref TEXT NOT NULL,
+                memory_id TEXT NOT NULL,
+                expected_version INTEGER NOT NULL,
+                content_sha256 TEXT NOT NULL,
+                event_id TEXT NOT NULL UNIQUE,
+                state TEXT NOT NULL CHECK(state IN ('prepared','committed')),
+                result_version INTEGER,
+                CHECK((state='prepared' AND result_version IS NULL) OR
+                      (state='committed' AND result_version IS NOT NULL))
+            ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS main.g05_memory_audit_outbox (
                 event_id TEXT PRIMARY KEY NOT NULL,
                 event_json TEXT NOT NULL,
@@ -101,6 +115,138 @@ impl SqliteEncryptedMemoryRepository {
             ) WITHOUT ROWID;"
         ).map_err(|_| BoundaryError::RepositoryUnavailable)?;
         Ok(Self { connection: Mutex::new(connection) })
+    }
+
+    /// Persist the exact activation intent before G01/G05 consumption. The row
+    /// contains only digests and scope metadata; neither proof bytes nor plaintext.
+    pub fn begin_durable_activation(
+        &self,
+        operation_id: &str,
+        receipt_digest: &str,
+        metadata: &MemoryRecordMetadata,
+        event_id: &str,
+    ) -> Result<(), BoundaryError> {
+        validate_ref(operation_id)?;
+        validate_ref(receipt_digest)?;
+        validate_ref(event_id)?;
+        if metadata.memory_class != crate::memory_boundary::MemoryClass::Durable
+            || metadata.lifecycle_state != MemoryLifecycleState::PendingReview
+            || metadata.content_sha256.len() != 64
+        {
+            return Err(BoundaryError::InvalidRequest);
+        }
+        let connection = self.connection.lock().map_err(|_| BoundaryError::RepositoryUnavailable)?;
+        let tx = connection.unchecked_transaction().map_err(|_| BoundaryError::RepositoryUnavailable)?;
+        let existing: Option<(String,String,String,String,i64,String,String)> = tx.query_row(
+            "SELECT receipt_digest,tenant_ref,subject_ref,memory_id,expected_version,content_sha256,event_id
+             FROM main.g05_durable_activation_journal WHERE operation_id=?1",
+            [operation_id],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?))
+        ).optional().map_err(|_| BoundaryError::RepositoryUnavailable)?;
+        if let Some(row) = existing {
+            let expected = (receipt_digest.to_owned(),metadata.tenant_ref.clone(),metadata.subject_ref.clone(),
+                metadata.memory_id.clone(),to_i64(metadata.record_version)?,metadata.content_sha256.clone(),event_id.to_owned());
+            if row != expected { return Err(BoundaryError::IntegrityFailure); }
+            return Ok(());
+        }
+        tx.execute(
+            "INSERT INTO main.g05_durable_activation_journal
+             (operation_id,receipt_digest,tenant_ref,subject_ref,memory_id,expected_version,
+              content_sha256,event_id,state,result_version)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'prepared',NULL)",
+            params![operation_id,receipt_digest,metadata.tenant_ref,metadata.subject_ref,
+                metadata.memory_id,to_i64(metadata.record_version)?,metadata.content_sha256,event_id]
+        ).map_err(|_| BoundaryError::RepositoryUnavailable)?;
+        tx.commit().map_err(|_| BoundaryError::RepositoryUnavailable)
+    }
+
+    /// Atomic CAS of the encrypted canonical record, activation journal and
+    /// content-free G11 outbox. A committed operation is idempotent only when
+    /// every immutable binding and the exact resulting event match.
+    pub fn commit_durable_activation(
+        &self,
+        operation_id: &str,
+        receipt_digest: &str,
+        metadata: &MemoryRecordMetadata,
+        payload: &EncryptedPayload,
+        expected_version: u64,
+        event: &MemoryLifecycleEvent,
+    ) -> Result<(), BoundaryError> {
+        validate_metadata(metadata)?;
+        validate_payload(payload)?;
+        if metadata.lifecycle_state != MemoryLifecycleState::Active
+            || metadata.memory_class != crate::memory_boundary::MemoryClass::Durable
+            || metadata.record_version != expected_version.checked_add(1).ok_or(BoundaryError::VersionConflict)?
+        {
+            return Err(BoundaryError::InvalidRequest);
+        }
+        Self::validate_event(event,&metadata.memory_id,&metadata.tenant_ref,metadata.record_version)?;
+        let metadata_json = serde_json::to_string(metadata).map_err(|_| BoundaryError::RepositoryUnavailable)?;
+        let payload_json = serde_json::to_string(payload).map_err(|_| BoundaryError::RepositoryUnavailable)?;
+        let mut connection = self.connection.lock().map_err(|_| BoundaryError::RepositoryUnavailable)?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| BoundaryError::RepositoryUnavailable)?;
+        let journal: Option<(String,String,String,String,i64,String,String,String,Option<i64>)> = tx.query_row(
+            "SELECT receipt_digest,tenant_ref,subject_ref,memory_id,expected_version,
+                    content_sha256,event_id,state,result_version
+             FROM main.g05_durable_activation_journal WHERE operation_id=?1",
+            [operation_id],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,
+                row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?))
+        ).optional().map_err(|_| BoundaryError::RepositoryUnavailable)?;
+        let (digest,tenant,subject,memory,version,content,event_id,state,result_version) =
+            journal.ok_or(BoundaryError::RecordNotFound)?;
+        if digest != receipt_digest || tenant != metadata.tenant_ref || subject != metadata.subject_ref
+            || memory != metadata.memory_id || version != to_i64(expected_version)?
+            || content != metadata.content_sha256 || event_id != event.event_id
+        {
+            return Err(BoundaryError::IntegrityFailure);
+        }
+        if state == "committed" {
+            if result_version == Some(to_i64(metadata.record_version)?) {
+                let existing: Option<String> = tx.query_row(
+                    "SELECT event_json FROM main.g05_memory_audit_outbox WHERE event_id=?1",
+                    [&event.event_id], |row| row.get(0)
+                ).optional().map_err(|_| BoundaryError::RepositoryUnavailable)?;
+                let expected = serde_json::to_string(event).map_err(|_| BoundaryError::RepositoryUnavailable)?;
+                if existing.as_deref() == Some(expected.as_str()) { return Ok(()); }
+            }
+            return Err(BoundaryError::IntegrityFailure);
+        }
+        if state != "prepared" { return Err(BoundaryError::IntegrityFailure); }
+        let changed = tx.execute(
+            "UPDATE main.g05_encrypted_memory_records
+             SET record_version=?1,metadata_json=?2,payload_json=?3
+             WHERE tenant_ref=?4 AND subject_ref=?5 AND memory_id=?6
+               AND record_version=?7 AND deleted=0
+               AND NOT EXISTS(SELECT 1 FROM tombstone.g05_memory_tombstones t
+                 WHERE t.tenant_ref=?4 AND t.subject_ref=?5 AND t.memory_id=?6)",
+            params![to_i64(metadata.record_version)?,metadata_json,payload_json,
+                metadata.tenant_ref,metadata.subject_ref,metadata.memory_id,to_i64(expected_version)?]
+        ).map_err(|_| BoundaryError.RepositoryUnavailable)?;
+        if changed != 1 { return Err(BoundaryError.VersionConflict); }
+        Self::insert_audit(&tx,event)?;
+        let updated = tx.execute(
+            "UPDATE main.g05_durable_activation_journal SET state='committed',result_version=?1
+             WHERE operation_id=?2 AND state='prepared'",
+            params![to_i64(metadata.record_version)?,operation_id]
+        ).map_err(|_| BoundaryError.RepositoryUnavailable)?;
+        if updated != 1 { return Err(BoundaryError.VersionConflict); }
+        tx.commit().map_err(|_| BoundaryError.RepositoryUnavailable)
+    }
+
+    /// Exact-receipt recovery lookup used after a crash that happened after
+    /// the repository transaction committed but before the caller received it.
+    pub fn durable_activation_committed(
+        &self, receipt_digest: &str, tenant_ref: &str, subject_ref: &str, memory_id: &str,
+    ) -> Result<bool, BoundaryError> {
+        let connection = self.connection.lock().map_err(|_| BoundaryError::RepositoryUnavailable)?;
+        connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM main.g05_durable_activation_journal
+             WHERE receipt_digest=?1 AND tenant_ref=?2 AND subject_ref=?3 AND memory_id=?4
+               AND state='committed')",
+            params![receipt_digest,tenant_ref,subject_ref,memory_id], |row| row.get(0)
+        ).map_err(|_| BoundaryError::RepositoryUnavailable)
     }
 
     /// Register a derivative before deletion so it is captured by the same
@@ -582,6 +728,57 @@ mod tests {
             "tenant:one", "subject:one", "TASK_CONTINUITY", version, "accepted",
             "trace:one", 100,
         )
+    }
+
+    #[test]
+    fn durable_activation_journal_and_record_transition_commit_atomically() {
+        let (repo,metadata,payload)=fixture();
+        let mut pending=metadata.clone();
+        pending.memory_class=MemoryClass::Durable;
+        pending.lifecycle_state=MemoryLifecycleState::PendingReview;
+        pending.expires_at=None;
+        pending.episodic_consent_ref=None;
+        repo.insert_with_audit_outbox(&pending,&payload,&event("memory:one",1,"created")).unwrap();
+        let receipt_digest="d".repeat(64);
+        let activation_event=MemoryLifecycleEvent::new(
+            "g05:activation:operation-one","memory.durable.activated","memory:one",
+            "tenant:one","reviewer:one","TASK_CONTINUITY",2,"accepted","trace:activation",120
+        );
+        repo.begin_durable_activation("operation:one",&receipt_digest,&pending,&activation_event.event_id).unwrap();
+        let mut active=pending.clone();
+        active.lifecycle_state=MemoryLifecycleState::Active;
+        active.record_version=2;
+        active.approval_ref=Some("approval:one".into());
+        repo.commit_durable_activation("operation:one",&receipt_digest,&active,&payload,1,&activation_event).unwrap();
+        assert_eq!(repo.read_metadata("tenant:one","subject:one","memory:one").unwrap(),Some(active.clone()));
+        assert_eq!(repo.pending_audit_events(20).unwrap().iter().filter(|e|e.event_id==activation_event.event_id).count(),1);
+        assert!(repo.durable_activation_committed(&receipt_digest,"tenant:one","subject:one","memory:one").unwrap());
+        repo.commit_durable_activation("operation:one",&receipt_digest,&active,&payload,1,&activation_event).unwrap();
+    }
+
+    #[test]
+    fn durable_activation_version_conflict_does_not_commit_journal_or_audit() {
+        let (repo,metadata,payload)=fixture();
+        let mut pending=metadata.clone();
+        pending.memory_class=MemoryClass::Durable;
+        pending.lifecycle_state=MemoryLifecycleState::PendingReview;
+        pending.expires_at=None;
+        pending.episodic_consent_ref=None;
+        repo.insert_with_audit_outbox(&pending,&payload,&event("memory:one",1,"created")).unwrap();
+        let receipt_digest="e".repeat(64);
+        let activation_event=MemoryLifecycleEvent::new(
+            "g05:activation:operation-two","memory.durable.activated","memory:one",
+            "tenant:one","reviewer:one","TASK_CONTINUITY",2,"accepted","trace:activation",120
+        );
+        repo.begin_durable_activation("operation:two",&receipt_digest,&pending,&activation_event.event_id).unwrap();
+        let mut active=pending.clone();
+        active.lifecycle_state=MemoryLifecycleState::Active;
+        active.record_version=2;
+        active.approval_ref=Some("approval:two".into());
+        repo.update_with_audit_outbox(&active,&payload,1,&event("memory:one",2,"other_transition")).unwrap();
+        assert_eq!(repo.commit_durable_activation("operation:two",&receipt_digest,&active,&payload,1,&activation_event),Err(BoundaryError::VersionConflict));
+        assert!(!repo.durable_activation_committed(&receipt_digest,"tenant:one","subject:one","memory:one").unwrap());
+        assert!(!repo.pending_audit_events(20).unwrap().iter().any(|e|e.event_id==activation_event.event_id));
     }
 
     #[test]
