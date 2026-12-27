@@ -1,0 +1,293 @@
+//! Production G05 composition root.
+//!
+//! Requires every governance authority explicitly, provisions no local
+//! identity/policy/consent/reviewer authority, loads KEKs only from systemd
+//! credentials, reconciles deletion tombstones before serving, and exposes
+//! authorization-first reads plus durable outbox workers.
+//!
+//! The caller supplies server-side adapters backed by canonical G01, tenant,
+//! G02, G05 consent/reviewer and G11 authorities. No in-memory authority is
+//! accepted by this production constructor.
+
+use std::{collections::BTreeMap, path::Path};
+
+use iroka_kernel::{MemoryLifecycleAuditSink, VerifiedPrincipal};
+
+use crate::{
+    host_key_authority::SystemdCredentialKeyAuthority,
+    memory_boundary::{
+        BoundaryError, EncryptedMemoryRepository, G02MemoryAuthorization,
+        G05DesignatedReviewerAuthority, G05EpisodicConsentAuthority,
+        MemoryAssociatedData, MemoryLifecycleState, MemoryRecordMetadata,
+        Operation, ResolvedTenantContext, TenantAuthority,
+    },
+    memory_crypto::{Aes256GcmSivMemoryCipher, EnvelopeKeyLifecycle},
+    memory_workers::{drain_derivative_deletion_outbox, drain_g11_audit_outbox},
+    sqlite_memory_repository::SqliteEncryptedMemoryRepository,
+};
+
+/// Fully wired, fail-closed G05 runtime. The runtime owns the repository and
+/// cipher so the worker path cannot accidentally use a different key authority.
+pub struct ProductionG05Runtime<T, G, C, R, A, D> {
+    tenant_authority: T,
+    g02: G,
+    episodic_consent: C,
+    reviewers: R,
+    repository: SqliteEncryptedMemoryRepository,
+    cipher: Aes256GcmSivMemoryCipher<SystemdCredentialKeyAuthority>,
+    audit_sink: A,
+    derivative_deletion: D,
+}
+
+impl<T, G, C, R, A, D> ProductionG05Runtime<T, G, C, R, A, D>
+where
+    T: TenantAuthority,
+    G: G02MemoryAuthorization,
+    C: G05EpisodicConsentAuthority,
+    R: G05DesignatedReviewerAuthority,
+    A: MemoryLifecycleAuditSink,
+    D: crate::memory_boundary::MemoryDerivativeDeletionAuthority,
+{
+    /// Open the production encrypted repository and key authority.
+    ///
+    /// credential_names maps immutable KEK IDs to filenames within systemd's
+    /// CREDENTIALS_DIRECTORY. The revocation ledger and tombstone database
+    /// must be included in protected backup/restore procedures. Startup fails
+    /// if credentials, permissions, databases or recovery are unavailable.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_systemd_credentials(
+        tenant_authority: T,
+        g02: G,
+        episodic_consent: C,
+        reviewers: R,
+        audit_sink: A,
+        derivative_deletion: D,
+        current_key_id: &str,
+        credential_names: &BTreeMap<String, String>,
+        revocation_db_path: impl AsRef<Path>,
+        content_db_path: impl AsRef<Path>,
+        tombstone_db_path: impl AsRef<Path>,
+    ) -> Result<Self, BoundaryError> {
+        let keys = SystemdCredentialKeyAuthority::from_systemd_credentials(
+            current_key_id,
+            credential_names,
+            revocation_db_path,
+        )?;
+        let repository = SqliteEncryptedMemoryRepository::open(
+            content_db_path,
+            tombstone_db_path,
+        )?;
+        // Reconcile persistent tombstones before any read path can be called.
+        repository.recover_and_reconcile()?;
+
+        Ok(Self {
+            tenant_authority,
+            g02,
+            episodic_consent,
+            reviewers,
+            repository,
+            cipher: Aes256GcmSivMemoryCipher::new(keys),
+            audit_sink,
+            derivative_deletion,
+        })
+    }
+
+    /// Resolve current tenant membership and obtain a fresh canonical G02
+    /// decision. The verified principal, not a request field, supplies subject
+    /// identity. Resolved tenant/application coordinates are checked before
+    /// any repository method is called.
+    fn authorize_and_resolve(
+        &self,
+        principal: &VerifiedPrincipal,
+        request: &crate::memory_boundary::AuthorizationRequest,
+        now: u64,
+    ) -> Result<T::Context, BoundaryError> {
+        if request.subject_ref != principal.subject()
+            || request.tenant_ref.trim().is_empty()
+            || request.application_ref.trim().is_empty()
+            || request.correlation_ref.trim().is_empty()
+        {
+            return Err(BoundaryError::TenantScopeMismatch);
+        }
+
+        let tenant = self.tenant_authority.resolve(
+            principal,
+            Some(&request.tenant_ref),
+            &request.application_ref,
+        )?;
+
+        if tenant.tenant_ref() != request.tenant_ref
+            || tenant.application_ref() != request.application_ref
+        {
+            return Err(BoundaryError::TenantScopeMismatch);
+        }
+
+        self.g02.authorize(principal, &tenant, request, now)?;
+        Ok(tenant)
+    }
+
+    /// Read metadata only after tenant resolution and G02 authorization.
+    pub fn read_metadata_authorized(
+        &self,
+        principal: &VerifiedPrincipal,
+        request: &crate::memory_boundary::AuthorizationRequest,
+        now: u64,
+    ) -> Result<MemoryRecordMetadata, BoundaryError> {
+        if request.operation != Operation::InspectMetadata {
+            return Err(BoundaryError::UnsupportedOperation);
+        }
+        self.authorize_and_resolve(principal, request, now)?;
+        let memory_id = request.memory_id.as_deref().ok_or(BoundaryError::InvalidRequest)?;
+        let metadata = self.repository.read_metadata(
+            &request.tenant_ref,
+            &request.subject_ref,
+            memory_id,
+        )?.ok_or(BoundaryError::RecordNotFound)?;
+        validate_metadata_scope(&metadata, request)?;
+        Ok(metadata)
+    }
+
+    /// Retrieve ciphertext only after G02 authorization, stored-scope checks,
+    /// lifecycle/expiry checks and fresh G05 episodic opt-in verification.
+    /// The returned value remains ciphertext.
+    pub fn read_payload_authorized(
+        &self,
+        principal: &VerifiedPrincipal,
+        request: &crate::memory_boundary::AuthorizationRequest,
+        now: u64,
+    ) -> Result<(MemoryRecordMetadata, crate::memory_boundary::EncryptedPayload), BoundaryError> {
+        if request.operation != Operation::Retrieve {
+            return Err(BoundaryError::UnsupportedOperation);
+        }
+        self.authorize_and_resolve(principal, request, now)?;
+        let memory_id = request.memory_id.as_deref().ok_or(BoundaryError::InvalidRequest)?;
+        let metadata = self.repository.read_metadata(
+            &request.tenant_ref,
+            &request.subject_ref,
+            memory_id,
+        )?.ok_or(BoundaryError::RecordNotFound)?;
+        validate_metadata_scope(&metadata, request)?;
+        if metadata.lifecycle_state != MemoryLifecycleState::Active
+            || metadata.expires_at.is_some_and(|expires| now >= expires)
+        {
+            return Err(BoundaryError::RecordNotFound);
+        }
+        if metadata.memory_class == crate::memory_boundary::MemoryClass::Episodic {
+            let consent = metadata.episodic_consent_ref.as_deref()
+                .ok_or(BoundaryError::ConsentRequired)?;
+            self.episodic_consent.verify_active_opt_in(
+                &crate::memory_boundary::EpisodicConsentRef(consent.to_owned()),
+                &metadata.tenant_ref,
+                &metadata.subject_ref,
+                metadata.purpose,
+                now,
+            )?;
+        }
+        let payload = self.repository.read_payload(
+            &metadata.tenant_ref,
+            &metadata.subject_ref,
+            &metadata.memory_id,
+            metadata.record_version,
+        )?;
+        Ok((metadata, payload))
+    }
+
+    /// Authorized plaintext retrieval. Callers must not log, cache, audit, or
+    /// forward plaintext without a separate authorization/effect-boundary grant.
+    pub fn open_payload_authorized(
+        &self,
+        principal: &VerifiedPrincipal,
+        request: &crate::memory_boundary::AuthorizationRequest,
+        now: u64,
+    ) -> Result<Vec<u8>, BoundaryError> {
+        let (metadata, payload) = self.read_payload_authorized(principal, request, now)?;
+        self.cipher.open(&payload, &associated_data(&metadata))
+    }
+
+    /// Verify and consume a canonical G05 durable approval before activation.
+    /// G02 authorization for ActivateDurable must be performed by the caller.
+    pub fn verify_durable_approval(
+        &self,
+        receipt: &crate::memory_boundary::DurableApprovalReceipt,
+        reviewer: &VerifiedPrincipal,
+        tenant: &dyn ResolvedTenantContext,
+        now: u64,
+    ) -> Result<(), BoundaryError> {
+        if receipt.tenant_ref != tenant.tenant_ref()
+            || receipt.reviewer_ref != reviewer.subject()
+            || receipt.organization_ref != tenant.organization_ref().unwrap_or_default()
+        {
+            return Err(BoundaryError::ReviewerNotAuthorized);
+        }
+        self.reviewers.verify_and_consume(receipt, reviewer, tenant, now)
+    }
+
+    /// G11 items are acknowledged only after canonical sink acceptance.
+    pub fn drain_audit_outbox(&self, limit: u32) -> Result<usize, BoundaryError> {
+        drain_g11_audit_outbox(&self.repository, &self.audit_sink, limit)
+    }
+
+    /// Derivative and key jobs use the same cipher-owned host key authority
+    /// that seals and opens records.
+    pub fn drain_deletion_outbox(&self, limit: u32) -> Result<usize, BoundaryError>
+    where
+        SystemdCredentialKeyAuthority: EnvelopeKeyLifecycle,
+    {
+        drain_derivative_deletion_outbox(
+            &self.repository,
+            &self.derivative_deletion,
+            &self.cipher,
+            limit,
+        )
+    }
+
+    /// Must complete successfully before request traffic is admitted.
+    pub fn recover_and_reconcile(&self) -> Result<(), BoundaryError> {
+        self.repository.recover_and_reconcile()
+    }
+
+    pub fn repository(&self) -> &SqliteEncryptedMemoryRepository {
+        &self.repository
+    }
+
+    pub fn tenant_authority(&self) -> &T {
+        &self.tenant_authority
+    }
+
+    pub fn episodic_consent_authority(&self) -> &C {
+        &self.episodic_consent
+    }
+
+    pub fn reviewer_authority(&self) -> &R {
+        &self.reviewers
+    }
+}
+
+fn validate_metadata_scope(
+    metadata: &MemoryRecordMetadata,
+    request: &crate::memory_boundary::AuthorizationRequest,
+) -> Result<(), BoundaryError> {
+    if metadata.tenant_ref != request.tenant_ref
+        || metadata.subject_ref != request.subject_ref
+        || metadata.application_ref != request.application_ref
+        || metadata.purpose != request.purpose
+        || metadata.classification != request.classification
+        || request.memory_id.as_deref() != Some(metadata.memory_id.as_str())
+    {
+        return Err(BoundaryError::TenantScopeMismatch);
+    }
+    Ok(())
+}
+
+fn associated_data(metadata: &MemoryRecordMetadata) -> MemoryAssociatedData {
+    MemoryAssociatedData {
+        memory_id: metadata.memory_id.clone(),
+        tenant_ref: metadata.tenant_ref.clone(),
+        subject_ref: metadata.subject_ref.clone(),
+        application_ref: metadata.application_ref.clone(),
+        purpose: metadata.purpose,
+        classification: metadata.classification,
+        schema_version: 1,
+        record_version: metadata.record_version,
+    }
+}
