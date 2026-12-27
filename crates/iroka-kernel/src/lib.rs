@@ -16,6 +16,7 @@ mod identity;
 mod identity_crypto;
 mod igacms;
 mod owner_approval;
+mod persistence;
 mod policy;
 mod request;
 mod reviewer_proof;
@@ -71,17 +72,25 @@ pub use igacms::{
     IgacmsError, MarkerAssertion, MigrationEvidence, MutationClass, MutationEvidence,
     ValidatedGenome, VerifiedGenesis,
 };
+pub use persistence::SecurityStore;
+#[cfg(feature = "postgres-integration")]
+mod postgres_security_store;
 pub use owner_approval::{
     OwnerApprovalError, OwnerApprovalPayload, OwnerApprovalVerifier, OwnerSecurityAction,
     OwnerSecurityCommandPayload, SignedOwnerApproval, SignedOwnerSecurityCommand, TrustedOwnerKey,
 };
 pub use policy::{Policy, RiskLevel};
+#[cfg(feature = "postgres-integration")]
+pub use postgres_security_store::PostgresSecurityStore;
 pub use request::AuthorizationRequest;
 pub use reviewer_proof::{
     ReviewerKeyBinding, ReviewerKeyBindingResolver, ReviewerProofError, ReviewerProofPayload,
     ReviewerProofVerifier, SignedReviewerProof, VerifiedReviewerProof,
 };
-pub use security_store::{AuthorityCheckpointStore, SecurityStoreError, SqliteSecurityStore};
+pub use security_store::{
+    ApprovalConsumptionError, ApprovalReceipt, AuthorityCheckpointStore, RevocationTarget,
+    SecurityStoreError, SqliteSecurityStore,
+};
 pub use service::authorize_authenticated_with_owner_approval;
 #[cfg(test)]
 pub(crate) use service::{authorize, authorize_authenticated};

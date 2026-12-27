@@ -7,7 +7,8 @@ use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{SecurityStoreError, SqliteSecurityStore, TrustConfigError, TrustStore, TrustedKey};
+use crate::persistence::SecurityStore;
+use crate::{SecurityStoreError, TrustConfigError, TrustStore, TrustedKey};
 
 const MAX_BUNDLE_LIFETIME_SECS: u64 = 31_536_000;
 const MAX_CLOCK_SKEW_SECS: u64 = 30;
@@ -139,7 +140,7 @@ impl TrustRootSet {
 pub fn verify_and_install_trust_bundle(
     bundle: &SignedTrustBundle,
     root: &TrustRoot,
-    store: &SqliteSecurityStore,
+    store: &dyn SecurityStore,
     now: u64,
 ) -> Result<TrustStore, TrustBundleError> {
     if root.key_id.trim().is_empty()
@@ -202,7 +203,7 @@ pub fn verify_and_install_trust_bundle(
 pub fn verify_and_install_trust_bundle_with_roots(
     bundle: &SignedTrustBundle,
     roots: &TrustRootSet,
-    store: &SqliteSecurityStore,
+    store: &dyn SecurityStore,
     now: u64,
 ) -> Result<TrustStore, TrustBundleError> {
     let root = roots.get(&bundle.root_key_id)?;
@@ -213,7 +214,7 @@ pub fn verify_and_install_trust_bundle_with_roots(
 /// anti-rollback persistence complete before the active snapshot is replaced.
 pub struct TrustSnapshotManager {
     // Serialize verification, durable anti-rollback persistence and publication
-    // as one manager operation. The database high-water mark and active snapshot
+    // as one manager operation. The durable high-water mark and active snapshot
     // must never be published in different orders.
     installation: Mutex<()>,
     current: RwLock<Arc<TrustStore>>,
@@ -258,7 +259,7 @@ impl TrustSnapshotManager {
         &self,
         bundle: &SignedTrustBundle,
         root: &TrustRoot,
-        store: &SqliteSecurityStore,
+        store: &dyn SecurityStore,
         now: u64,
     ) -> Result<u64, TrustBundleError> {
         self.install_using(bundle.payload.version, || {
@@ -270,7 +271,7 @@ impl TrustSnapshotManager {
         &self,
         bundle: &SignedTrustBundle,
         roots: &TrustRootSet,
-        store: &SqliteSecurityStore,
+        store: &dyn SecurityStore,
         now: u64,
     ) -> Result<u64, TrustBundleError> {
         self.install_using(bundle.payload.version, || {
@@ -282,6 +283,7 @@ impl TrustSnapshotManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SqliteSecurityStore;
     use ed25519_dalek::{Signer, SigningKey};
 
     fn fixture(version: u64) -> (SigningKey, TrustRoot, SignedTrustBundle) {
@@ -430,7 +432,7 @@ mod tests {
         let (_, _, newest_bundle) = fixture(3);
         let store = Arc::new(SqliteSecurityStore::open_in_memory().unwrap());
         let initial =
-            verify_and_install_trust_bundle(&initial_bundle, &root, &store, 1_100).unwrap();
+            verify_and_install_trust_bundle(&initial_bundle, &root, store.as_ref(), 1_100).unwrap();
         let manager = Arc::new(TrustSnapshotManager::new(initial));
 
         // Pause the first installer after its durable version-2 write but before
@@ -446,7 +448,7 @@ mod tests {
                 let trust = verify_and_install_trust_bundle(
                     &middle_bundle,
                     &first_root,
-                    &first_store,
+                    first_store.as_ref(),
                     1_200,
                 )?;
                 persisted_tx.send(()).unwrap();
@@ -463,7 +465,12 @@ mod tests {
         let second = std::thread::spawn(move || {
             second_manager.install_using(3, || {
                 second_entered_tx.send(()).unwrap();
-                verify_and_install_trust_bundle(&newest_bundle, &second_root, &second_store, 1_300)
+                verify_and_install_trust_bundle(
+                    &newest_bundle,
+                    &second_root,
+                    second_store.as_ref(),
+                    1_300,
+                )
             })
         });
 
@@ -506,7 +513,7 @@ mod tests {
         let (_, _, next_bundle) = fixture(2);
         let store = Arc::new(SqliteSecurityStore::open_in_memory().unwrap());
         let initial =
-            verify_and_install_trust_bundle(&initial_bundle, &root, &store, 1_100).unwrap();
+            verify_and_install_trust_bundle(&initial_bundle, &root, store.as_ref(), 1_100).unwrap();
         let manager = Arc::new(TrustSnapshotManager::new(initial));
 
         let poison_manager = Arc::clone(&manager);
@@ -517,7 +524,7 @@ mod tests {
         assert!(poisoned.join().is_err());
 
         assert_eq!(
-            manager.install(&next_bundle, &root, &store, 1_200),
+            manager.install(&next_bundle, &root, store.as_ref(), 1_200),
             Err(TrustBundleError::StoreUnavailable)
         );
         assert_eq!(store.highest_trust_bundle_version(), Ok(Some(1)));
