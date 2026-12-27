@@ -285,6 +285,22 @@ pub trait MemoryContentCipher: Send + Sync {
     ) -> Result<Vec<u8>, BoundaryError>;
 }
 
+/// Governed G05 record lifecycle. Only the authorized state machine may
+/// change these values; callers cannot activate durable records by choosing a
+/// state in request data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryLifecycleState {
+    Proposed,
+    PendingReview,
+    Active,
+    Rejected,
+    Restricted,
+    CorrectionPending,
+    DeletionPending,
+    Expired,
+    Deleted,
+}
+
 /// Metadata persisted beside ciphertext. No plaintext or content excerpt is
 /// permitted in this structure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -296,7 +312,7 @@ pub struct MemoryRecordMetadata {
     pub memory_class: MemoryClass,
     pub purpose: Purpose,
     pub classification: Classification,
-    pub lifecycle_state: String,
+    pub lifecycle_state: MemoryLifecycleState,
     pub content_sha256: String,
     pub provenance_sha256: String,
     pub record_version: u64,
@@ -304,6 +320,16 @@ pub struct MemoryRecordMetadata {
     pub retention_policy_ref: String,
     pub approval_ref: Option<String>,
     pub episodic_consent_ref: Option<String>,
+}
+
+/// Derivative deletion work item persisted by the repository outbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingDerivativeDeletion {
+    pub deletion_id: String,
+    pub memory_id: String,
+    pub target: String,
+    pub artifact_ref: String,
+    pub idempotency_key: String,
 }
 
 /// Ciphertext-only repository port. Each mutating method must atomically commit
@@ -351,6 +377,16 @@ pub trait EncryptedMemoryRepository: Send + Sync {
 
     fn pending_audit_events(&self, limit: u32) -> Result<Vec<MemoryAuditEvent>, BoundaryError>;
     fn acknowledge_audit_event(&self, event_id: &str) -> Result<(), BoundaryError>;
+
+    fn pending_derivative_deletions(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<PendingDerivativeDeletion>, BoundaryError>;
+
+    fn acknowledge_derivative_deletion(
+        &self,
+        deletion_id: &str,
+    ) -> Result<(), BoundaryError>;
 }
 
 /// Idempotent deletion worker port for caches, indexes, replicas and external
