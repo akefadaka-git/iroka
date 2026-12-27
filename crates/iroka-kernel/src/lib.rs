@@ -6,6 +6,10 @@
 mod assurance;
 mod audit_store;
 mod decision;
+pub mod g01_authority_registry;
+mod g01_compatibility;
+mod g01_identity_root;
+mod g01_lineage;
 #[cfg(test)]
 mod governance;
 mod identity;
@@ -13,16 +17,39 @@ mod identity_crypto;
 mod igacms;
 mod owner_approval;
 mod persistence;
-mod persistence;
 mod policy;
 mod request;
+mod reviewer_proof;
 mod security_store;
 mod service;
+mod tenant;
 mod trust_lifecycle;
 
 pub use assurance::{record_decision, AuditError, AuditEvent, AuditSink};
 pub use audit_store::{AuditStoreError, SqliteAuditSink};
 pub use decision::{Decision, DecisionCode, DecisionReason};
+pub use g01_authority_registry::{
+    evaluate_identity_root_production, AlgorithmPolicyRecord, CompatibilityContract,
+    CompatibilityPolicy, G01RegistryError, IdentityRootProductionContext, IdentityRootRecord,
+    IdentitySuccessionProof, MigrationArtifactError, MigrationArtifactResolver,
+    SignedCompatibilityRegistryEnvelope, SignedG01AuthoritySnapshot,
+    SignedIdentityRootRegistryEnvelope, SignedIdentitySuccessionProof,
+    SignedSuccessionRegistryEnvelope, SqliteG01AuthorityStore, SuccessionResolutionContext,
+};
+pub use g01_compatibility::{
+    evaluate_compatibility, CompatibilityDecision, CompatibilityError, CompatibilityEvidence,
+    CompatibilityInput, CompatibilityOutput, CompatibilityProof, CompatibilityResolver,
+};
+pub use g01_identity_root::{
+    evaluate_identity_root, AlgorithmPolicyEvidence, IdentityRootError, IdentityRootEvidence,
+    IdentityRootInput, IdentityRootOutput, IdentityRootRegistry, IdentityRootRegistryRecord,
+    IssuerLinkEvidence, RootStatus, RootTrustDecision,
+};
+pub use g01_lineage::{
+    evaluate_lineage, EpochValidationEvidence, GraphIntegrityEvidence, LineageError,
+    LineageEvidence, LineageInput, LineageOutput, LineageRelationship, LineageResolver,
+    LineageVerificationRecord, ParentResolutionEvidence, ProofVerificationEvidence,
+};
 #[cfg(test)]
 pub(crate) use governance::{
     validate_approval_scope, ApprovalError, ApprovalEvidence, ApprovalVerifier,
@@ -45,21 +72,26 @@ pub use igacms::{
     IgacmsError, MarkerAssertion, MigrationEvidence, MutationClass, MutationEvidence,
     ValidatedGenome, VerifiedGenesis,
 };
+pub use persistence::SecurityStore;
+#[cfg(feature = "postgres-integration")]
+mod postgres_security_store;
+#[cfg(feature = "postgres-integration")]
+pub use postgres_security_store::PostgresSecurityStore;
 pub use owner_approval::{
     OwnerApprovalError, OwnerApprovalPayload, OwnerApprovalVerifier, OwnerSecurityAction,
     OwnerSecurityCommandPayload, SignedOwnerApproval, SignedOwnerSecurityCommand, TrustedOwnerKey,
 };
-pub use persistence::SecurityStore;
-pub use persistence::SecurityStore;
 pub use policy::{Policy, RiskLevel};
 pub use request::AuthorizationRequest;
-pub use security_store::{
-    ApprovalConsumptionError, ApprovalReceipt, RevocationTarget, SecurityStoreError,
-    SqliteSecurityStore,
+pub use reviewer_proof::{
+    ReviewerKeyBinding, ReviewerKeyBindingResolver, ReviewerProofError, ReviewerProofPayload,
+    ReviewerProofVerifier, SignedReviewerProof, VerifiedReviewerProof,
 };
+pub use security_store::{ApprovalConsumptionError, ApprovalReceipt, AuthorityCheckpointStore, RevocationTarget, SecurityStoreError, SqliteSecurityStore};
 pub use service::authorize_authenticated_with_owner_approval;
 #[cfg(test)]
 pub(crate) use service::{authorize, authorize_authenticated};
+pub use tenant::{TenantContext, TenantMembershipResolver, TenantResolutionError};
 pub use trust_lifecycle::{
     verify_and_install_trust_bundle, verify_and_install_trust_bundle_with_roots, SignedTrustBundle,
     TrustBundleError, TrustBundlePayload, TrustRoot, TrustRootSet, TrustSnapshotManager,
@@ -351,7 +383,6 @@ mod tests {
         assert_eq!(d.code(), DecisionCode::Escalate);
         assert_eq!(d.reason(), DecisionReason::AuditUnavailable);
     }
-
     #[test]
     fn production_pipeline_requires_and_consumes_signed_owner_approval() {
         use ed25519_dalek::{Signer, SigningKey};
