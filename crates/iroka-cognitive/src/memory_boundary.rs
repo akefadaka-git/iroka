@@ -434,3 +434,103 @@ pub trait MemoryDerivativeDeletionAuthority: Send + Sync {
         idempotency_key: &str,
     ) -> Result<(), BoundaryError>;
 }
+
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use super::*;
+
+    struct TestTenant;
+
+    impl ResolvedTenantContext for TestTenant {
+        fn tenant_ref(&self) -> &str {
+            "tenant:test"
+        }
+
+        fn application_ref(&self) -> &str {
+            "application:test"
+        }
+
+        fn organization_ref(&self) -> Option<&str> {
+            Some("organization:test")
+        }
+    }
+
+    struct CapabilityOnly;
+
+    impl G02MemoryAuthorization for CapabilityOnly {
+        fn authorize(
+            &self,
+            _principal: &VerifiedPrincipal,
+            _tenant: &dyn ResolvedTenantContext,
+            _request: &AuthorizationRequest,
+            _now: u64,
+        ) -> Result<(), BoundaryError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn organization_reviewer_authority_defaults_to_deny() {
+        let principal = VerifiedPrincipal::test_support_from_verified_credential(
+            "principal:reviewer",
+            "issuer:test",
+            "credential:test",
+        );
+        let tenant = TestTenant;
+        let request = AuthorizationRequest {
+            operation: Operation::DesignateReviewer,
+            subject_ref: principal.subject().to_owned(),
+            tenant_ref: tenant.tenant_ref().to_owned(),
+            application_ref: tenant.application_ref().to_owned(),
+            purpose: Purpose::OrganizationalContext,
+            classification: Classification::Confidential,
+            memory_id: None,
+            recipient_refs: Vec::new(),
+            correlation_ref: "trace:test".into(),
+        };
+
+        assert_eq!(
+            CapabilityOnly.authorize_organization_scope(
+                &principal,
+                &tenant,
+                "organization:test",
+                &request,
+                100,
+            ),
+            Err(BoundaryError::ReviewerNotAuthorized)
+        );
+    }
+
+    struct RejectAudit;
+
+    impl MemoryLifecycleAuditSink for RejectAudit {
+        fn append_memory_event(
+            &self,
+            _event: &MemoryLifecycleEvent,
+        ) -> Result<(), iroka_kernel::MemoryAuditError> {
+            Err(iroka_kernel::MemoryAuditError::Unavailable)
+        }
+    }
+
+    #[test]
+    fn unavailable_g11_sink_fails_closed() {
+        let event = MemoryLifecycleEvent::new(
+            "event:test:1",
+            "memory.created",
+            "memory:test",
+            "tenant:test",
+            "principal:test",
+            "TASK_CONTINUITY",
+            1,
+            "accepted",
+            "trace:test",
+            100,
+        );
+
+        assert_eq!(
+            deliver_audit_event(&RejectAudit, &event),
+            Err(BoundaryError::AuditUnavailable)
+        );
+    }
+}
