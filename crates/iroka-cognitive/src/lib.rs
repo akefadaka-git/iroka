@@ -9,7 +9,10 @@ pub mod consent;
 pub mod consent_ledger;
 pub mod http;
 pub mod http_adapter;
-pub mod memory;
+// The legacy SQLite G05 prototype is test-only until the trusted G01/tenant/G02/G05/G11
+// authority chain and encrypted repository are integrated. It must not ship in production.
+#[cfg(test)]
+mod memory;
 pub mod postgres_emergency_stop;
 pub mod production_runtime;
 pub mod provider_registry;
