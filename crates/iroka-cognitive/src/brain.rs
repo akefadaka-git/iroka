@@ -101,7 +101,7 @@ impl TaskStage {
             Self::Planned => Some(Self::GovernancePending),
             Self::GovernancePending | Self::Cancelled | Self::Failed | Self::DeadlineExceeded => {
                 None
-            },
+            }
         }
     }
 
