@@ -197,6 +197,7 @@ mod tests {
         repository.insert_with_audit_outbox(
             &pending, &payload, &event("memory:worker", "created"),
         ).unwrap();
+        repository.acknowledge_audit_event("event:created:worker").unwrap();
 
         let receipt_digest = "c".repeat(64);
         let activation_event = MemoryLifecycleEvent::new(
