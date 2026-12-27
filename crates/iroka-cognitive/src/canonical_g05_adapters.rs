@@ -2,14 +2,15 @@
 //!
 //! These adapters do not mint identity, membership, policy, consent or reviewer authority.
 //! The application binding and clock are deployment-owned inputs; all authority decisions
-//! are delegated to the Kernel/G05 owners. Reviewer proof adaptation remains separate because
-//! the encrypted repository currently lacks the complete canonical G05 record projection.
+//! are delegated to the Kernel/G05 owners. Durable reviewer proofs are decoded and verified
+//! by G01 only after the encrypted canonical G05 record has been authenticated and reconstructed.
 
 use iroka_kernel::{
     AuditSink, OrganizationAuthorityResolver, OwnerApprovalVerifier, Policy,
-    ReviewerKeyBindingResolver, ReviewerProofVerifier, SignedReviewerProof,
-    SqliteSecurityStore, TenantContext, TenantMembershipResolver, VerifiedGenesis, VerifiedPrincipal,
+    ReviewerKeyBindingResolver, SignedReviewerProof, TenantContext,
+    TenantMembershipResolver, VerifiedGenesis, VerifiedPrincipal,
 };
+use iroka_g05_memory::DesignatedReviewerAuthority;
 use iroka_g05_memory::{
     AuthorizationRequest as CanonicalAuthorizationRequest,
     Classification as CanonicalClassification,
