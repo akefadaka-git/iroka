@@ -102,7 +102,7 @@ impl SystemdCredentialKeyAuthority {
     }
 
     fn key(&self, id: &str) -> Result<&[u8; KEY_BYTES], BoundaryError> {
-        self.keys.get(id).map(|key| key.as_ref()).ok_or(BoundaryError::CipherUnavailable)
+        self.keys.get(id).map(|key| &**key).ok_or(BoundaryError::CipherUnavailable)
     }
 
     fn wrap(&self, id: &str, key: &[u8; KEY_BYTES], aad: &[u8]) -> Result<Vec<u8>, BoundaryError> {
@@ -122,9 +122,13 @@ impl SystemdCredentialKeyAuthority {
             return Err(BoundaryError::IntegrityFailure);
         }
         let (memory, tenant, subject) = parse_record_scope(aad)?;
-        if self.is_revoked(&memory, &tenant, &subject)? {
-            return Err(BoundaryError::IntegrityFailure);
-        }
+        let hash = scope_hash(&memory, &tenant, &subject)?;
+        let connection = self.revocations.lock().map_err(|_| BoundaryError::CipherUnavailable)?;
+        let revoked = connection.query_row(
+            "SELECT 1 FROM g05_record_key_revocations WHERE scope_hash=?1",
+            [hash.as_slice()], |_| Ok(())
+        ).optional().map_err(|_| BoundaryError::CipherUnavailable)?.is_some();
+        if revoked { return Err(BoundaryError::IntegrityFailure); }
         let cipher = Aes256GcmSiv::new_from_slice(self.key(id)?)
             .map_err(|_| BoundaryError::CipherUnavailable)?;
         let wrap_aad = wrapping_aad(id, aad)?;
@@ -140,13 +144,6 @@ impl SystemdCredentialKeyAuthority {
         Ok(result)
     }
 
-    fn is_revoked(&self, memory: &str, tenant: &str, subject: &str) -> Result<bool, BoundaryError> {
-        let hash = scope_hash(memory, tenant, subject)?;
-        self.revocations.lock().map_err(|_| BoundaryError::CipherUnavailable)?
-            .query_row("SELECT 1 FROM g05_record_key_revocations WHERE scope_hash=?1",
-                [hash.as_slice()], |_| Ok(())).optional()
-            .map(|v| v.is_some()).map_err(|_| BoundaryError::CipherUnavailable)
-    }
 
     #[cfg(test)]
     fn for_test(keys: BTreeMap<String, [u8; KEY_BYTES]>, current: &str) -> Self {
@@ -162,9 +159,13 @@ impl SystemdCredentialKeyAuthority {
 impl EnvelopeKeyAuthority for SystemdCredentialKeyAuthority {
     fn create_wrapped_data_key(&self, aad: &[u8]) -> Result<(String, Vec<u8>, [u8; KEY_BYTES]), BoundaryError> {
         let (memory, tenant, subject) = parse_record_scope(aad)?;
-        if self.is_revoked(&memory, &tenant, &subject)? {
-            return Err(BoundaryError::IntegrityFailure);
-        }
+        let hash = scope_hash(&memory, &tenant, &subject)?;
+        let connection = self.revocations.lock().map_err(|_| BoundaryError::CipherUnavailable)?;
+        let revoked = connection.query_row(
+            "SELECT 1 FROM g05_record_key_revocations WHERE scope_hash=?1",
+            [hash.as_slice()], |_| Ok(())
+        ).optional().map_err(|_| BoundaryError::CipherUnavailable)?.is_some();
+        if revoked { return Err(BoundaryError::IntegrityFailure); }
         let mut key = Zeroizing::new([0_u8; KEY_BYTES]);
         getrandom::getrandom(key.as_mut()).map_err(|_| BoundaryError::CipherUnavailable)?;
         let wrapped = self.wrap(&self.current_key_id, &key, aad)?;
@@ -256,7 +257,7 @@ fn scope_hash(memory: &str, tenant: &str, subject: &str) -> Result<[u8; 32], Bou
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory_boundary::{Classification, MemoryAssociatedData, Purpose};
+    use crate::memory_boundary::{Classification, MemoryAssociatedData, MemoryContentCipher, MemoryKeyLifecycleAuthority, Purpose};
     use crate::memory_crypto::Aes256GcmSivMemoryCipher;
 
     fn fixture() -> (SystemdCredentialKeyAuthority, MemoryAssociatedData) {
