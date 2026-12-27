@@ -11,6 +11,7 @@ test-support = ["iroka-kernel/test-support"]
 
 [dependencies]
 iroka-kernel = { path = "../iroka-kernel" }
+iroka-g05-memory = { path = "../iroka-g05-memory" }
 rusqlite = { version = "=0.32.1", features = ["bundled"] }
 ed25519-dalek = { version = "=2.1.1", default-features = false, features = ["std"] }
 sha2 = "=0.10.9"

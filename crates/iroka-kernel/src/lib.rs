@@ -12,6 +12,9 @@ mod identity;
 mod identity_crypto;
 mod igacms;
 mod memory_audit;
+mod organization_authority;
+mod reviewer_proof;
+mod tenant;
 mod owner_approval;
 mod policy;
 mod request;
@@ -48,6 +51,16 @@ pub use memory_audit::{
     MemoryAuditError, MemoryLifecycleAuditSink, MemoryLifecycleEvent,
     SqliteMemoryLifecycleAuditStore, MEMORY_EVENT_SCHEMA_ID, MEMORY_EVENT_SCHEMA_VERSION,
 };
+pub use organization_authority::{
+    DelegationContext, OrganizationAuthorityAction, OrganizationAuthorityError,
+    OrganizationAuthorityPayload, OrganizationAuthorityResolver, OrganizationContext,
+    SignedOrganizationAuthorityCommand,
+};
+pub use reviewer_proof::{
+    ReviewerKeyBinding, ReviewerKeyBindingResolver, ReviewerProofError, ReviewerProofPayload,
+    ReviewerProofVerifier, SignedReviewerProof, VerifiedReviewerProof,
+};
+pub use tenant::{TenantContext, TenantMembershipResolver, TenantResolutionError};
 pub use owner_approval::{
     OwnerApprovalError, OwnerApprovalPayload, OwnerApprovalVerifier, OwnerSecurityAction,
     OwnerSecurityCommandPayload, SignedOwnerApproval, SignedOwnerSecurityCommand, TrustedOwnerKey,
