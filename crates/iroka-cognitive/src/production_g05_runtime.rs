@@ -299,8 +299,10 @@ where
         self.cipher.open(&payload, &associated_data(&metadata))
     }
 
-    /// Authorize the reviewer through current tenant/G02 policy, then verify
-    /// and consume the canonical G05 approval against the resolved organization.
+    /// Authorize the reviewer through current tenant/G02 policy, reconstruct the
+    /// authenticated canonical record, then verify and consume its G05 approval.
+    /// The runtime receipt carries serialized SignedReviewerProof bytes; the G01
+    /// adapter consumes proof replay state before G05 consumes approval replay state.
     pub fn verify_durable_approval(
         &self,
         request: &crate::memory_boundary::AuthorizationRequest,

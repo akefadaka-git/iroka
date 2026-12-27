@@ -652,6 +652,10 @@ mod tests {
 }
 
 
+/// Security matrix: valid approval; altered canonical record; wrong tenant;
+/// wrong organization; expired designation; revoked designation; G01 proof replay;
+/// and independent G05 approval replay. The altered-record case is exercised by
+/// the canonical-envelope validation tests in canonical_g05_record.rs.
 #[cfg(all(test, feature = "test-support"))]
 mod canonical_reviewer_authority_tests {
     use super::*;
