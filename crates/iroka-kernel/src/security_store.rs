@@ -227,7 +227,6 @@ impl SqliteSecurityStore {
         }
     }
 
-
     pub fn open_in_memory() -> Result<Self, SecurityStoreError> {
         let connection =
             Connection::open_in_memory().map_err(|_| SecurityStoreError::Unavailable)?;
@@ -784,10 +783,21 @@ impl SqliteSecurityStore {
 }
 
 impl AuthorityCheckpointStore for SqliteSecurityStore {
-    fn advance_checkpoint(&self, registry: &str, revision: u64, digest: &[u8]) -> Result<(), SecurityStoreError> {
+    fn advance_checkpoint(
+        &self,
+        registry: &str,
+        revision: u64,
+        digest: &[u8],
+    ) -> Result<(), SecurityStoreError> {
         self.advance_authority_checkpoint(registry, revision, digest)
     }
-    fn verify_checkpoint(&self, registry: &str, revision: u64, digest: &[u8]) -> Result<(), SecurityStoreError> {
+
+    fn verify_checkpoint(
+        &self,
+        registry: &str,
+        revision: u64,
+        digest: &[u8],
+    ) -> Result<(), SecurityStoreError> {
         self.verify_authority_checkpoint(registry, revision, digest)
     }
 }
