@@ -66,6 +66,7 @@ pub enum Operation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundaryError {
     InvalidRequest,
+    DuplicateRecord,
     TenantAuthorityUnavailable,
     TenantScopeMismatch,
     AuthorizationDenied,

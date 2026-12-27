@@ -53,9 +53,9 @@ impl SqliteEncryptedMemoryRepository {
             .map_err(|_| BoundaryError::RepositoryUnavailable)?;
         connection.execute("ATTACH DATABASE ?1 AS tombstone", [tombstone_path.to_string_lossy().as_ref()])
             .map_err(|_| BoundaryError::RepositoryUnavailable)?;
-        connection.pragma_update(Some("tombstone"), "journal_mode", "DELETE")
+        connection.pragma_update(Some(rusqlite::DatabaseName::Attached("tombstone")), "journal_mode", "DELETE")
             .map_err(|_| BoundaryError::RepositoryUnavailable)?;
-        connection.pragma_update(Some("tombstone"), "synchronous", "FULL")
+        connection.pragma_update(Some(rusqlite::DatabaseName::Attached("tombstone")), "synchronous", "FULL")
             .map_err(|_| BoundaryError::RepositoryUnavailable)?;
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS main.g05_encrypted_memory_records (
