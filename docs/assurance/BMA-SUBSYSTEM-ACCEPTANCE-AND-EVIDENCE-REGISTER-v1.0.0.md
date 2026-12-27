@@ -135,3 +135,20 @@ A subsystem is accepted only when all mandatory tests for its current scope pass
 - Scope: this is CI acceptance evidence for the tested SHA, not proof that every BMA subsystem is implemented or accepted. The subsystem matrix above remains PARTIAL / NOT IMPLEMENTED / BLOCKED where stated. G05 remains staged and unwired; external providers and model-driven tool execution remain disabled.
 - PR head immediately before this evidence-record update: `6c2399f7b6d484f65f97e4b431c37c989bb9cf2f`, a docs-only descendant of the validated candidate. This register update is itself documentation-only. The CI pass is attributed to `a048e19...`, not silently transferred to a newer head.
 - No merge, release, deployment, production role change or production migration was performed.
+
+
+## Exact-SHA validation result — BMA-2 BRAIN candidate
+
+- Candidate SHA: `16bcea27bba7990f7e49c2c28fc737d9e2f1d201` (exact 40-character checkout).
+- Branch: `feat/iroka-cognitive-runtime`; PR #150; workflow checked out this exact SHA and verified it was the selected branch head at execution time.
+- Workflow: [#52055300669](https://github.com/akefadaka-git/iroka/actions/runs/52055300669), job `160955612639`.
+- Terminal result: **FAILURE** at formatting gate.
+- Exact checkout and selected-branch ancestry verification: PASS; log reports requested, checked-out and branch-head SHA all equal to `16bcea27bba7990f7e49c2c28fc737d9e2f1d201`.
+- PostgreSQL 16 service startup/health: PASS.
+- Stable Rust toolchain installation: PASS — rustc 1.101.0, cargo 1.101.0.
+- Formatting: FAIL — `cargo fmt --all -- --check` reports rustfmt diffs in `crates/iroka-cognitive/src/brain.rs` (match-arm wrapping, `matches!` formatting, `map_or` closure wrapping, and boolean-expression wrapping). This is a formatting failure; no compiler/test failure was observed because those steps did not execute.
+- Compilation, production feature-set check excluding development bypasses, complete unit/contract suite, production API construction barriers, OpenAPI 3.1 validation and Clippy: SKIPPED after the formatting failure. They are **not validated** on this SHA. No test counts are available for this run.
+- Security interpretation: exact-SHA/branch ancestry and isolated PostgreSQL service initialization completed; however, downstream production-feature, API barrier, PostgreSQL-backed test, and Clippy gates were skipped. This run does not establish BMA-2 security acceptance or a pass/fail result for those unexecuted checks.
+- Immediate disposition: record this candidate as a formatting-gate failure; apply rustfmt-only correction on the same PR branch, then run the normal push-triggered exact-SHA workflow and inspect every downstream gate before accepting BMA-G03-02. Do not start another implementation slice before that revalidation is complete.
+- Scope: BMA-2 remains PARTIAL. GovernancePending remains a non-authorizing handoff marker; Kernel/G02 authority, G05 memory controls, G11 independent assurance and G09 effect-boundary authorization remain separate. External-provider execution remains disabled.
+- No merge, release, deployment, production migration, role change or provider activation was performed.
