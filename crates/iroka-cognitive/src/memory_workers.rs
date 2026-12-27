@@ -187,6 +187,58 @@ mod tests {
     }
 
     #[test]
+    fn g11_sink_failure_does_not_rollback_durable_activation() {
+        let (repository, metadata, payload) = repository_with_record();
+        let mut pending = metadata;
+        pending.memory_class = crate::memory_boundary::MemoryClass::Durable;
+        pending.lifecycle_state = MemoryLifecycleState::PendingReview;
+        pending.expires_at = None;
+        pending.episodic_consent_ref = None;
+        repository.insert_with_audit_outbox(
+            &pending, &payload, &event("memory:worker", "created"),
+        ).unwrap();
+
+        let receipt_digest = "c".repeat(64);
+        let activation_event = MemoryLifecycleEvent::new(
+            "g05:activation:g11-failure", "memory.durable.activated", "memory:worker",
+            "tenant:worker", "reviewer:worker", "TASK_CONTINUITY", 2, "accepted",
+            "trace:activation", 120,
+        );
+        repository.begin_durable_activation(
+            "operation:g11-failure", &receipt_digest, &pending, &activation_event.event_id,
+        ).unwrap();
+        let mut active = pending;
+        active.lifecycle_state = MemoryLifecycleState::Active;
+        active.record_version = 2;
+        active.approval_ref = Some("approval:g11-failure".into());
+        repository.commit_durable_activation(
+            "operation:g11-failure", &receipt_digest, &active, &payload, 1, &activation_event,
+        ).unwrap();
+
+        assert_eq!(
+            drain_g11_audit_outbox(&repository, &RejectAudit, 10),
+            Err(BoundaryError::AuditUnavailable),
+        );
+        assert_eq!(
+            repository.read_metadata("tenant:worker", "subject:worker", "memory:worker").unwrap(),
+            Some(active.clone()),
+        );
+        assert_eq!(
+            repository.pending_audit_events(10).unwrap(),
+            vec![activation_event.clone()],
+        );
+
+        let sink = AcceptAudit(AtomicUsize::new(0));
+        assert_eq!(drain_g11_audit_outbox(&repository, &sink, 10), Ok(1));
+        assert_eq!(sink.0.load(Ordering::SeqCst), 1);
+        assert!(repository.pending_audit_events(10).unwrap().is_empty());
+        assert_eq!(
+            repository.read_metadata("tenant:worker", "subject:worker", "memory:worker").unwrap(),
+            Some(active),
+        );
+    }
+
+    #[test]
     fn derivative_and_key_jobs_ack_only_after_downstream_success() {
         let (repository, metadata, payload) = repository_with_record();
         repository.insert_with_audit_outbox(&metadata, &payload, &event("memory:worker", "created")).unwrap();
