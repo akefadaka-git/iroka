@@ -102,14 +102,25 @@ A subsystem is accepted only when all mandatory tests for its current scope pass
 - Revalidation of corrective commit: pending. Do not treat the formatting repair as validated until an exact-SHA run completes successfully.
 
 
-## Exact-SHA revalidation status — corrective candidate
+## Exact-SHA validation result — corrective candidate
 
-- Candidate SHA: `a048e19b960ee035a5b080488c9c709e2967b38e`.
+- Candidate SHA: `a048e19b960ee035a5b080488c9c709e2967b38e` (40-character exact checkout).
+- Branch: `feat/iroka-cognitive-runtime`; PR #150; candidate is an ancestor of the current PR head recorded below.
 - Workflow: [#52054369139](https://github.com/akefadaka-git/iroka/actions/runs/52054369139), job `160952587650`.
-- Exact checkout: PASS.
-- Branch ancestry verification: PASS.
+- Terminal result: **SUCCESS**; job and all 12 numbered workflow steps completed successfully.
+- Exact checkout and selected-branch ancestry verification: PASS.
+- PostgreSQL 16 service startup/health: PASS.
 - Stable Rust toolchain installation: PASS.
-- Formatting: PASS — the earlier `cargo fmt` failure is corrected.
-- Compilation: IN PROGRESS at the time of this register update.
-- Production feature-set check, complete tests, production API construction barriers, OpenAPI validation and Clippy: NOT RUN YET (dependent on compilation).
-- This register entry is intentionally not a final validation pass. Update it again only after run #52054369139 reaches a terminal conclusion and its complete job result is inspected.
+- Formatting: PASS (`cargo fmt --all -- --check`).
+- Compilation: PASS (all targets).
+- Production feature-set check excluding development bypasses: PASS.
+- Complete workspace unit/contract suite: PASS. Reported groups: 66, 8, 6, 8, 71, 2, and an additional 1-test group; all reported zero failures. Documentation tests: 3 passed, 0 failed. Total reported passing tests across these groups: 165; no reported failed or ignored tests.
+- Production API construction barriers: PASS.
+- OpenAPI 3.1 schema conformance: PASS — request, Unicode limits, local-only policy, response and error envelopes.
+- Clippy: PASS (`cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic`).
+- PostgreSQL G0/G11 negative-path evidence: database logs show append-only mutation attempts rejected for G11 and lifecycle audit tables, injected G11 persistence failure exercised, and restricted-role TRUNCATE attempts denied. These are expected adversarial/failure-injection test events; the workflow completed successfully.
+- Log caveat: PostgreSQL also emitted expected test-fixture warnings/errors for absent tables during negative/missing-store cases and transaction cleanup warnings. They did not fail the test suite or job.
+- First candidate SHA `d83c9842d9fd5d5a38da3fe7c4ed59782eba5a4d` remains recorded separately as a formatting failure; corrective commit `a048e19...` resolves that specific issue.
+- Scope: this is CI acceptance evidence for the tested SHA, not proof that every BMA subsystem is implemented or accepted. The subsystem matrix above remains PARTIAL / NOT IMPLEMENTED / BLOCKED where stated. G05 remains staged and unwired; external providers and model-driven tool execution remain disabled.
+- Current PR head at time of recording: `6c2399f7b6d484f65f97e4b431c37c989bb9cf2f`, a docs-only descendant of the validated candidate. The CI pass is attributed to `a048e19...`, not silently transferred to the newer head.
+- No merge, release, deployment, production role change or production migration was performed.
