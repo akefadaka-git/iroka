@@ -635,6 +635,48 @@ mod tests {
         assert_eq!(repo.read_metadata("tenant:one","subject:one","memory:one").unwrap(),None);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn external_tombstone_survives_repository_reopen_and_restore() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let directory = std::env::temp_dir().join(format!(
+            "iroka-g05-repository-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let content_path = directory.join("content.sqlite");
+        let tombstone_path = directory.join("tombstones.sqlite");
+
+        let (repository, metadata, payload) = fixture();
+        drop(repository);
+        let repository = SqliteEncryptedMemoryRepository::open(&content_path, &tombstone_path).unwrap();
+        repository.insert_with_audit_outbox(
+            &metadata, &payload, &event("memory:one", 1, "created")
+        ).unwrap();
+        repository.delete_and_enqueue_derivatives(
+            "tenant:one", "subject:one", "memory:one", 1,
+            &event("memory:one", 1, "deletion_requested"),
+        ).unwrap();
+        drop(repository);
+
+        let repository = SqliteEncryptedMemoryRepository::open(&content_path, &tombstone_path).unwrap();
+        {
+            let connection = repository.connection.lock().unwrap();
+            connection.execute(
+                "UPDATE main.g05_encrypted_memory_records SET deleted=0
+                 WHERE tenant_ref='tenant:one' AND subject_ref='subject:one' AND memory_id='memory:one'",
+                [],
+            ).unwrap();
+        }
+        repository.recover_and_reconcile().unwrap();
+        assert_eq!(repository.read_metadata("tenant:one", "subject:one", "memory:one").unwrap(), None);
+        assert!(!repository.pending_derivative_deletions(10).unwrap().is_empty());
+        drop(repository);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn g11_outbox_is_idempotent_and_acknowledged_only_after_delivery() {
         let (repo,metadata,payload)=fixture();

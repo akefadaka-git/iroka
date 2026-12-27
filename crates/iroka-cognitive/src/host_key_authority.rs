@@ -64,6 +64,9 @@ impl SystemdCredentialKeyAuthority {
                 let bytes = fs::read(path).map_err(|_| BoundaryError::CipherUnavailable)?;
                 let key: [u8; KEY_BYTES] = bytes.as_slice().try_into()
                     .map_err(|_| BoundaryError::CipherUnavailable)?;
+                if key.iter().all(|byte| *byte == 0) {
+                    return Err(BoundaryError::CipherUnavailable);
+                }
                 keys.insert(id.clone(), Zeroizing::new(key));
             }
 
@@ -146,6 +149,20 @@ impl SystemdCredentialKeyAuthority {
 
 
     #[cfg(test)]
+    fn for_test_with_db(
+        keys: BTreeMap<String, [u8; KEY_BYTES]>,
+        current: &str,
+        path: &Path,
+    ) -> Self {
+        let keys = keys.into_iter().map(|(id, key)| (id, Zeroizing::new(key))).collect();
+        let db = Connection::open(path).unwrap();
+        db.execute_batch("CREATE TABLE IF NOT EXISTS g05_record_key_revocations (
+            scope_hash BLOB PRIMARY KEY NOT NULL, destroyed_at INTEGER NOT NULL
+        ) WITHOUT ROWID;").unwrap();
+        Self { keys, current_key_id: current.to_owned(), revocations: Mutex::new(db) }
+    }
+
+    #[cfg(test)]
     fn for_test(keys: BTreeMap<String, [u8; KEY_BYTES]>, current: &str) -> Self {
         let keys = keys.into_iter().map(|(id, key)| (id, Zeroizing::new(key))).collect();
         let db = Connection::open_in_memory().unwrap();
@@ -197,7 +214,16 @@ impl EnvelopeKeyLifecycle for SystemdCredentialKeyAuthority {
 
     fn rewrap_data_key(&self, old_id: &str, wrapped: &[u8], new_id: &str, aad: &[u8]) -> Result<Vec<u8>, BoundaryError> {
         let key = Zeroizing::new(self.unwrap(old_id, wrapped, aad)?);
-        self.wrap(new_id, &key, aad)
+        let new_wrapped = self.wrap(new_id, &key, aad)?;
+        let (memory, tenant, subject) = parse_record_scope(aad)?;
+        let hash = scope_hash(&memory, &tenant, &subject)?;
+        let connection = self.revocations.lock().map_err(|_| BoundaryError::CipherUnavailable)?;
+        let revoked = connection.query_row(
+            "SELECT 1 FROM g05_record_key_revocations WHERE scope_hash=?1",
+            [hash.as_slice()], |_| Ok(())
+        ).optional().map_err(|_| BoundaryError::CipherUnavailable)?.is_some();
+        if revoked { return Err(BoundaryError::IntegrityFailure); }
+        Ok(new_wrapped)
     }
 }
 
@@ -333,6 +359,36 @@ mod tests {
             authority.unwrap_data_key(&key_id, &wrapped, &aad_bytes),
             Err(BoundaryError::IntegrityFailure)
         );
+    }
+
+    #[test]
+    fn record_revocation_survives_key_authority_restart() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let path = std::env::temp_dir().join(format!(
+            "iroka-g05-key-revocation-{}-{}.sqlite",
+            std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let (authority, aad) = fixture();
+        let key_id = "kek-v1";
+        let aad_bytes = crate::memory_crypto::canonical_associated_data(&aad).unwrap();
+        let (stored_key_id, wrapped, _) = authority.create_wrapped_data_key(&aad_bytes).unwrap();
+        assert_eq!(stored_key_id, key_id);
+        authority.destroy_record_key(
+            key_id, &aad.memory_id, &aad.tenant_ref, &aad.subject_ref,
+        ).unwrap();
+        drop(authority);
+
+        let mut keys = BTreeMap::new();
+        keys.insert("kek-v1".to_owned(), [0x31; KEY_BYTES]);
+        keys.insert("kek-v2".to_owned(), [0x72; KEY_BYTES]);
+        let reopened = SystemdCredentialKeyAuthority::for_test_with_db(keys, key_id, &path);
+        assert_eq!(
+            reopened.unwrap_data_key(key_id, &wrapped, &aad_bytes),
+            Err(BoundaryError::IntegrityFailure)
+        );
+        drop(reopened);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
