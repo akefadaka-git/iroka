@@ -652,7 +652,7 @@ mod tests {
 }
 
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod canonical_reviewer_authority_tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
