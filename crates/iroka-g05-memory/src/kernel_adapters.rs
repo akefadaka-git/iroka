@@ -90,6 +90,7 @@ where
             &record.candidate.subject_ref,
             &payload.designation_id,
             payload.designation_version,
+            &payload.key_id,
             &record.candidate.memory_id,
             record.candidate.record_version,
             &record.candidate.content_sha256,
@@ -134,7 +135,7 @@ where
 /// Request-scoped G02 adapter. The timestamp must come from the trusted server
 /// clock, never from a G05 request field. A policy-required Owner approval is
 /// denied because this adapter intentionally supplies no Owner approval.
-pub struct KernelG02AuthorizationAdapter<'a, S: AuditSink> {
+pub struct KernelG02AuthorizationAdapter<'a, S: AuditSink + Sync> {
     principal: &'a VerifiedPrincipal,
     tenant: &'a TenantContext,
     tenant_resolver: &'a TenantMembershipResolver,
@@ -147,7 +148,7 @@ pub struct KernelG02AuthorizationAdapter<'a, S: AuditSink> {
     max_membership_age_secs: u64,
 }
 
-impl<'a, S: AuditSink> KernelG02AuthorizationAdapter<'a, S> {
+impl<'a, S: AuditSink + Sync> KernelG02AuthorizationAdapter<'a, S> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         principal: &'a VerifiedPrincipal,
@@ -181,7 +182,7 @@ impl<'a, S: AuditSink> KernelG02AuthorizationAdapter<'a, S> {
     }
 }
 
-impl<S: AuditSink> crate::G02AuthorizationAuthority for KernelG02AuthorizationAdapter<'_, S> {
+impl<S: AuditSink + Sync> crate::G02AuthorizationAuthority for KernelG02AuthorizationAdapter<'_, S> {
     fn authorize_g05(&self, request: &crate::AuthorizationRequest) -> Result<(), G05Error> {
         self.validate_session(request)?;
         if request.subject_ref.trim().is_empty()
