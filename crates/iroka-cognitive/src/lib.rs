@@ -11,6 +11,7 @@ pub mod http;
 pub mod http_adapter;
 pub mod memory_boundary;
 pub mod memory_crypto;
+pub mod host_key_authority;
 // The legacy SQLite G05 prototype is test-only until the trusted G01/tenant/G02/G05/G11
 // authority chain and encrypted repository are integrated. It must not ship in production.
 #[cfg(test)]
