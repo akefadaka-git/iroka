@@ -157,24 +157,7 @@ impl<'a, S: AuditSink + Sync> KernelG05AuthorizationAdapter<'a, S> {
         tenant: &dyn ResolvedTenantContext,
         request: &AuthorizationRequest,
     ) -> Result<CanonicalAuthorizationRequest, BoundaryError> {
-        if request.subject_ref.trim().is_empty()
-            || request.tenant_ref != tenant.tenant_ref()
-            || request.application_ref != tenant.application_ref()
-            || request.correlation_ref.trim().is_empty()
-        {
-            return Err(BoundaryError::TenantScopeMismatch);
-        }
-        Ok(CanonicalAuthorizationRequest {
-            operation: map_operation(request.operation),
-            principal_ref: principal.subject().to_owned(),
-            tenant_ref: tenant.tenant_ref().to_owned(),
-            subject_ref: request.subject_ref.clone(),
-            purpose: map_purpose(request.purpose),
-            classification: map_classification(request.classification),
-            memory_id: request.memory_id.clone(),
-            recipient_refs: request.recipient_refs.clone(),
-            correlation_ref: request.correlation_ref.clone(),
-        })
+        canonical_request_for_subject(principal.subject(), tenant, request)
     }
 
     fn kernel_tenant(
@@ -298,6 +281,32 @@ impl<C: CanonicalConsentAuthority> G05EpisodicConsentAuthority for CanonicalG05C
     }
 }
 
+fn canonical_request_for_subject(
+    principal_ref: &str,
+    tenant: &dyn ResolvedTenantContext,
+    request: &AuthorizationRequest,
+) -> Result<CanonicalAuthorizationRequest, BoundaryError> {
+    if principal_ref.trim().is_empty()
+        || request.subject_ref.trim().is_empty()
+        || request.tenant_ref != tenant.tenant_ref()
+        || request.application_ref != tenant.application_ref()
+        || request.correlation_ref.trim().is_empty()
+    {
+        return Err(BoundaryError::TenantScopeMismatch);
+    }
+    Ok(CanonicalAuthorizationRequest {
+        operation: map_operation(request.operation),
+        principal_ref: principal_ref.to_owned(),
+        tenant_ref: tenant.tenant_ref().to_owned(),
+        subject_ref: request.subject_ref.clone(),
+        purpose: map_purpose(request.purpose),
+        classification: map_classification(request.classification),
+        memory_id: request.memory_id.clone(),
+        recipient_refs: request.recipient_refs.clone(),
+        correlation_ref: request.correlation_ref.clone(),
+    })
+}
+
 fn map_operation(value: Operation) -> CanonicalOperation {
     match value {
         Operation::Propose => CanonicalOperation::Propose,
@@ -367,13 +376,6 @@ mod tests {
         assert_eq!(map_classification(Classification::Restricted), CanonicalClassification::Restricted);
     }
 
-    struct TestAudit;
-    impl AuditSink for TestAudit {
-        fn append(&self, _: &iroka_kernel::AuditEvent) -> Result<(), iroka_kernel::AuditError> {
-            Ok(())
-        }
-    }
-
     struct TestTenant;
     impl ResolvedTenantContext for TestTenant {
         fn tenant_ref(&self) -> &str { "tenant:1" }
@@ -383,9 +385,6 @@ mod tests {
 
     #[test]
     fn organization_subject_is_preserved_for_canonical_g02_delegation() {
-        let principal = VerifiedPrincipal::test_support_from_verified_credential(
-            "reviewer:1", "issuer:test", "credential:test",
-        );
         let request = AuthorizationRequest {
             operation: Operation::ActivateDurable,
             subject_ref: "organization:1".into(),
@@ -397,8 +396,8 @@ mod tests {
             recipient_refs: Vec::new(),
             correlation_ref: "trace:approval:1".into(),
         };
-        let canonical = KernelG05AuthorizationAdapter::<TestAudit>::canonical_request(
-            &principal,
+        let canonical = canonical_request_for_subject(
+            "reviewer:1",
             &TestTenant,
             &request,
         ).expect("organization subject is a G02-governed target, not the reviewer identity");
