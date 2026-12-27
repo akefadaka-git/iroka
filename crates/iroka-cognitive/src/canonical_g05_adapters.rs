@@ -12,7 +12,6 @@ use iroka_kernel::{
 use iroka_g05_memory::{
     AuthorizationRequest as CanonicalAuthorizationRequest,
     Classification as CanonicalClassification,
-    EpisodicConsentAuthority as CanonicalConsentAuthority,
     G02AuthorizationAuthority as CanonicalG02Authority,
     Operation as CanonicalOperation,
     Purpose as CanonicalPurpose,
@@ -263,7 +262,7 @@ where
         tenant_ref: &str,
         subject_ref: &str,
         purpose: Purpose,
-        now: u64,
+        _now: u64,
     ) -> Result<(), BoundaryError> {
         let now = self.clock.unix_seconds()?;
         self.registry
@@ -480,15 +479,8 @@ mod tests {
 
     #[test]
     fn consent_administration_is_not_implicitly_granted_by_runtime_adapter() {
-        struct Deny;
-        impl CanonicalConsentAuthority for Deny {
-            fn verify_active_opt_in(&self, _: &str, _: &str, _: &str, _: CanonicalPurpose, _: u64)
-                -> Result<(), iroka_g05_memory::G05Error> {
-                Err(iroka_g05_memory::G05Error::EpisodicOptInRequired)
-            }
-        }
         let registry = iroka_g05_memory::SqliteG05AuthorityRegistry::open_in_memory().unwrap();
-        let adapter = CanonicalG05ConsentAdapter::new(registry, Deny, FixedClock(100), 3600).unwrap();
+        let adapter = CanonicalG05ConsentAdapter::new(registry, DenyG02, FixedClock(100), 3600).unwrap();
         assert_eq!(
             adapter.verify_active_opt_in(
                 &EpisodicConsentRef("consent:missing".into()),
