@@ -576,7 +576,7 @@ fn durable_activation_receipt_digest(
     )).map_err(|_| BoundaryError::IntegrityFailure)?;
 
     let mut digest = Sha256::new();
-    digest.update(b"IROKA:G05:DURABLE_ACTIVATION:RECEIPT_DIGEST:V1\\0");
+    digest.update(b"IROKA:G05:DURABLE_ACTIVATION:RECEIPT_DIGEST:V1\0");
     digest.update((binding.len() as u64).to_be_bytes());
     digest.update(binding);
     digest.update((receipt.proof.len() as u64).to_be_bytes());
