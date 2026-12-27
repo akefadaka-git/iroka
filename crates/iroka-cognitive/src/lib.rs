@@ -5,11 +5,11 @@
 //! Network transports are supplied by deployment adapters implementing ModelProvider.
 
 pub mod brain;
-pub mod memory_boundary;
 pub mod consent;
 pub mod consent_ledger;
 pub mod http;
 pub mod http_adapter;
+pub mod memory_boundary;
 // The legacy SQLite G05 prototype is test-only until the trusted G01/tenant/G02/G05/G11
 // authority chain and encrypted repository are integrated. It must not ship in production.
 #[cfg(test)]

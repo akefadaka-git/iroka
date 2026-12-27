@@ -13,13 +13,13 @@ mod identity_crypto;
 mod igacms;
 mod memory_audit;
 mod organization_authority;
-mod reviewer_proof;
-mod tenant;
 mod owner_approval;
 mod policy;
 mod request;
+mod reviewer_proof;
 mod security_store;
 mod service;
+mod tenant;
 mod trust_lifecycle;
 
 pub use assurance::{record_decision, AuditError, AuditEvent, AuditSink};
@@ -56,21 +56,21 @@ pub use organization_authority::{
     OrganizationAuthorityPayload, OrganizationAuthorityResolver, OrganizationContext,
     SignedOrganizationAuthorityCommand,
 };
-pub use reviewer_proof::{
-    ReviewerKeyBinding, ReviewerKeyBindingResolver, ReviewerProofError, ReviewerProofPayload,
-    ReviewerProofVerifier, SignedReviewerProof, VerifiedReviewerProof,
-};
-pub use tenant::{TenantContext, TenantMembershipResolver, TenantResolutionError};
 pub use owner_approval::{
     OwnerApprovalError, OwnerApprovalPayload, OwnerApprovalVerifier, OwnerSecurityAction,
     OwnerSecurityCommandPayload, SignedOwnerApproval, SignedOwnerSecurityCommand, TrustedOwnerKey,
 };
 pub use policy::{Policy, RiskLevel};
 pub use request::AuthorizationRequest;
+pub use reviewer_proof::{
+    ReviewerKeyBinding, ReviewerKeyBindingResolver, ReviewerProofError, ReviewerProofPayload,
+    ReviewerProofVerifier, SignedReviewerProof, VerifiedReviewerProof,
+};
 pub use security_store::{SecurityStoreError, SqliteSecurityStore};
 pub use service::authorize_authenticated_with_owner_approval;
 #[cfg(test)]
 pub(crate) use service::{authorize, authorize_authenticated};
+pub use tenant::{TenantContext, TenantMembershipResolver, TenantResolutionError};
 pub use trust_lifecycle::{
     verify_and_install_trust_bundle, verify_and_install_trust_bundle_with_roots, SignedTrustBundle,
     TrustBundleError, TrustBundlePayload, TrustRoot, TrustRootSet, TrustSnapshotManager,

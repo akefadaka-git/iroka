@@ -604,6 +604,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "ed25519-dalek",
+ "iroka-g05-memory",
  "iroka-kernel",
  "native-tls",
  "postgres",
@@ -613,7 +614,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
- "iroka-g05-memory",
 ]
 
 [[package]]
