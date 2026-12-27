@@ -654,7 +654,7 @@ mod durable_receipt_digest_tests {
 }
 
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod production_runtime_orchestration_tests {
     use super::*;
     use crate::memory_boundary::{
