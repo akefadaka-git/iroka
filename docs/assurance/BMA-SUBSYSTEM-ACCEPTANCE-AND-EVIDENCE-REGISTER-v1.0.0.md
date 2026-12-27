@@ -88,3 +88,15 @@ Never infer a pass from a green run on a different SHA. Do not rerun stale/orpha
 ## Closure rule
 
 A subsystem is accepted only when all mandatory tests for its current scope pass on the exact candidate SHA, all evidence is attached, and the responsible authority signs off. `PARTIAL`, `NOT RUN`, `NOT IMPLEMENTED` and `BLOCKED` are not completion states. Production enablement remains separately gated.
+
+
+## Exact-SHA validation update — first BMA candidate
+
+- Candidate SHA: `d83c9842d9fd5d5a38da3fe7c4ed59782eba5a4d`.
+- Workflow run: [#52054181214](https://github.com/akefadaka-git/iroka/actions/runs/52054181214), job `160951981725`.
+- Exact checkout and branch ancestry: PASS; workflow checked out the candidate SHA and confirmed it was the selected branch head.
+- PostgreSQL 16 service startup: PASS.
+- Formatting: FAIL. `cargo fmt --all -- --check` found one extra blank line immediately before the newly added approval-boundary test in `crates/iroka-cognitive/tests/http_adapter.rs`.
+- Compilation, production feature-set check, full tests, API construction barriers, OpenAPI validation and Clippy: SKIPPED because the formatting step failed first. These are not passing results.
+- Corrective commit: `a048e19b960ee035a5b080488c9c709e2967b38e`, removing the extra blank line in that test file.
+- Revalidation of corrective commit: pending. Do not treat the formatting repair as validated until an exact-SHA run completes successfully.
