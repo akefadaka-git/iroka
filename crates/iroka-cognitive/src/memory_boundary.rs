@@ -82,6 +82,17 @@ pub enum BoundaryError {
     UnsupportedOperation,
 }
 
+/// Deliver one durable G05 outbox event to the canonical G11 memory stream.
+/// The repository must acknowledge the outbox item only after this returns Ok;
+/// retries are safe because G11 deduplicates identical event IDs.
+pub fn deliver_audit_event<S: MemoryLifecycleAuditSink>(
+    sink: &S,
+    event: &MemoryLifecycleEvent,
+) -> Result<(), BoundaryError> {
+    sink.append_memory_event(event)
+        .map_err(|_| BoundaryError::AuditUnavailable)
+}
+
 /// Server-resolved tenant context. Implementations must be backed by the
 /// canonical IROKA tenant authority; client-supplied tenant IDs are selectors
 /// only and must never be returned without membership validation.
