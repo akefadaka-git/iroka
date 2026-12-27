@@ -13,7 +13,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use sha2::{Digest, Sha256};
 
-use iroka_kernel::{MemoryLifecycleAuditSink, VerifiedPrincipal};
+use iroka_kernel::{MemoryLifecycleAuditSink, MemoryLifecycleEvent, VerifiedPrincipal};
 
 use crate::{
     host_key_authority::SystemdCredentialKeyAuthority,
@@ -140,7 +140,7 @@ where
         plaintext: &[u8],
         now: u64,
     ) -> Result<(), BoundaryError> {
-        use crate::memory_boundary::{MemoryClass, MemoryLifecycleEvent};
+        use crate::memory_boundary::MemoryClass;
 
         let expected_operation = match metadata.memory_class {
             MemoryClass::Working => Operation::CreateWorking,
@@ -182,15 +182,14 @@ where
             )?;
         }
 
-        let digest = Sha256::digest(plaintext);
-        let digest_hex = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let digest_hex = encode_hex(&Sha256::digest(plaintext));
         if digest_hex != metadata.content_sha256 {
             return Err(BoundaryError::IntegrityFailure);
         }
         let payload = self.cipher.seal(plaintext, &associated_data(metadata))?;
         let purpose = purpose_key(metadata.purpose);
         let event = MemoryLifecycleEvent::new(
-            format!("g05:memory-created:{}:{}:v{}", metadata.tenant_ref, metadata.memory_id, metadata.record_version),
+            memory_created_event_id(&metadata.tenant_ref, &metadata.memory_id, metadata.record_version),
             "memory.created",
             metadata.memory_id.clone(),
             metadata.tenant_ref.clone(),
@@ -380,4 +379,23 @@ fn purpose_key(purpose: crate::memory_boundary::Purpose) -> &'static str {
         Purpose::OperationalHistory => "OPERATIONAL_HISTORY",
         Purpose::AuthorizedSystemAssurance => "AUTHORIZED_SYSTEM_ASSURANCE",
     }
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(&mut encoded, "{byte:02x}").expect("writing to String is infallible");
+    }
+    encoded
+}
+
+fn memory_created_event_id(tenant_ref: &str, memory_id: &str, version: u64) -> String {
+    let mut hasher = Sha256::new();
+    for value in [tenant_ref, memory_id] {
+        hasher.update((value.len() as u64).to_be_bytes());
+        hasher.update(value.as_bytes());
+    }
+    hasher.update(version.to_be_bytes());
+    format!("g05:memory-created:{}", encode_hex(&hasher.finalize()))
 }
