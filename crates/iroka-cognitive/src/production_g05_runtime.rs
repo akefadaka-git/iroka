@@ -368,7 +368,7 @@ where
         };
         let receipt_bytes = serde_json::to_vec(&canonical_receipt)
             .map_err(|_| BoundaryError::IntegrityFailure)?;
-        let receipt_digest = encode_hex(&Sha256::digest(&receipt_bytes));
+        let receipt_digest = durable_activation_receipt_digest(&receipt_bytes, &receipt.proof);
         let memory_id = request.memory_id.as_deref().ok_or(BoundaryError::InvalidRequest)?;
 
         // If the atomic repository transaction already committed before a
@@ -554,6 +554,16 @@ fn purpose_key(purpose: crate::memory_boundary::Purpose) -> &'static str {
     }
 }
 
+fn durable_activation_receipt_digest(canonical_receipt: &[u8], signed_proof: &[u8]) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"IROKA:G05:DURABLE_ACTIVATION:RECEIPT_DIGEST:V1\\0");
+    digest.update((canonical_receipt.len() as u64).to_be_bytes());
+    digest.update(canonical_receipt);
+    digest.update((signed_proof.len() as u64).to_be_bytes());
+    digest.update(signed_proof);
+    encode_hex(&digest.finalize())
+}
+
 fn encode_hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut encoded = String::with_capacity(bytes.len() * 2);
@@ -571,4 +581,27 @@ fn memory_created_event_id(tenant_ref: &str, memory_id: &str, version: u64) -> S
     }
     hasher.update(version.to_be_bytes());
     format!("g05:memory-created:{}", encode_hex(&hasher.finalize()))
+}
+
+#[cfg(test)]
+mod durable_receipt_digest_tests {
+    use super::durable_activation_receipt_digest;
+
+    #[test]
+    fn committed_receipt_digest_binds_exact_signed_proof_bytes() {
+        let receipt = br#"{\"approval_ref\":\"approval:one\",\"proof_ref\":\"proof:one\"}"#;
+        let original = b"{\"payload\":{\"proof_id\":\"proof:one\"},\"signature\":[1,2,3]}";
+        let mut changed_signature = original.to_vec();
+        let last = changed_signature.len() - 2;
+        changed_signature[last] ^= 1;
+
+        assert_ne!(
+            durable_activation_receipt_digest(receipt, original),
+            durable_activation_receipt_digest(receipt, &changed_signature),
+        );
+        assert_ne!(
+            durable_activation_receipt_digest(receipt, original),
+            durable_activation_receipt_digest(receipt, b""),
+        );
+    }
 }

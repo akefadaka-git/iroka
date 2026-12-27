@@ -760,6 +760,83 @@ mod tests {
         repo.commit_durable_activation("operation:one",&receipt_digest,&active,&payload,1,&activation_event).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn durable_activation_prepared_and_committed_receipts_survive_repository_restart() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let directory = std::env::temp_dir().join(format!(
+            "iroka-g05-activation-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let content_path = directory.join("content.sqlite");
+        let tombstone_path = directory.join("tombstones.sqlite");
+        let (_, metadata, payload) = fixture();
+        let mut pending = metadata;
+        pending.memory_class = MemoryClass::Durable;
+        pending.lifecycle_state = MemoryLifecycleState::PendingReview;
+        pending.expires_at = None;
+        pending.episodic_consent_ref = None;
+        let receipt_digest = "f".repeat(64);
+        let activation_event = MemoryLifecycleEvent::new(
+            "g05:activation:restart-one", "memory.durable.activated", "memory:one",
+            "tenant:one", "reviewer:one", "TASK_CONTINUITY", 2, "accepted",
+            "trace:restart", 120,
+        );
+
+        {
+            let repository = SqliteEncryptedMemoryRepository::open(&content_path, &tombstone_path).unwrap();
+            repository.insert_with_audit_outbox(
+                &pending, &payload, &event("memory:one", 1, "created")
+            ).unwrap();
+            repository.begin_durable_activation(
+                "operation:restart-one", &receipt_digest, &pending, &activation_event.event_id,
+            ).unwrap();
+        }
+
+        {
+            let repository = SqliteEncryptedMemoryRepository::open(&content_path, &tombstone_path).unwrap();
+            repository.begin_durable_activation(
+                "operation:restart-one", &receipt_digest, &pending, &activation_event.event_id,
+            ).unwrap();
+            assert!(!repository.durable_activation_committed(
+                &receipt_digest, "tenant:one", "subject:one", "memory:one"
+            ).unwrap());
+            let mut active = pending.clone();
+            active.lifecycle_state = MemoryLifecycleState::Active;
+            active.record_version = 2;
+            active.approval_ref = Some("approval:restart-one".into());
+            repository.commit_durable_activation(
+                "operation:restart-one", &receipt_digest, &active, &payload, 1, &activation_event,
+            ).unwrap();
+        }
+
+        let repository = SqliteEncryptedMemoryRepository::open(&content_path, &tombstone_path).unwrap();
+        let mut active = pending;
+        active.lifecycle_state = MemoryLifecycleState::Active;
+        active.record_version = 2;
+        active.approval_ref = Some("approval:restart-one".into());
+        assert!(repository.durable_activation_committed(
+            &receipt_digest, "tenant:one", "subject:one", "memory:one"
+        ).unwrap());
+        assert_eq!(
+            repository.read_metadata("tenant:one", "subject:one", "memory:one").unwrap(),
+            Some(active.clone())
+        );
+        assert_eq!(
+            repository.pending_audit_events(20).unwrap().iter()
+                .filter(|item| item.event_id == activation_event.event_id).count(),
+            1
+        );
+        repository.commit_durable_activation(
+            "operation:restart-one", &receipt_digest, &active, &payload, 1, &activation_event,
+        ).unwrap();
+        drop(repository);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn durable_activation_version_conflict_does_not_commit_journal_or_audit() {
         let (repo,metadata,payload)=fixture();

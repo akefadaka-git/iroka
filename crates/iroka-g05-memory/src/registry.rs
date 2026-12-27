@@ -909,6 +909,94 @@ fn from_i64(v: i64) -> Result<u64, G05Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use iroka_kernel::{
+        ReviewerKeyBinding, ReviewerKeyBindingResolver, ReviewerProofError,
+        ReviewerProofPayload, ReviewerProofVerifier, SignedReviewerProof,
+        SqliteSecurityStore, VerifiedPrincipal,
+    };
+    use std::sync::Arc;
+
+    struct TestReviewerBindings([u8; 32]);
+    impl ReviewerKeyBindingResolver for TestReviewerBindings {
+        fn resolve_current_binding(
+            &self, _: &str, _: &str, _: &str, _: &str, now: u64,
+        ) -> Result<Option<ReviewerKeyBinding>, ReviewerProofError> {
+            Ok(Some(ReviewerKeyBinding {
+                public_key: self.0, not_before: 100, not_after: 300,
+                revoked: false, credential_revoked: false, resolved_at: now,
+            }))
+        }
+    }
+
+    struct TestDesignationKey;
+    impl crate::ReviewerDesignationKeyResolver for TestDesignationKey {
+        fn validate_reviewer_key_binding(
+            &self, _: &str, _: &str, _: u64,
+        ) -> Result<(), G05Error> { Ok(()) }
+    }
+
+    fn signed_cross_authority_proof(
+        key: &SigningKey,
+        record: &MemoryRecord,
+        receipt: &DurableApprovalReceipt,
+        proof_id: &str,
+    ) -> SignedReviewerProof {
+        let resource = format!(
+            "g05:durable-approval:{}:{}:{}:v{}:{}",
+            record.candidate.tenant_ref, record.candidate.subject_ref,
+            record.candidate.memory_id, record.candidate.record_version,
+            record.candidate.content_sha256
+        );
+        let payload = ReviewerProofPayload {
+            proof_id: proof_id.into(),
+            issuer: "issuer:test".into(),
+            subject: "reviewer:1".into(),
+            credential_id: "credential:1".into(),
+            reviewer_id: receipt.reviewer_ref.clone(),
+            designation_id: "designation:cross".into(),
+            designation_version: 1,
+            key_id: "key:cross".into(),
+            approval_id: receipt.approval_ref.clone(),
+            tenant_id: record.candidate.tenant_ref.clone(),
+            organization_id: record.candidate.subject_ref.clone(),
+            memory_id: record.candidate.memory_id.clone(),
+            record_version: record.candidate.record_version,
+            content_sha256: record.candidate.content_sha256.clone(),
+            purpose: "ORGANIZATIONAL_CONTEXT".into(),
+            classification: "CONFIDENTIAL".into(),
+            capability: "g05.memory.durable.approve".into(),
+            resource,
+            policy_version: crate::CONTRACT_VERSION.into(),
+            issued_at: receipt.issued_at,
+            expires_at: receipt.expires_at,
+        };
+        let signature = key.sign(&payload.signing_bytes().unwrap()).to_bytes().to_vec();
+        SignedReviewerProof::from_signature(payload, signature)
+    }
+
+    fn cross_authority_fixture(
+        record: &MemoryRecord,
+        receipt: &DurableApprovalReceipt,
+    ) -> (
+        SigningKey,
+        crate::KernelG01ReviewerProofAdapter<TestReviewerBindings, TestDesignationKey>,
+        VerifiedPrincipal,
+        SignedReviewerProof,
+    ) {
+        let key = SigningKey::from_bytes(&[117u8; 32]);
+        let store = Arc::new(SqliteSecurityStore::open_in_memory().unwrap());
+        let verifier = ReviewerProofVerifier::new(
+            TestReviewerBindings(key.verifying_key().to_bytes()), store,
+        );
+        let adapter = crate::KernelG01ReviewerProofAdapter::new(verifier, TestDesignationKey);
+        let principal = VerifiedPrincipal::from_verified_credential(
+            "reviewer:1".into(), "issuer:test".into(), "credential:1".into(),
+        );
+        let proof = signed_cross_authority_proof(&key, record, receipt, &receipt.proof_ref);
+        (key, adapter, principal, proof)
+    }
+
     fn record_fixture(tenant: &str, organization: &str, memory: &str, digest: &str) -> MemoryRecord {
         MemoryRecord {
             candidate: crate::MemoryCandidate {
@@ -1175,6 +1263,74 @@ mod tests {
         assert_eq!(
             crate::GovernancePort::verify_durable_approval(&adapter, &receipt, &proof, &record, 150),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn g01_consumption_recovers_after_interruption_before_g05_consumption() {
+        let registry = SqliteG05AuthorityRegistry::open_in_memory().unwrap();
+        let record = record_fixture("tenant:cross", "org:cross", "memory:cross", &"a".repeat(64));
+        let receipt = receipt_fixture(&record, "approval:cross", "proof:cross");
+        let (_key, g01, principal, signed) = cross_authority_fixture(&record, &receipt);
+        let g05 = RegistryDesignatedReviewerAuthority::new(
+            registry.clone(), KernelG01ReviewerProofAuthority,
+        );
+
+        let verified = g01.verify_signed_approval(&signed, &principal, &receipt, &record, 150).unwrap();
+        assert_eq!(
+            g05.verify_designated_reviewer(&receipt, &verified, &record, "org:cross", 150),
+            Err(G05Error::ReviewerNotAuthorized),
+        );
+
+        registry.connection.lock().unwrap().execute(
+            "INSERT INTO g05_reviewer_designations VALUES
+             ('designation:cross','tenant:cross','org:cross','reviewer:1','key:cross',
+              'governor:cross',1,100,300,100,NULL)", [],
+        ).unwrap();
+        let verified = g01.verify_signed_approval(&signed, &principal, &receipt, &record, 151).unwrap();
+        assert_eq!(
+            g05.verify_designated_reviewer(&receipt, &verified, &record, "org:cross", 151),
+            Ok(()),
+        );
+    }
+
+    #[test]
+    fn g05_consumption_recovers_after_interruption_and_rejects_cross_authority_replay() {
+        let registry = SqliteG05AuthorityRegistry::open_in_memory().unwrap();
+        registry.connection.lock().unwrap().execute(
+            "INSERT INTO g05_reviewer_designations VALUES
+             ('designation:cross','tenant:cross','org:cross','reviewer:1','key:cross',
+              'governor:cross',1,100,300,100,NULL)", [],
+        ).unwrap();
+        let record = record_fixture("tenant:cross", "org:cross", "memory:cross", &"b".repeat(64));
+        let receipt = receipt_fixture(&record, "approval:cross", "proof:cross");
+        let (key, g01, principal, signed) = cross_authority_fixture(&record, &receipt);
+        let g05 = RegistryDesignatedReviewerAuthority::new(
+            registry.clone(), KernelG01ReviewerProofAuthority,
+        );
+
+        let verified = g01.verify_signed_approval(&signed, &principal, &receipt, &record, 150).unwrap();
+        assert_eq!(
+            g05.verify_designated_reviewer(&receipt, &verified, &record, "org:cross", 150),
+            Ok(()),
+        );
+
+        let verified = g01.verify_signed_approval(&signed, &principal, &receipt, &record, 151).unwrap();
+        assert_eq!(
+            g05.verify_designated_reviewer(&receipt, &verified, &record, "org:cross", 151),
+            Ok(()),
+        );
+
+        let replay_receipt = receipt_fixture(&record, "approval:cross", "proof:replay");
+        let replay_signed = signed_cross_authority_proof(&key, &record, &replay_receipt, "proof:replay");
+        let replay_verified = g01.verify_signed_approval(
+            &replay_signed, &principal, &replay_receipt, &record, 152,
+        ).unwrap();
+        assert_eq!(
+            g05.verify_designated_reviewer(
+                &replay_receipt, &replay_verified, &record, "org:cross", 152,
+            ),
+            Err(G05Error::ApprovalReplay),
         );
     }
 
