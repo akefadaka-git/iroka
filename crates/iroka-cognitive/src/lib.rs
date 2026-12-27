@@ -5,6 +5,7 @@
 //! Network transports are supplied by deployment adapters implementing ModelProvider.
 
 pub mod brain;
+pub mod memory_boundary;
 pub mod consent;
 pub mod consent_ledger;
 pub mod http;
