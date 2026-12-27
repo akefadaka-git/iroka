@@ -18,9 +18,9 @@ use crate::memory_boundary::{
 
 pub const CIPHER_FORMAT_VERSION: u32 = 1;
 pub const CIPHER_ALGORITHM: &str = "AES-256-GCM-SIV-RFC8452";
-const KEY_BYTES: usize = 32;
-const NONCE_BYTES: usize = 12;
-const TAG_BYTES: usize = 16;
+pub(crate) const KEY_BYTES: usize = 32;
+pub(crate) const NONCE_BYTES: usize = 12;
+pub(crate) const TAG_BYTES: usize = 16;
 const MAX_PLAINTEXT_BYTES: usize = 32_768;
 
 /// Server-side envelope-key authority. Each call to create must generate an
