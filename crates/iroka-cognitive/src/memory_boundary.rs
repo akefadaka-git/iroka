@@ -12,9 +12,10 @@
 //! grant. No implementation in this module creates authority or stores data.
 
 use iroka_kernel::{MemoryLifecycleAuditSink, MemoryLifecycleEvent, VerifiedPrincipal};
+use serde::{Deserialize, Serialize};
 
 /// Contract-level memory class from IROKA-G05-MEM-001.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MemoryClass {
     Working,
     Episodic,
@@ -22,7 +23,7 @@ pub enum MemoryClass {
 }
 
 /// Information classification; this is a handling constraint, not an access grant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Classification {
     Public,
     Internal,
@@ -31,7 +32,7 @@ pub enum Classification {
 }
 
 /// Purpose vocabulary defined by the Owner-approved G05 contract.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Purpose {
     TaskContinuity,
     UserPreference,
@@ -236,7 +237,7 @@ pub trait G05DesignatedReviewerAuthority: Send + Sync {
 /// Versioned encrypted payload. Ciphertext is the only content representation
 /// permitted in persistent storage; plaintext must never be logged or serialized
 /// into audit events.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EncryptedPayload {
     pub format_version: u32,
     pub algorithm: String,
@@ -248,7 +249,7 @@ pub struct EncryptedPayload {
 
 /// Authenticated associated data must bind ciphertext to its complete scope and
 /// record version. Concrete canonical encoding is part of the crypto review.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryAssociatedData {
     pub memory_id: String,
     pub tenant_ref: String,
@@ -301,7 +302,7 @@ pub trait MemoryKeyLifecycleAuthority: Send + Sync {
 /// Governed G05 record lifecycle. Only the authorized state machine may
 /// change these values; callers cannot activate durable records by choosing a
 /// state in request data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MemoryLifecycleState {
     Proposed,
     PendingReview,
@@ -316,7 +317,7 @@ pub enum MemoryLifecycleState {
 
 /// Metadata persisted beside ciphertext. No plaintext or content excerpt is
 /// permitted in this structure.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryRecordMetadata {
     pub memory_id: String,
     pub tenant_ref: String,
@@ -336,7 +337,7 @@ pub struct MemoryRecordMetadata {
 }
 
 /// Derivative deletion work item persisted by the repository outbox.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeletionWorkKind {
     Derivative,
     RecordKey,
@@ -344,7 +345,7 @@ pub enum DeletionWorkKind {
 
 /// Durable, idempotent deletion work item. Record-key destruction is a
 /// first-class work item and must complete before ciphertext is purged.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingDerivativeDeletion {
     pub deletion_id: String,
     pub memory_id: String,
