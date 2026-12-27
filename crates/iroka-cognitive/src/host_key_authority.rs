@@ -163,7 +163,7 @@ impl SystemdCredentialKeyAuthority {
     }
 
     #[cfg(test)]
-    fn for_test(keys: BTreeMap<String, [u8; KEY_BYTES]>, current: &str) -> Self {
+    pub(crate) fn for_test(keys: BTreeMap<String, [u8; KEY_BYTES]>, current: &str) -> Self {
         let keys = keys.into_iter().map(|(id, key)| (id, Zeroizing::new(key))).collect();
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE g05_record_key_revocations (

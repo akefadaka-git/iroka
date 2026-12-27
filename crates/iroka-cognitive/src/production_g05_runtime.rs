@@ -652,3 +652,315 @@ mod durable_receipt_digest_tests {
         assert_ne!(digest, durable_activation_receipt_digest(&changed_designation).unwrap());
     }
 }
+
+
+#[cfg(test)]
+mod production_runtime_orchestration_tests {
+    use super::*;
+    use crate::memory_boundary::{
+        AuthorizationRequest, BoundaryError, Classification, DurableApprovalReceipt,
+        EncryptedMemoryRepository, G02MemoryAuthorization, G05DesignatedReviewerAuthority,
+        G05EpisodicConsentAuthority, EpisodicConsentRef, MemoryClass, MemoryLifecycleState,
+        MemoryRecordMetadata, Operation, Purpose, ResolvedTenantContext, TenantAuthority,
+    };
+    use crate::host_key_authority::SystemdCredentialKeyAuthority;
+    use iroka_kernel::{
+        MemoryAuditError, MemoryLifecycleAuditSink, MemoryLifecycleEvent,
+        ReviewerProofPayload, SignedReviewerProof, VerifiedPrincipal,
+    };
+    use std::{
+        collections::BTreeMap,
+        sync::{atomic::{AtomicUsize, Ordering}, Mutex},
+    };
+
+    const TENANT: &str = "tenant:orchestration";
+    const ORGANIZATION: &str = "organization:orchestration";
+    const APPLICATION: &str = "application:iroka";
+    const MEMORY: &str = "memory:orchestration";
+    const REVIEWER: &str = "principal:reviewer";
+    const NOW: u64 = 120;
+
+    struct TestTenantContext;
+    impl ResolvedTenantContext for TestTenantContext {
+        fn tenant_ref(&self) -> &str { TENANT }
+        fn application_ref(&self) -> &str { APPLICATION }
+        fn organization_ref(&self) -> Option<&str> { Some(ORGANIZATION) }
+    }
+
+    struct TestTenantAuthority;
+    impl TenantAuthority for TestTenantAuthority {
+        type Context = TestTenantContext;
+        fn resolve(
+            &self, _principal: &VerifiedPrincipal, tenant_selector: Option<&str>,
+            application_ref: &str,
+        ) -> Result<Self::Context, BoundaryError> {
+            if tenant_selector != Some(TENANT) || application_ref != APPLICATION {
+                return Err(BoundaryError::TenantScopeMismatch);
+            }
+            Ok(TestTenantContext)
+        }
+    }
+
+    #[derive(Default)]
+    struct TestG02 {
+        authorizations: AtomicUsize,
+        organization_checks: AtomicUsize,
+    }
+    impl G02MemoryAuthorization for TestG02 {
+        fn authorize(
+            &self, principal: &VerifiedPrincipal, tenant: &dyn ResolvedTenantContext,
+            request: &AuthorizationRequest, _now: u64,
+        ) -> Result<(), BoundaryError> {
+            if principal.subject() != REVIEWER || tenant.tenant_ref() != TENANT
+                || request.operation != Operation::ActivateDurable {
+                return Err(BoundaryError::AuthorizationDenied);
+            }
+            self.authorizations.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn authorize_organization_scope(
+            &self, principal: &VerifiedPrincipal, _tenant: &dyn ResolvedTenantContext,
+            organization_ref: &str, _request: &AuthorizationRequest, _now: u64,
+        ) -> Result<(), BoundaryError> {
+            if principal.subject() != REVIEWER || organization_ref != ORGANIZATION {
+                return Err(BoundaryError::ReviewerNotAuthorized);
+            }
+            self.organization_checks.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    struct TestConsent;
+    impl G05EpisodicConsentAuthority for TestConsent {
+        fn verify_active_opt_in(
+            &self, _consent: &EpisodicConsentRef, _tenant_ref: &str,
+            _subject_ref: &str, _purpose: Purpose, _now: u64,
+        ) -> Result<(), BoundaryError> { Err(BoundaryError::ConsentRequired) }
+        fn grant_opt_in(
+            &self, _principal: &VerifiedPrincipal, _tenant: &dyn ResolvedTenantContext,
+            _purpose: Purpose, _expires_at: u64, _now: u64,
+        ) -> Result<EpisodicConsentRef, BoundaryError> { Err(BoundaryError::UnsupportedOperation) }
+        fn withdraw_opt_in(
+            &self, _principal: &VerifiedPrincipal, _tenant: &dyn ResolvedTenantContext,
+            _consent: &EpisodicConsentRef, _now: u64,
+        ) -> Result<(), BoundaryError> { Err(BoundaryError::UnsupportedOperation) }
+    }
+
+    #[derive(Default)]
+    struct TestReviewerAuthority { consumes: AtomicUsize }
+    impl G05DesignatedReviewerAuthority for TestReviewerAuthority {
+        fn verify_and_consume(
+            &self, receipt: &DurableApprovalReceipt, reviewer: &VerifiedPrincipal,
+            tenant: &dyn ResolvedTenantContext, record: &iroka_g05_memory::MemoryRecord,
+            _now: u64,
+        ) -> Result<(), BoundaryError> {
+            let signed: SignedReviewerProof = serde_json::from_slice(&receipt.proof)
+                .map_err(|_| BoundaryError::ReviewerNotAuthorized)?;
+            if reviewer.subject() != REVIEWER || tenant.tenant_ref() != TENANT
+                || receipt.reviewer_ref != REVIEWER || receipt.memory_id != MEMORY
+                || record.candidate.memory_id != MEMORY
+                || record.candidate.record_version != receipt.record_version
+                || record.lifecycle_state != iroka_g05_memory::LifecycleState::PendingReview
+                || signed.payload.proof_id != "proof:orchestration" {
+                return Err(BoundaryError::ReviewerNotAuthorized);
+            }
+            self.consumes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct TestAuditSink { events: Mutex<Vec<MemoryLifecycleEvent>> }
+    impl MemoryLifecycleAuditSink for TestAuditSink {
+        fn append_memory_event(&self, event: &MemoryLifecycleEvent) -> Result<(), MemoryAuditError> {
+            self.events.lock().map_err(|_| MemoryAuditError::Unavailable)?.push(event.clone());
+            Ok(())
+        }
+    }
+
+    struct TestDerivativeDeletion;
+    impl crate::memory_boundary::MemoryDerivativeDeletionAuthority for TestDerivativeDeletion {
+        fn delete_derivative(
+            &self, _target: &str, _artifact_ref: &str, _idempotency_key: &str,
+        ) -> Result<(), BoundaryError> { Ok(()) }
+    }
+
+    type TestRuntime = ProductionG05Runtime<
+        TestTenantAuthority, TestG02, TestConsent, TestReviewerAuthority,
+        TestAuditSink, TestDerivativeDeletion,
+    >;
+
+    fn runtime() -> TestRuntime {
+        let keys = BTreeMap::from([("test-kek".to_owned(), [0x5a; 32])]);
+        let key_authority = SystemdCredentialKeyAuthority::for_test(keys, "test-kek");
+        ProductionG05Runtime {
+            tenant_authority: TestTenantAuthority,
+            g02: TestG02::default(),
+            episodic_consent: TestConsent,
+            reviewers: TestReviewerAuthority::default(),
+            repository: SqliteEncryptedMemoryRepository::open_in_memory().unwrap(),
+            cipher: Aes256GcmSivMemoryCipher::new(key_authority),
+            audit_sink: TestAuditSink::default(),
+            derivative_deletion: TestDerivativeDeletion,
+        }
+    }
+
+    fn principal() -> VerifiedPrincipal {
+        VerifiedPrincipal::test_support_from_verified_credential(
+            REVIEWER, "issuer:orchestration", "credential:reviewer",
+        )
+    }
+
+    fn request() -> AuthorizationRequest {
+        AuthorizationRequest {
+            operation: Operation::ActivateDurable,
+            subject_ref: ORGANIZATION.to_owned(),
+            tenant_ref: TENANT.to_owned(),
+            application_ref: APPLICATION.to_owned(),
+            purpose: Purpose::OrganizationalContext,
+            classification: Classification::Confidential,
+            memory_id: Some(MEMORY.to_owned()),
+            recipient_refs: Vec::new(),
+            correlation_ref: "trace:orchestration".to_owned(),
+        }
+    }
+
+    fn insert_pending_record(runtime: &TestRuntime) -> String {
+        use iroka_g05_memory::{
+            LifecycleState, MemoryCandidate, MemoryRecord, Provenance, ProvenanceKind,
+            CONTRACT_VERSION, RECORD_SCHEMA_ID,
+        };
+        let content = "orchestration fixture: reviewed durable memory";
+        let content_sha256 = iroka_g05_memory::sha256_hex(content.as_bytes());
+        let provenance = Provenance {
+            kind: ProvenanceKind::UserExplicit,
+            source_refs: vec!["source:orchestration".into()],
+            source_revision_refs: vec!["revision:1".into()],
+            derived_from: Vec::new(),
+            recorded_by_ref: "principal:author".into(),
+            recorded_at: 100,
+        };
+        let provenance_bytes = serde_jcs::to_vec(&provenance).unwrap();
+        let candidate = MemoryCandidate {
+            schema_id: RECORD_SCHEMA_ID.into(),
+            contract_version: CONTRACT_VERSION.into(),
+            memory_id: MEMORY.into(),
+            tenant_ref: TENANT.into(),
+            subject_ref: ORGANIZATION.into(),
+            actor_ref: "principal:author".into(),
+            memory_class: iroka_g05_memory::MemoryClass::Durable,
+            content: content.into(),
+            content_sha256: content_sha256.clone(),
+            purpose: iroka_g05_memory::Purpose::OrganizationalContext,
+            classification: iroka_g05_memory::Classification::Confidential,
+            provenance,
+            confidence_milli: Some(950),
+            created_at: 100,
+            expires_at: None,
+            retention_policy_ref: "retention:durable-v1".into(),
+            episodic_opt_in_ref: None,
+            record_version: 1,
+        };
+        let record = MemoryRecord {
+            candidate, lifecycle_state: LifecycleState::PendingReview,
+            approval_ref: None, approved_by_ref: None, approved_at: None, updated_at: 100,
+        };
+        let metadata = MemoryRecordMetadata {
+            memory_id: MEMORY.into(), tenant_ref: TENANT.into(),
+            subject_ref: ORGANIZATION.into(), application_ref: APPLICATION.into(),
+            memory_class: MemoryClass::Durable, purpose: Purpose::OrganizationalContext,
+            classification: Classification::Confidential,
+            lifecycle_state: MemoryLifecycleState::PendingReview,
+            content_sha256: content_sha256.clone(),
+            provenance_sha256: encode_hex(&Sha256::digest(&provenance_bytes)),
+            record_version: 1, expires_at: None,
+            retention_policy_ref: "retention:durable-v1".into(),
+            approval_ref: None, episodic_consent_ref: None,
+        };
+        let payload = crate::canonical_g05_record::seal_canonical_record(
+            &runtime.cipher, &metadata, &record,
+        ).unwrap();
+        let created = MemoryLifecycleEvent::new(
+            "g05:created:orchestration", "memory.created", MEMORY, TENANT,
+            "principal:author", "ORGANIZATIONAL_CONTEXT", 1, "accepted",
+            "trace:orchestration", 100,
+        );
+        runtime.repository.insert_with_audit_outbox(&metadata, &payload, &created).unwrap();
+        content_sha256
+    }
+
+    fn receipt(content_sha256: &str, reviewer: &VerifiedPrincipal) -> DurableApprovalReceipt {
+        let payload = ReviewerProofPayload {
+            proof_id: "proof:orchestration".into(),
+            issuer: reviewer.issuer().into(), subject: reviewer.subject().into(),
+            credential_id: reviewer.credential_id().into(), reviewer_id: REVIEWER.into(),
+            designation_id: "designation:orchestration".into(), designation_version: 7,
+            key_id: "reviewer-key:orchestration".into(),
+            approval_id: "approval:orchestration".into(), tenant_id: TENANT.into(),
+            organization_id: ORGANIZATION.into(), memory_id: MEMORY.into(),
+            record_version: 1, content_sha256: content_sha256.into(),
+            purpose: "ORGANIZATIONAL_CONTEXT".into(), classification: "CONFIDENTIAL".into(),
+            capability: "g05.memory.activate_durable".into(), resource: MEMORY.into(),
+            policy_version: iroka_g05_memory::CONTRACT_VERSION.into(),
+            issued_at: 110, expires_at: 180,
+        };
+        let signed = SignedReviewerProof::from_signature(payload, vec![0; 64]);
+        DurableApprovalReceipt {
+            approval_ref: "approval:orchestration".into(),
+            designation_ref: "designation:orchestration".into(), designation_version: 7,
+            memory_id: MEMORY.into(), tenant_ref: TENANT.into(),
+            organization_ref: ORGANIZATION.into(), subject_ref: ORGANIZATION.into(),
+            record_version: 1, content_sha256: content_sha256.into(),
+            purpose: Purpose::OrganizationalContext, classification: Classification::Confidential,
+            reviewer_ref: REVIEWER.into(), policy_version: iroka_g05_memory::CONTRACT_VERSION.into(),
+            issued_at: 110, expires_at: 180, proof: serde_json::to_vec(&signed).unwrap(),
+        }
+    }
+
+    #[test]
+    fn production_runtime_composes_authorization_record_reconstruction_authority_and_atomic_activation() {
+        let runtime = runtime();
+        let content_sha256 = insert_pending_record(&runtime);
+        let reviewer = principal();
+        let request = request();
+        let receipt = receipt(&content_sha256, &reviewer);
+
+        runtime.verify_durable_approval(&request, &receipt, &reviewer, NOW).unwrap();
+
+        let metadata = runtime.repository.read_metadata(TENANT, ORGANIZATION, MEMORY)
+            .unwrap().unwrap();
+        assert_eq!(metadata.lifecycle_state, MemoryLifecycleState::Active);
+        assert_eq!(metadata.record_version, 2);
+        assert_eq!(metadata.approval_ref.as_deref(), Some("approval:orchestration"));
+        let payload = runtime.repository.read_payload(TENANT, ORGANIZATION, MEMORY, 2).unwrap();
+        let activated = crate::canonical_g05_record::open_canonical_record(
+            &runtime.cipher, &metadata, &payload,
+        ).unwrap();
+        assert_eq!(activated.lifecycle_state, iroka_g05_memory::LifecycleState::Active);
+        assert_eq!(activated.approved_by_ref.as_deref(), Some(REVIEWER));
+        assert_eq!(activated.approved_at, Some(NOW));
+        assert_eq!(activated.candidate.record_version, 2);
+
+        assert_eq!(runtime.reviewers.consumes.load(Ordering::SeqCst), 1);
+        assert_eq!(runtime.g02.authorizations.load(Ordering::SeqCst), 1);
+        assert_eq!(runtime.g02.organization_checks.load(Ordering::SeqCst), 1);
+        assert_eq!(runtime.drain_audit_outbox(10).unwrap(), 2);
+        let events = runtime.audit_sink.events.lock().unwrap();
+        assert_eq!(events.iter().filter(|event| event.event_type == "memory.durable.activated").count(), 1);
+        assert_eq!(events.iter().find(|event| event.event_type == "memory.durable.activated").unwrap().record_version, 2);
+        drop(events);
+
+        runtime.verify_durable_approval(&request, &receipt, &reviewer, NOW + 1).unwrap();
+        assert_eq!(runtime.reviewers.consumes.load(Ordering::SeqCst), 1);
+        assert_eq!(runtime.g02.authorizations.load(Ordering::SeqCst), 2);
+        assert_eq!(runtime.drain_audit_outbox(10).unwrap(), 0);
+
+        let mut replay = receipt.clone();
+        replay.proof.push(b' ');
+        assert_eq!(
+            runtime.verify_durable_approval(&request, &replay, &reviewer, NOW + 1),
+            Err(BoundaryError::IntegrityFailure),
+        );
+        assert_eq!(runtime.reviewers.consumes.load(Ordering::SeqCst), 1);
+    }
+}
