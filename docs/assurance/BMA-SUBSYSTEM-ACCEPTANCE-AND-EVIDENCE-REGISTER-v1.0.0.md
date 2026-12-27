@@ -152,3 +152,25 @@ A subsystem is accepted only when all mandatory tests for its current scope pass
 - Immediate disposition: record this candidate as a formatting-gate failure; apply rustfmt-only correction on the same PR branch, then run the normal push-triggered exact-SHA workflow and inspect every downstream gate before accepting BMA-G03-02. Do not start another implementation slice before that revalidation is complete.
 - Scope: BMA-2 remains PARTIAL. GovernancePending remains a non-authorizing handoff marker; Kernel/G02 authority, G05 memory controls, G11 independent assurance and G09 effect-boundary authorization remain separate. External-provider execution remains disabled.
 - No merge, release, deployment, production migration, role change or provider activation was performed.
+
+
+
+## Exact-SHA validation result — rustfmt correction candidate
+
+- Candidate SHA: `ad3b7f1ee3b8c8fcd1920a77737c73fc01f73585` (exact 40-character checkout).
+- Branch: `feat/iroka-cognitive-runtime`; PR #150; workflow checked out this exact SHA and verified it was the selected branch head at execution time.
+- Workflow: [#52070202630](https://github.com/akefadaka-git/iroka/actions/runs/52070202630), job `161003045437`.
+- Trigger: native `push` event; no manual dispatch.
+- Terminal result: **FAILURE** at formatting gate.
+- Exact checkout: PASS — checkout ref, checked-out HEAD and requested SHA equal `ad3b7f1ee3b8c8fcd1920a77737c73fc01f73585`.
+- Selected-branch ancestry: PASS — workflow confirmed the candidate is an ancestor of `feat/iroka-cognitive-runtime`; current branch head at execution was the same SHA.
+- PostgreSQL 16 service startup/health: PASS — service became healthy and accepted connections.
+- Stable Rust toolchain installation: PASS — rustc 1.101.0, cargo 1.101.0.
+- Formatting: FAIL — `cargo fmt --all -- --check` reports one remaining rustfmt diff in `crates/iroka-cognitive/src/brain.rs` around line 101: rustfmt removes the trailing comma after the braced match arm returning `None` for GovernancePending/Cancelled/Failed/DeadlineExceeded.
+- Compilation, production feature-set check excluding development bypasses, complete unit/contract suite, production API construction barriers, OpenAPI 3.1 validation and Clippy: SKIPPED because formatting failed first. These checks are not validated on this SHA; no test counts are available.
+- PostgreSQL log interpretation: isolated PostgreSQL 16 initialized and became healthy. No database-backed tests ran because the formatting gate stopped the job. Service initialization is not database security acceptance.
+- Full job log inspection: completed. The log contains no subsequent compiler, test, API, OpenAPI or Clippy execution after the formatting failure; remaining lines are job cleanup and PostgreSQL initialization/stop logs.
+- Comparison with prior BMA-2 candidate: this SHA corrected the previously reported formatting differences, but one trailing comma remained. The previous candidate's four-diff report and this candidate's single-diff report are both retained as separate historical records.
+- Immediate disposition: apply the one-character rustfmt correction on this same PR branch, then await and inspect a fresh push-triggered exact-SHA workflow before accepting BMA-G03-02 or starting another implementation slice.
+- Scope/security: BMA-2 remains PARTIAL. No compilation or runtime behavior is established by this run. GovernancePending remains a non-authorizing handoff marker; Kernel/G02 authority, G05 memory controls, G11 independent assurance and G09 effect-boundary authorization remain separate. External-provider execution remains disabled.
+- No merge, release, deployment, production migration, role change or provider activation was performed.
