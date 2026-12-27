@@ -177,9 +177,9 @@ impl<'a, S: AuditSink + Sync> KernelG05AuthorizationAdapter<'a, S> {
         })
     }
 
-    fn kernel_tenant<'b>(
-        tenant: &'b dyn ResolvedTenantContext,
-    ) -> Result<&'b TenantContext, BoundaryError> {
+    fn kernel_tenant(
+        tenant: &dyn ResolvedTenantContext,
+    ) -> Result<&TenantContext, BoundaryError> {
         tenant.kernel_tenant_context().ok_or(BoundaryError::TenantAuthorityUnavailable)
     }
 }
