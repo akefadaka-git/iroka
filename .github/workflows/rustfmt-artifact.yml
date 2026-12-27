@@ -7,7 +7,7 @@ on:
       - ".github/workflows/rustfmt-artifact.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: rustfmt-artifact-${{ github.ref }}
@@ -22,6 +22,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Install stable Rust formatter
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt
@@ -32,14 +33,10 @@ jobs:
         run: cargo fmt --all
       - name: Verify formatter output
         run: cargo fmt --all -- --check
-      - name: Commit formatting-only repair
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add crates/iroka-cognitive/src/memory.rs
-          if git diff --cached --quiet; then
-            echo "No formatting changes to commit."
-          else
-            git commit -m "style: format G05 memory prototype"
-            git push origin HEAD:refs/heads/feat/iroka-cognitive-runtime
-          fi
+      - name: Upload formatted memory module
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iroka-g05-memory-rustfmt
+          path: crates/iroka-cognitive/src/memory.rs
+          if-no-files-found: error
+          retention-days: 3
