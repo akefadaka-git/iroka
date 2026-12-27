@@ -293,10 +293,35 @@ where
         if request.operation != Operation::ActivateDurable {
             return Err(BoundaryError::UnsupportedOperation);
         }
-        let tenant = self.authorize_and_resolve(reviewer, request, now)?;
+        if request.subject_ref.trim().is_empty()
+            || request.tenant_ref.trim().is_empty()
+            || request.application_ref.trim().is_empty()
+            || request.correlation_ref.trim().is_empty()
+        {
+            return Err(BoundaryError::TenantScopeMismatch);
+        }
+        let tenant = self.tenant_authority.resolve(
+            reviewer,
+            Some(&request.tenant_ref),
+            &request.application_ref,
+        )?;
+        if tenant.tenant_ref() != request.tenant_ref
+            || tenant.application_ref() != request.application_ref
+        {
+            return Err(BoundaryError::TenantScopeMismatch);
+        }
+        self.g02.authorize(reviewer, &tenant, request, now)?;
+        self.g02.authorize_organization_scope(
+            reviewer,
+            &tenant,
+            &request.subject_ref,
+            request,
+            now,
+        )?;
         if receipt.tenant_ref != tenant.tenant_ref()
             || receipt.reviewer_ref != reviewer.subject()
-            || receipt.organization_ref != tenant.organization_ref().unwrap_or_default()
+            || receipt.organization_ref != request.subject_ref
+            || receipt.subject_ref != request.subject_ref
         {
             return Err(BoundaryError::ReviewerNotAuthorized);
         }
