@@ -438,6 +438,9 @@ impl SqliteG05MemoryService {
 
     /// Register a derivative (cache, summary, local index document, or external
     /// artifact reference). It is always subordinate to one source memory.
+    // This is a security-boundary API: each positional value is a distinct
+    // scope, target, artifact, digest, or time binding and is validated below.
+    #[allow(clippy::too_many_arguments)]
     pub fn register_derivative(
         &self,
         scope: &MemoryScope,
