@@ -99,15 +99,17 @@ impl TaskStage {
             Self::Reasoned => Some(Self::Predicted),
             Self::Predicted => Some(Self::Planned),
             Self::Planned => Some(Self::GovernancePending),
-            Self::GovernancePending
-            | Self::Cancelled
-            | Self::Failed
-            | Self::DeadlineExceeded => None,
+            Self::GovernancePending | Self::Cancelled | Self::Failed | Self::DeadlineExceeded => {
+                None
+            },
         }
     }
 
     pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Cancelled | Self::Failed | Self::DeadlineExceeded)
+        matches!(
+            self,
+            Self::Cancelled | Self::Failed | Self::DeadlineExceeded
+        )
     }
 }
 
@@ -221,7 +223,9 @@ impl CognitiveTask {
         let last = self
             .transitions
             .last()
-            .map_or(self.started_at_unix, |transition| transition.occurred_at_unix);
+            .map_or(self.started_at_unix, |transition| {
+                transition.occurred_at_unix
+            });
         if now_unix < last {
             return Err(TaskError::NonMonotonicTime);
         }
@@ -244,7 +248,5 @@ impl CognitiveTask {
 }
 
 fn valid_text(value: &str, max_bytes: usize) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= max_bytes
-        && !value.chars().any(char::is_control)
+    !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
 }
