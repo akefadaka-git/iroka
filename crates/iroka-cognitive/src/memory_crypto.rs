@@ -250,7 +250,7 @@ mod tests {
             let cipher = Aes256GcmSiv::new_from_slice(&TEST_KEK)
                 .map_err(|_| BoundaryError::CipherUnavailable)?;
             let nonce = random_nonce()?;
-            let mut wrap_aad = b"IROKA-G05-TEST-DEK-WRAP\\0".to_vec();
+            let mut wrap_aad = b"IROKA-G05-TEST-DEK-WRAP\0".to_vec();
             wrap_aad.extend_from_slice(&(key_id.len() as u32).to_be_bytes());
             wrap_aad.extend_from_slice(key_id.as_bytes());
             wrap_aad.extend_from_slice(aad);
@@ -290,7 +290,7 @@ mod tests {
             }
             let cipher = Aes256GcmSiv::new_from_slice(&TEST_KEK)
                 .map_err(|_| BoundaryError::CipherUnavailable)?;
-            let mut wrap_aad = b"IROKA-G05-TEST-DEK-WRAP\\0".to_vec();
+            let mut wrap_aad = b"IROKA-G05-TEST-DEK-WRAP\0".to_vec();
             wrap_aad.extend_from_slice(&(key_id.len() as u32).to_be_bytes());
             wrap_aad.extend_from_slice(key_id.as_bytes());
             wrap_aad.extend_from_slice(key_associated_data);
@@ -342,6 +342,25 @@ mod tests {
             schema_version: 1,
             record_version: 7,
         }
+    }
+
+    #[test]
+    fn matches_rfc_8452_aes_256_gcm_siv_known_answer_vector() {
+        // RFC 8452, Appendix C.2: AES-256, 8-byte plaintext, no AAD.
+        let mut key = [0_u8; KEY_BYTES];
+        key[0] = 1;
+        let nonce = [3_u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let plaintext = [1_u8, 0, 0, 0, 0, 0, 0, 0];
+        let expected = [
+            0xc2, 0xef, 0x32, 0x8e, 0x5c, 0x71, 0xc8, 0x3b,
+            0x84, 0x31, 0x22, 0x13, 0x0f, 0x73, 0x64, 0xb7,
+            0x61, 0xe0, 0xb9, 0x74, 0x27, 0xe3, 0xdf, 0x28,
+        ];
+        let cipher = Aes256GcmSiv::new_from_slice(&key).unwrap();
+        let actual = cipher
+            .encrypt(Nonce::from_slice(&nonce), plaintext.as_ref())
+            .unwrap();
+        assert_eq!(actual.as_slice(), expected);
     }
 
     #[test]
