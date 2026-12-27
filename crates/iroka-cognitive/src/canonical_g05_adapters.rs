@@ -256,7 +256,7 @@ impl<C: CanonicalConsentAuthority> G05EpisodicConsentAuthority for CanonicalG05C
                 map_purpose(purpose),
                 now,
             )
-            .map_err(|_| BoundaryError::ConsentRequired)
+            .map_err(map_consent_error)
     }
 
     fn grant_opt_in(
@@ -305,6 +305,15 @@ fn canonical_request_for_subject(
         recipient_refs: request.recipient_refs.clone(),
         correlation_ref: request.correlation_ref.clone(),
     })
+}
+
+fn map_consent_error(error: iroka_g05_memory::G05Error) -> BoundaryError {
+    match error {
+        iroka_g05_memory::G05Error::AuthorityUnavailable => BoundaryError::ConsentUnavailable,
+        iroka_g05_memory::G05Error::ConsentScopeMismatch
+        | iroka_g05_memory::G05Error::EpisodicOptInRequired => BoundaryError::ConsentRequired,
+        _ => BoundaryError::ConsentUnavailable,
+    }
 }
 
 fn map_operation(value: Operation) -> CanonicalOperation {
@@ -374,6 +383,31 @@ mod tests {
         }
         assert_eq!(map_purpose(Purpose::OrganizationalContext), CanonicalPurpose::OrganizationalContext);
         assert_eq!(map_classification(Classification::Restricted), CanonicalClassification::Restricted);
+    }
+
+    #[test]
+    fn canonical_sqlite_registry_is_used_and_authority_outage_is_not_reported_as_user_consent_denial() {
+        let registry = iroka_g05_memory::SqliteG05AuthorityRegistry::open_in_memory()
+            .expect("canonical G05 registry");
+        let adapter = CanonicalG05ConsentAdapter::new(registry);
+        assert_eq!(
+            adapter.verify_active_opt_in(
+                &EpisodicConsentRef("consent:absent".into()),
+                "tenant:1",
+                "principal:1",
+                Purpose::TaskContinuity,
+                100,
+            ),
+            Err(BoundaryError::ConsentRequired)
+        );
+        assert_eq!(
+            map_consent_error(iroka_g05_memory::G05Error::AuthorityUnavailable),
+            BoundaryError::ConsentUnavailable
+        );
+        assert_eq!(
+            map_consent_error(iroka_g05_memory::G05Error::ConsentScopeMismatch),
+            BoundaryError::ConsentRequired
+        );
     }
 
     struct TestTenant;
