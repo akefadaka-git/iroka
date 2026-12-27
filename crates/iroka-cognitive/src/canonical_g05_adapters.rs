@@ -157,7 +157,7 @@ impl<'a, S: AuditSink + Sync> KernelG05AuthorizationAdapter<'a, S> {
         tenant: &dyn ResolvedTenantContext,
         request: &AuthorizationRequest,
     ) -> Result<CanonicalAuthorizationRequest, BoundaryError> {
-        if request.subject_ref != principal.subject()
+        if request.subject_ref.trim().is_empty()
             || request.tenant_ref != tenant.tenant_ref()
             || request.application_ref != tenant.application_ref()
             || request.correlation_ref.trim().is_empty()
