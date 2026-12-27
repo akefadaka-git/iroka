@@ -193,7 +193,6 @@ fn concrete_adapter_accepts_openapi_medium_risk_value() {
     assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
 }
 
-
 #[test]
 fn concrete_adapter_requires_kernel_approval_before_provider_execution() {
     let (backend, provider) = backend(GovernanceOutcome::RequireApproval, ProviderKind::Local);
