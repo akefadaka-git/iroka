@@ -222,24 +222,41 @@ impl<S: AuditSink + Sync> G02MemoryAuthorization for KernelG05AuthorizationAdapt
     }
 }
 
-/// Adapter for the canonical G05 consent registry. Verification is supported
-/// here; consent grants/withdrawals remain explicit authenticated actions through
-/// the registry's own transaction API, not an implicit side effect of memory IO.
-pub struct CanonicalG05ConsentAdapter<C> {
-    authority: C,
+/// Adapter for the canonical G05 consent registry. Consent grant and withdrawal
+/// are explicit operations authorized by canonical G02; references are generated
+/// with OS randomness and the timestamp is taken from the trusted server clock.
+pub struct CanonicalG05ConsentAdapter<G, C> {
+    registry: iroka_g05_memory::SqliteG05AuthorityRegistry,
+    g02: G,
+    clock: C,
+    max_ttl_secs: u64,
 }
 
-impl<C> CanonicalG05ConsentAdapter<C> {
-    pub fn new(authority: C) -> Self {
-        Self { authority }
+impl<G, C> CanonicalG05ConsentAdapter<G, C> {
+    pub fn new(
+        registry: iroka_g05_memory::SqliteG05AuthorityRegistry,
+        g02: G,
+        clock: C,
+        max_ttl_secs: u64,
+    ) -> Result<Self, BoundaryError> {
+        if max_ttl_secs == 0 {
+            return Err(BoundaryError::InvalidRequest);
+        }
+        Ok(Self { registry, g02, clock, max_ttl_secs })
     }
 
-    pub fn into_inner(self) -> C {
-        self.authority
+    fn new_action_ref(prefix: &str) -> Result<String, BoundaryError> {
+        let mut nonce = [0u8; 32];
+        getrandom::getrandom(&mut nonce).map_err(|_| BoundaryError::ConsentUnavailable)?;
+        Ok(format!("{prefix}:{}", encode_hex(&nonce)))
     }
 }
 
-impl<C: CanonicalConsentAuthority> G05EpisodicConsentAuthority for CanonicalG05ConsentAdapter<C> {
+impl<G, C> G05EpisodicConsentAuthority for CanonicalG05ConsentAdapter<G, C>
+where
+    G: CanonicalG02Authority,
+    C: TrustedG05Clock,
+{
     fn verify_active_opt_in(
         &self,
         consent: &EpisodicConsentRef,
@@ -248,63 +265,70 @@ impl<C: CanonicalConsentAuthority> G05EpisodicConsentAuthority for CanonicalG05C
         purpose: Purpose,
         now: u64,
     ) -> Result<(), BoundaryError> {
-        self.authority
-            .verify_active_opt_in(
-                &consent.0,
-                tenant_ref,
-                subject_ref,
-                map_purpose(purpose),
-                now,
-            )
+        let now = self.clock.unix_seconds()?;
+        self.registry
+            .verify_active_opt_in(&consent.0, tenant_ref, subject_ref, map_purpose(purpose), now)
             .map_err(map_consent_error)
     }
 
     fn grant_opt_in(
         &self,
-        _principal: &VerifiedPrincipal,
-        _tenant: &dyn ResolvedTenantContext,
-        _purpose: Purpose,
-        _expires_at: u64,
+        principal: &VerifiedPrincipal,
+        tenant: &dyn ResolvedTenantContext,
+        purpose: Purpose,
+        expires_at: u64,
         _now: u64,
     ) -> Result<EpisodicConsentRef, BoundaryError> {
-        Err(BoundaryError::UnsupportedOperation)
+        let kernel_tenant = tenant.kernel_tenant_context()
+            .ok_or(BoundaryError::TenantAuthorityUnavailable)?;
+        if tenant.tenant_ref() != kernel_tenant.tenant_id()
+            || principal.subject() != kernel_tenant.subject()
+        {
+            return Err(BoundaryError::TenantScopeMismatch);
+        }
+        let now = self.clock.unix_seconds()?;
+        let consent_ref = Self::new_action_ref("consent").map_err(|_| BoundaryError::ConsentUnavailable)?;
+        let action_ref = Self::new_action_ref("consent-grant").map_err(|_| BoundaryError::ConsentUnavailable)?;
+        self.registry.grant_episodic_consent(
+            principal,
+            kernel_tenant,
+            map_purpose(purpose),
+            &consent_ref,
+            &action_ref,
+            expires_at,
+            now,
+            self.max_ttl_secs,
+            &self.g02,
+        ).map_err(map_consent_error)?;
+        Ok(EpisodicConsentRef(consent_ref))
     }
 
     fn withdraw_opt_in(
         &self,
-        _principal: &VerifiedPrincipal,
-        _tenant: &dyn ResolvedTenantContext,
-        _consent: &EpisodicConsentRef,
+        principal: &VerifiedPrincipal,
+        tenant: &dyn ResolvedTenantContext,
+        consent: &EpisodicConsentRef,
         _now: u64,
     ) -> Result<(), BoundaryError> {
-        Err(BoundaryError::UnsupportedOperation)
+        let kernel_tenant = tenant.kernel_tenant_context()
+            .ok_or(BoundaryError::TenantAuthorityUnavailable)?;
+        if tenant.tenant_ref() != kernel_tenant.tenant_id()
+            || principal.subject() != kernel_tenant.subject()
+        {
+            return Err(BoundaryError::TenantScopeMismatch);
+        }
+        let now = self.clock.unix_seconds()?;
+        let action_ref = Self::new_action_ref("consent-withdraw")
+            .map_err(|_| BoundaryError::ConsentUnavailable)?;
+        self.registry.withdraw_episodic_consent(
+            principal,
+            kernel_tenant,
+            &consent.0,
+            &action_ref,
+            now,
+            &self.g02,
+        ).map_err(map_consent_error)
     }
-}
-
-fn canonical_request_for_subject(
-    principal_ref: &str,
-    tenant: &dyn ResolvedTenantContext,
-    request: &AuthorizationRequest,
-) -> Result<CanonicalAuthorizationRequest, BoundaryError> {
-    if principal_ref.trim().is_empty()
-        || request.subject_ref.trim().is_empty()
-        || request.tenant_ref != tenant.tenant_ref()
-        || request.application_ref != tenant.application_ref()
-        || request.correlation_ref.trim().is_empty()
-    {
-        return Err(BoundaryError::TenantScopeMismatch);
-    }
-    Ok(CanonicalAuthorizationRequest {
-        operation: map_operation(request.operation),
-        principal_ref: principal_ref.to_owned(),
-        tenant_ref: tenant.tenant_ref().to_owned(),
-        subject_ref: request.subject_ref.clone(),
-        purpose: map_purpose(request.purpose),
-        classification: map_classification(request.classification),
-        memory_id: request.memory_id.clone(),
-        recipient_refs: request.recipient_refs.clone(),
-        correlation_ref: request.correlation_ref.clone(),
-    })
 }
 
 fn map_consent_error(error: iroka_g05_memory::G05Error) -> BoundaryError {
@@ -312,6 +336,9 @@ fn map_consent_error(error: iroka_g05_memory::G05Error) -> BoundaryError {
         iroka_g05_memory::G05Error::AuthorityUnavailable => BoundaryError::ConsentUnavailable,
         iroka_g05_memory::G05Error::ConsentScopeMismatch
         | iroka_g05_memory::G05Error::EpisodicOptInRequired => BoundaryError::ConsentRequired,
+        iroka_g05_memory::G05Error::AuthorizationDenied => BoundaryError::AuthorizationDenied,
+        iroka_g05_memory::G05Error::TenantScopeMismatch => BoundaryError::TenantScopeMismatch,
+        iroka_g05_memory::G05Error::UnsupportedOperation => BoundaryError::UnsupportedOperation,
         _ => BoundaryError::ConsentUnavailable,
     }
 }
@@ -385,11 +412,22 @@ mod tests {
         assert_eq!(map_classification(Classification::Restricted), CanonicalClassification::Restricted);
     }
 
+    struct FixedClock(u64);
+    impl TrustedG05Clock for FixedClock {
+        fn unix_seconds(&self) -> Result<u64, BoundaryError> { Ok(self.0) }
+    }
+    struct DenyG02;
+    impl CanonicalG02Authority for DenyG02 {
+        fn authorize_g05(&self, _: &CanonicalAuthorizationRequest) -> Result<(), iroka_g05_memory::G05Error> {
+            Err(iroka_g05_memory::G05Error::AuthorizationDenied)
+        }
+    }
+
     #[test]
     fn canonical_sqlite_registry_is_used_and_authority_outage_is_not_reported_as_user_consent_denial() {
         let registry = iroka_g05_memory::SqliteG05AuthorityRegistry::open_in_memory()
             .expect("canonical G05 registry");
-        let adapter = CanonicalG05ConsentAdapter::new(registry);
+        let adapter = CanonicalG05ConsentAdapter::new(registry, DenyG02, FixedClock(100), 3600).unwrap();
         assert_eq!(
             adapter.verify_active_opt_in(
                 &EpisodicConsentRef("consent:absent".into()),
@@ -449,7 +487,8 @@ mod tests {
                 Err(iroka_g05_memory::G05Error::EpisodicOptInRequired)
             }
         }
-        let adapter = CanonicalG05ConsentAdapter::new(Deny);
+        let registry = iroka_g05_memory::SqliteG05AuthorityRegistry::open_in_memory().unwrap();
+        let adapter = CanonicalG05ConsentAdapter::new(registry, Deny, FixedClock(100), 3600).unwrap();
         assert_eq!(
             adapter.verify_active_opt_in(
                 &EpisodicConsentRef("consent:missing".into()),
