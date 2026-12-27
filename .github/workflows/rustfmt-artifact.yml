@@ -38,6 +38,8 @@ jobs:
         run: cargo check --workspace --all-targets --locked --features iroka-cognitive/test-support
       - name: Run isolated G11 memory-audit tests
         run: cargo test -p iroka-kernel memory_audit::tests --locked
+      - name: Run isolated G05 boundary contract tests
+        run: cargo test -p iroka-cognitive memory_boundary::tests --locked --features iroka-cognitive/test-support
       - name: Upload formatted memory module
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
