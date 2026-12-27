@@ -60,5 +60,8 @@ jobs:
       - name: Run complete unit and contract test suite
         run: cargo test --workspace --all-targets --locked
 
+      - name: Audit G01 v1.1.0 schemas and conformance vectors
+        run: python3 scripts/g01_v1_1_contract_audit.py
+
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings -A clippy::pedantic
