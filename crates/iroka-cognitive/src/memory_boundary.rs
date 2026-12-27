@@ -435,7 +435,6 @@ pub trait MemoryDerivativeDeletionAuthority: Send + Sync {
     ) -> Result<(), BoundaryError>;
 }
 
-
 #[cfg(all(test, feature = "test-support"))]
 mod tests {
     use super::*;
