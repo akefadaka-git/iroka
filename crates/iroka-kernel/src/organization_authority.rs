@@ -405,6 +405,53 @@ impl OrganizationAuthorityResolver {
     }
 }
 
+impl OrganizationAuthorityResolver {
+    /// Resolve the unique current delegation for this exact actor, tenant,
+    /// organization and capability. Ambiguous grants fail closed.
+    pub fn resolve_current_delegation(
+        &self,
+        delegate: &VerifiedPrincipal,
+        tenant: &TenantContext,
+        organization_id: &str,
+        capability: &str,
+        now: u64,
+        max_age_secs: u64,
+    ) -> Result<DelegationContext, OrganizationAuthorityError> {
+        let ids = self.store.organization_delegation_ids(
+            tenant.tenant_id(),
+            organization_id,
+            delegate.subject(),
+            now,
+        )?;
+        let mut matched: Option<DelegationContext> = None;
+        for delegation_id in ids {
+            match self.resolve_delegation(
+                delegate,
+                tenant,
+                organization_id,
+                &delegation_id,
+                capability,
+                now,
+                max_age_secs,
+            ) {
+                Ok(context) => {
+                    if matched.is_some() {
+                        return Err(OrganizationAuthorityError::Malformed);
+                    }
+                    matched = Some(context);
+                }
+                Err(
+                    OrganizationAuthorityError::DelegationInactive
+                    | OrganizationAuthorityError::CapabilityDenied
+                    | OrganizationAuthorityError::DelegationMissing,
+                ) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        matched.ok_or(OrganizationAuthorityError::DelegationMissing)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

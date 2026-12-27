@@ -862,6 +862,34 @@ impl SqliteSecurityStore {
         .transpose()
     }
 
+    pub(crate) fn organization_delegation_ids(
+        &self,
+        tenant_id: &str,
+        organization_id: &str,
+        delegate: &str,
+        now: u64,
+    ) -> Result<Vec<String>, SecurityStoreError> {
+        if tenant_id.trim().is_empty()
+            || organization_id.trim().is_empty()
+            || delegate.trim().is_empty()
+        {
+            return Err(SecurityStoreError::InvalidVersion);
+        }
+        let now_i = i64::try_from(now).map_err(|_| SecurityStoreError::InvalidVersion)?;
+        let connection = self.connection.lock().map_err(|_| SecurityStoreError::Unavailable)?;
+        let mut statement = connection.prepare(
+            "SELECT delegation_id FROM organization_delegations
+             WHERE tenant_id=?1 AND organization_id=?2 AND delegate=?3
+               AND active=1 AND valid_until>?4
+             ORDER BY version DESC, delegation_id ASC"
+        ).map_err(|_| SecurityStoreError::Unavailable)?;
+        let rows = statement.query_map(
+            params![tenant_id, organization_id, delegate, now_i],
+            |row| row.get::<_, String>(0)
+        ).map_err(|_| SecurityStoreError::Unavailable)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|_| SecurityStoreError::Unavailable)
+    }
+
     #[rustfmt::skip]
     pub(crate) fn organization_delegation(
         &self, delegation_id: &str,

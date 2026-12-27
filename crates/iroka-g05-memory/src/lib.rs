@@ -26,6 +26,13 @@ pub use registry::{
 
 #[rustfmt::skip]
 mod authority;
+
+#[rustfmt::skip]
+mod kernel_adapters;
+pub use kernel_adapters::{
+    KernelG01ReviewerProofAdapter, KernelG02AuthorizationAdapter,
+    ReviewerDesignationKeyResolver,
+};
 pub use authority::{
     DesignatedReviewerAuthority, EpisodicConsentAuthority, G02AuthorizationAuthority,
     G11MemoryAuditAuthority, KernelG11MemoryAuditAdapter, TrustedGovernanceAdapter,
