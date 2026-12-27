@@ -1,0 +1,90 @@
+# BMA subsystem acceptance and evidence register
+
+**Register version:** 1.0.0  
+**Target:** PR #150, branch `feat/iroka-cognitive-runtime`  
+**Baseline inspected SHA:** `a47072088e443f873a175492571cf3493c33654a`  
+**Purpose:** trace BMA requirements to existing implementation, executable tests and exact-SHA evidence. This is a live register; historical passes are not current-head passes.
+
+## Status vocabulary
+
+- `PASS (historical)`: named test or workflow passed at the stated older SHA only.
+- `NOT RUN`: acceptance requirement has not been executed against the current BMA candidate SHA.
+- `PARTIAL`: some contract/code exists, but required integration or coverage is missing.
+- `NOT IMPLEMENTED`: no implementation is present in the inspected PR slice.
+- `BLOCKED`: cannot be accepted until a dependency, authority or independent review gate is satisfied.
+
+## Subsystem acceptance matrix
+
+| ID | Acceptance requirement | Existing evidence / test anchor | Current disposition |
+|---|---|---|---|
+| KERNEL | Authorization decisions are deterministic; no model/provider can authorize; stop and audit dependency errors fail closed | `crates/iroka-cognitive/tests/http_adapter.rs`; `tests/audit_failure_paths.rs`; Kernel integration suite | PARTIAL — historical exact-SHA CI pass; new BMA gate NOT RUN |
+| G01 | Invalid, expired, wrong-audience and revoked credentials never reach provider | Credential rejection test; Kernel identity tests | PARTIAL — expand revoked/expiry matrix at runtime boundary |
+| G02 | DENY, REQUIRE_APPROVAL and ESCALATE never dispatch; caller cannot supply authority or approval | `concrete_adapter_preserves_kernel_denial_without_provider_execution`; HTTP request contract excludes consent | PARTIAL — denial covered; approval-specific regression test added in this change; current SHA NOT RUN |
+| G03/BRAIN | Each cognitive transition is typed, bounded, correlated, cancellable; proposals are not effects | Existing `CognitiveRuntime` lifecycle tests | PARTIAL — current runtime is a single provider-assist vertical slice, not full BMA state machine |
+| INGA | Deterministic topology/compute contracts, resource bounds, numerical stability and model-independent outputs | No INGA implementation or test suite in PR #150 | NOT IMPLEMENTED |
+| G04 | Retrieval enforces principal, tenant, purpose, classification, provenance and freshness | No complete G04 adapter in PR #150 | NOT IMPLEMENTED |
+| G05 | Memory reads/writes require consent/purpose/scope; expiry, revocation, replay, deletion and tenant isolation are enforced | `consent.rs`, `consent_ledger.rs` provide staged provider-consent primitives; not wired to runtime | PARTIAL / BLOCKED — no general memory service; external-provider path remains disabled |
+| G06 | Modality adapters reject malformed/oversized inputs and preserve source/provenance | No complete multimodal perception adapter in PR #150 | NOT IMPLEMENTED |
+| G07 | Agent identity and delegation cannot exceed principal capability or survive revocation | No complete agent registry in PR #150 | NOT IMPLEMENTED |
+| G08 | Durable workflows recover safely; event deduplication, idempotency, deadlines and cancellation hold | No durable cognitive workflow engine/common event bus in PR #150 | NOT IMPLEMENTED |
+| G09 | Protected side effects require fresh scoped authorization and stop/permit checks; duplicate effects are prevented | Current runtime does not execute tools; PostgreSQL G0 coordinator tests cover dispatch permits/reconciliation | PARTIAL — model-to-tool execution intentionally absent |
+| G10 | Learning datasets are rights-reviewed; evaluation is reproducible; candidate promotion is gated | No learning pipeline in PR #150 | NOT IMPLEMENTED |
+| G11 | Audit is append-only, integrity-verified, complete and fail-closed; assurance is independent | PostgreSQL G11 hash-chain, rollback, failure and reconciliation tests; `audit_failure_paths.rs` | PARTIAL — code/CI tests historically passed; independent BMA assurance NOT RUN |
+| G12 | Version compatibility, signed artifacts, approval, staged promotion and rollback are enforced | No promotion pipeline in PR #150 | NOT IMPLEMENTED |
+| API/EVENT | Schema version, principal/tenant/classification, correlation/causation, provenance, idempotency and error contracts are enforced | HTTP v1 OpenAPI and Ruby validator; request/correlation IDs | PARTIAL — no shared event protocol |
+| MODEL ADAPTER | Provider is replaceable, bounded, output validated; local-only policy enforced | Provider trait, HTTP adapter and local-only tests | PARTIAL — current HTTP supports local provider only |
+
+## Mandatory acceptance test catalogue
+
+The following tests are required before the corresponding subsystem can be accepted. Existing test names are anchors, not substitutes for the complete matrix.
+
+| Test ID | Test / expected result | Evidence required | Status at baseline |
+|---|---|---|---|
+| BMA-K-01 | Provider cannot run unless G01 authentication succeeds and G02/Kernel returns ALLOW | Test log proving zero provider calls for every non-ALLOW outcome | PARTIAL |
+| BMA-K-02 | Emergency stop active, unavailable or permit acquisition failure blocks dispatch | G0 integration log and provider-call counter | PARTIAL |
+| BMA-G02-01 | DENY, REQUIRE_APPROVAL, ESCALATE and malformed decision each block provider dispatch | Exact test output and decision audit | PARTIAL |
+| BMA-G02-02 | Caller-supplied role, consent, approval or policy fields cannot elevate authority | HTTP schema rejection and adversarial request tests | PARTIAL |
+| BMA-G05-01 | Consent signature, key validity, principal/provider/capability/resource scope and expiry are verified | Signed-consent positive/negative test matrix | PARTIAL |
+| BMA-G05-02 | Revocation races and concurrent nonce/request replay are atomic and rejected | SQLite/PostgreSQL concurrency test evidence | PARTIAL |
+| BMA-G05-03 | Memory read/write, correction, export and deletion obey purpose, tenant, retention and audit rules | G05 integration test suite; currently no general memory implementation | BLOCKED |
+| BMA-G11-01 | Missing audit sink or append failure blocks protected dispatch and records no false success | Failure-injection logs; existing audit failure suite | PASS (historical) |
+| BMA-G11-02 | Persisted G11 rows recompute to valid hashes and chain links; mutation/reorder/truncation detected | Independent verifier output and database integration logs | PASS (historical) |
+| BMA-G03-01 | Cognitive state transitions are bounded, typed and trace-correlated; malformed transition rejected | State-machine contract tests | NOT IMPLEMENTED |
+| BMA-INGA-01 | Topology, tensor dimensions, resource limits and deterministic baseline behavior are validated | INGA unit/property/benchmark suite | NOT IMPLEMENTED |
+| BMA-G04-01 | Retrieval cannot cross tenant, classification, purpose or access scope; freshness/provenance survive | G04 adversarial integration tests | NOT IMPLEMENTED |
+| BMA-G06-01 | Each supported modality validates size/format and retains provenance; unsupported modality fails explicitly | Per-modality test corpus | NOT IMPLEMENTED |
+| BMA-G07-01 | Agent delegation cannot exceed issuer scope and revocation takes effect | Delegation/revocation tests | NOT IMPLEMENTED |
+| BMA-G08-01 | Duplicate/reordered events do not duplicate task or effect; recovery respects deadlines | Durable workflow fault-injection suite | NOT IMPLEMENTED |
+| BMA-G09-01 | Authorization is rechecked at effect boundary; revoked/expired permit blocks effect | Isolated execution-adapter integration suite | NOT IMPLEMENTED |
+| BMA-G10-01 | Dataset rights, lineage, benchmark reproducibility and candidate regression gates hold | Dataset manifest, benchmark report and review record | NOT IMPLEMENTED |
+| BMA-G12-01 | Unapproved/incompatible artifact cannot promote; rollback restores prior approved version | Promotion/rollback integration evidence | NOT IMPLEMENTED |
+| BMA-API-01 | Unknown fields/unsupported major schema rejected; correlation/causation and idempotency verified | Contract test report and schema validator output | PARTIAL |
+
+## Evidence record template
+
+For every acceptance execution, append one immutable record with:
+
+- Register/test ID and requirement version.
+- Repository and exact 40-character commit SHA.
+- Branch and PR number.
+- Workflow/run URL and run ID, or exact local command and environment.
+- Toolchain, dependency lockfile hash, database/service versions and test fixture identity.
+- Expected result and actual result.
+- Test counts: passed, failed, ignored, skipped.
+- Sanitized logs/artifacts and cryptographic hashes.
+- Reviewer, assurance disposition and unresolved limitations.
+- Whether evidence is historical, current-candidate, staging or production.
+
+Never infer a pass from a green run on a different SHA. Do not rerun stale/orphaned workflows. A current candidate requires a separately authorized safe exact-SHA validation.
+
+## Baseline evidence
+
+- PR #150 inspected as open/draft/unmerged.
+- Baseline branch head: `a47072088e443f873a175492571cf3493c33654a`.
+- A push-triggered Rust verification run associated with that exact SHA is recorded as run `51113862940`; job `157841084900` completed successfully. Completed steps included exact target checkout/branch ancestry, formatting, compilation, production feature-set check, complete tests, production API construction barriers, OpenAPI validation and Clippy.
+- This run predates the BMA files/tests in this register. It is **baseline evidence only**, not validation of the new BMA change.
+- Prior PR description records code SHA `2c3c4b3ef26a95268a250e4e12e7a5e593c6e35b` and run `51080196915`; that historical result is not promoted to current-candidate evidence.
+
+## Closure rule
+
+A subsystem is accepted only when all mandatory tests for its current scope pass on the exact candidate SHA, all evidence is attached, and the responsible authority signs off. `PARTIAL`, `NOT RUN`, `NOT IMPLEMENTED` and `BLOCKED` are not completion states. Production enablement remains separately gated.
