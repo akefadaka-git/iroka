@@ -406,10 +406,7 @@ pub trait EncryptedMemoryRepository: Send + Sync {
         limit: u32,
     ) -> Result<Vec<PendingDerivativeDeletion>, BoundaryError>;
 
-    fn acknowledge_derivative_deletion(
-        &self,
-        deletion_id: &str,
-    ) -> Result<(), BoundaryError>;
+    fn acknowledge_derivative_deletion(&self, deletion_id: &str) -> Result<(), BoundaryError>;
 
     /// Purge the primary ciphertext only after all derivative and record-key
     /// work items have been acknowledged. A pending tombstone survives backups.
