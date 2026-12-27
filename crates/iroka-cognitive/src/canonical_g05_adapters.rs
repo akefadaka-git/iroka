@@ -12,6 +12,7 @@ use iroka_kernel::{
 use iroka_g05_memory::{
     AuthorizationRequest as CanonicalAuthorizationRequest,
     Classification as CanonicalClassification,
+    EpisodicConsentAuthority as CanonicalConsentAuthority,
     G02AuthorizationAuthority as CanonicalG02Authority,
     Operation as CanonicalOperation,
     Purpose as CanonicalPurpose,
