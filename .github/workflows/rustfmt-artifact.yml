@@ -17,7 +17,7 @@ concurrency:
 jobs:
   format:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout pushed revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -34,6 +34,8 @@ jobs:
         run: cargo fmt --all
       - name: Verify formatter output
         run: cargo fmt --all -- --check
+      - name: Compile workspace targets without executing tests
+        run: cargo check --workspace --all-targets --locked --features iroka-cognitive/test-support
       - name: Upload formatted memory module
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -41,5 +43,6 @@ jobs:
           path: |
             crates/iroka-cognitive/src/memory.rs
             crates/iroka-cognitive/src/memory_boundary.rs
+            crates/iroka-kernel/src/memory_audit.rs
           if-no-files-found: error
           retention-days: 3
