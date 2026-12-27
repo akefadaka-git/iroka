@@ -78,7 +78,6 @@ pub enum MemoryError {
     ConsentRevoked,
     ConsentExpired,
     NotFound,
-    ScopeMismatch,
     Conflict,
     Unavailable,
 }
