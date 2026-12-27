@@ -63,6 +63,16 @@ The separate Kernel stream is implemented in `crates/iroka-kernel/src/memory_aud
 
 The cognitive boundary's `deliver_audit_event` maps G11 failures to `AuditUnavailable`. The G05 repository contract requires durable outbox acknowledgement only after G11 accepts the event.
 
+### Isolated preflight evidence
+
+At exact SHA `6d8568cf18e57391d15b58a7bfb8447d81c6c18b`:
+
+- `cargo fmt --all -- --check`: PASS.
+- `cargo check --workspace --all-targets --locked --features iroka-cognitive/test-support`: PASS.
+- `cargo test -p iroka-kernel memory_audit::tests --locked`: **5 passed, 0 failed** (71 other Kernel unit tests and 2 integration tests filtered out).
+
+Run #52075289305, job #161019196447. This was a compile-only workspace check plus the isolated G11 audit test module; it was **not** the full G05 lifecycle suite. The initial dead-code warning from the test-only prototype was removed and the subsequent compile check completed without warnings.
+
 **Limits:** this G11 store is currently a single-node SQLite implementation. There is no external checkpoint anchoring, no cross-database atomicity, and no concrete G05 repository/outbox adapter yet. The ports are not a runnable production memory service.
 
 ## 4. Encrypted persistence requirements
