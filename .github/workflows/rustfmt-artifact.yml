@@ -42,6 +42,10 @@ jobs:
         run: cargo test -p iroka-cognitive memory_boundary::tests --locked --features iroka-cognitive/test-support
       - name: Run focused G05 encryption and key-lifecycle tests
         run: cargo test -p iroka-cognitive --lib memory_crypto::tests --locked
+      - name: Run focused G05 host key-authority tests
+        run: cargo test -p iroka-cognitive --lib host_key_authority::tests --locked
+      - name: Run focused G05 SQLite repository tests
+        run: cargo test -p iroka-cognitive --lib sqlite_memory_repository::tests --locked
       - name: Upload formatted memory module
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
