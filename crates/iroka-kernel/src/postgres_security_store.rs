@@ -668,7 +668,6 @@ impl RevocationChecker for PostgresSecurityStore {
     }
 }
 
-
 impl AuthorityCheckpointStore for PostgresSecurityStore {
     fn advance_checkpoint(
         &self,
@@ -686,7 +685,9 @@ impl AuthorityCheckpointStore for PostgresSecurityStore {
         }
         let revision = as_i64(revision)?;
         let mut client = self.lock_client()?;
-        let mut tx = client.transaction().map_err(|_| SecurityStoreError::Unavailable)?;
+        let mut tx = client
+            .transaction()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         lock_writes(&mut tx).map_err(|_| SecurityStoreError::Unavailable)?;
         let current = tx
             .query_opt(
@@ -723,8 +724,10 @@ impl AuthorityCheckpointStore for PostgresSecurityStore {
         revision: u64,
         digest: &[u8],
     ) -> Result<(), SecurityStoreError> {
-        if !matches!(registry, "identity_roots" | "identity_succession" | "compatibility")
-            || revision == 0
+        if !matches!(
+            registry,
+            "identity_roots" | "identity_succession" | "compatibility"
+        ) || revision == 0
             || digest.len() != 32
         {
             return Err(SecurityStoreError::InvalidVersion);
