@@ -2,7 +2,7 @@
 
 - Contract: `IROKA-G05-MEM-001` v1.0.0 (Owner-approved; see PR #33)
 - Integration target: `feat/iroka-cognitive-runtime` / PR #150
-- Status: **BLOCKED — prototype containment is implemented; production authority and encrypted persistence are not.**
+- Status: **PARTIAL — unsafe prototype is contained; G05 authority/encryption ports and the separate G11 memory audit stream are defined, but no production memory service or encrypted repository is wired.**
 - This record is an implementation gate, not an approval to activate memory or ingest real-user content.
 
 ## 1. Immediate containment
@@ -34,9 +34,36 @@ Read-only inspection of the current target branch found:
 - The current branch does not expose the server-resolved tenant context/resolver used by the separate B03/B04 G05 implementation branch.
 - No authoritative episodic memory opt-in/revocation service is wired into this branch.
 - No canonical organization-scoped reviewer-delegation provider is wired. Global G02 capability or Owner approval alone must not establish organizational reviewer designation.
-- The current G11 `AuditSink` records authorization decisions; it is not the versioned G05 memory lifecycle event contract or transactional lifecycle outbox.
+- The current G11 `AuditSink` remains decision-only. A separate `MemoryLifecycleAuditSink` has now been added to the Kernel; the concrete G05 repository outbox is still missing.
 
 PR #34's G05 domain core and authority ports are useful reference material, but its own implementation record identifies these production dependencies as unresolved. Its branch is based on a different stacked Kernel baseline and must not be copied into PR #150 as if its adapters already match this branch.
+
+## 4. Boundary ports and G11 lifecycle stream added
+
+The production-facing contracts are now defined in `crates/iroka-cognitive/src/memory_boundary.rs` and exported by the cognitive crate:
+
+- `TenantAuthority` resolves context from a G01 `VerifiedPrincipal`; the client tenant is a selector only.
+- `G02MemoryAuthorization` receives the complete G05 operation envelope. Organization-scoped reviewer administration has an explicit default-deny method; a global capability does not imply organizational delegation.
+- `G05EpisodicConsentAuthority` rechecks current purpose-bound opt-in and withdrawal state.
+- `G05DesignatedReviewerAuthority` receives a record-bound approval receipt including designation/version, tenant, organization, memory ID, record version, digest, purpose, classification, reviewer and policy version. Proof cryptography/key binding must remain G01-owned.
+- `MemoryContentCipher`, `MemoryKeyLifecycleAuthority`, and `EncryptedMemoryRepository` define ciphertext-only persistence, envelope-key lifecycle, deletion outbox, tombstone finalization and restore reconciliation.
+- `MemoryDerivativeDeletionAuthority` defines idempotent derivative deletion.
+
+The old plaintext SQLite prototype is compiled only under `cfg(test)`; it is no longer part of production library builds.
+
+### G11 implementation now present on this branch
+
+The separate Kernel stream is implemented in `crates/iroka-kernel/src/memory_audit.rs`:
+
+- schema ID `iroka.g11.memory-lifecycle-event`, version 1;
+- content-free event payloads, deliberately excluding content hashes and excerpts;
+- append-only SQLite event storage with a SHA-256 hash chain and integrity verification;
+- stable event-ID idempotency; identical retries succeed and conflicting reuse is rejected;
+- strict event namespace and field validation.
+
+The cognitive boundary's `deliver_audit_event` maps G11 failures to `AuditUnavailable`. The G05 repository contract requires durable outbox acknowledgement only after G11 accepts the event.
+
+**Limits:** this G11 store is currently a single-node SQLite implementation. There is no external checkpoint anchoring, no cross-database atomicity, and no concrete G05 repository/outbox adapter yet. The ports are not a runnable production memory service.
 
 ## 4. Encrypted persistence requirements
 
@@ -66,9 +93,10 @@ No AEAD algorithm or production key-management provider is silently selected by 
 1. Reconcile the G01 and server-side tenant context APIs onto this branch.
 2. Add the canonical G02 memory-operation adapter, including organization-scoped reviewer delegation; do not create a parallel policy engine.
 3. Wire the authoritative G05 episodic consent/revocation and record-specific reviewer-approval authorities.
-4. Agree and implement the G11 versioned lifecycle event contract and durable outbox.
-5. Implement encrypted repository/key management, then deletion, retention, crash recovery and backup-resurrection controls.
-6. Add boundary tests for authorization-before-content-access, consent revocation races, approval replay, tenant isolation, audit outage, encryption integrity, deletion completeness and recovery.
-7. Only after steps 1–6 are reviewed and complete, run the full lifecycle suite against one exact SHA.
+4. Implement the concrete G05 transactional repository/outbox adapter against the Kernel G11 event stream; preserve idempotent delivery and fail-closed audit behavior.
+5. Select and review the AEAD/key-custody design, then implement encrypted persistence, per-record key lifecycle and rotation.
+6. Implement deletion workers, tombstones, retention, backup-resurrection prevention and crash recovery.
+7. Add boundary tests for authorization-before-content-access, consent revocation races, approval replay, tenant isolation, audit outage, encryption integrity, deletion completeness and recovery.
+8. Only after steps 1–7 are reviewed and complete, run the full lifecycle suite against one exact SHA.
 
-Semantic/vector retrieval remains deferred. External-provider execution remains disabled. No migration, real-user memory ingestion, merge, release or deployment is authorized.
+Intermediate commits use the temporary `[defer-g05-lifecycle]` CI marker so the full lifecycle workflow remains skipped while prerequisites are incomplete. Remove this gate before final exact-SHA validation and before any merge. Semantic/vector retrieval remains deferred. External-provider execution remains disabled. No migration, real-user memory ingestion, merge, release or deployment is authorized.
