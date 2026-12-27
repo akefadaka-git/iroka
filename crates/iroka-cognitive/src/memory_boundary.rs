@@ -1,0 +1,366 @@
+//! Production-facing G05 memory boundary contracts.
+//!
+//! These are ports, not a runnable memory service. A production composition is
+//! intentionally unavailable until the canonical tenant authority, G02 memory
+//! authorization, G05 consent/reviewer authorities, G11 lifecycle sink, and
+//! encrypted repository are implemented and independently reviewed.
+//!
+//! G05 MUST receive a G01-verified principal. It MUST resolve tenant context
+//! server-side, authorize before metadata/content access, and keep memory
+//! consent separate from provider consent. A G02 ALLOW is not a G09 effect
+//! grant. No implementation in this module creates authority or stores data.
+
+use iroka_kernel::VerifiedPrincipal;
+
+/// Contract-level memory class from IROKA-G05-MEM-001.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryClass {
+    Working,
+    Episodic,
+    Durable,
+}
+
+/// Information classification; this is a handling constraint, not an access grant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Classification {
+    Public,
+    Internal,
+    Confidential,
+    Restricted,
+}
+
+/// Purpose vocabulary defined by the Owner-approved G05 contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    TaskContinuity,
+    UserPreference,
+    ProjectContext,
+    OrganizationalContext,
+    OperationalHistory,
+    AuthorizedSystemAssurance,
+}
+
+/// G05 operations that must be individually authorized by G02.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    Propose,
+    CreateWorking,
+    CreateEpisodic,
+    ActivateDurable,
+    Retrieve,
+    InspectMetadata,
+    Correct,
+    Restrict,
+    RequestDeletion,
+    VerifyDeletion,
+    Share,
+    GrantEpisodicConsent,
+    WithdrawEpisodicConsent,
+    DesignateReviewer,
+    RevokeReviewerDesignation,
+}
+
+/// Fail-closed error categories shared by G05 boundary adapters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundaryError {
+    InvalidRequest,
+    TenantAuthorityUnavailable,
+    TenantScopeMismatch,
+    AuthorizationDenied,
+    ConsentUnavailable,
+    ConsentRequired,
+    ApprovalUnavailable,
+    ApprovalRequired,
+    ReviewerNotAuthorized,
+    AuditUnavailable,
+    CipherUnavailable,
+    IntegrityFailure,
+    RepositoryUnavailable,
+    RecordNotFound,
+    VersionConflict,
+    DeletionIncomplete,
+    UnsupportedOperation,
+}
+
+/// Server-resolved tenant context. Implementations must be backed by the
+/// canonical IROKA tenant authority; client-supplied tenant IDs are selectors
+/// only and must never be returned without membership validation.
+pub trait ResolvedTenantContext: Send + Sync {
+    fn tenant_ref(&self) -> &str;
+    fn application_ref(&self) -> &str;
+
+    /// Organizational scope, when the requested memory belongs to an
+    /// organization. A missing value must not be inferred from tenant membership.
+    fn organization_ref(&self) -> Option<&str>;
+}
+
+/// Canonical server-side tenant resolver. Implementations must bind the
+/// authenticated principal to current membership and immutable tenant context.
+pub trait TenantAuthority: Send + Sync {
+    type Context: ResolvedTenantContext;
+
+    fn resolve(
+        &self,
+        principal: &VerifiedPrincipal,
+        tenant_selector: Option<&str>,
+        application_ref: &str,
+    ) -> Result<Self::Context, BoundaryError>;
+}
+
+/// Full G05 operation envelope passed to G02. Subject identity is derived from
+/// VerifiedPrincipal; tenant/application values come from ResolvedTenantContext.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorizationRequest {
+    pub operation: Operation,
+    pub subject_ref: String,
+    pub tenant_ref: String,
+    pub application_ref: String,
+    pub purpose: Purpose,
+    pub classification: Classification,
+    pub memory_id: Option<String>,
+    pub recipient_refs: Vec<String>,
+    pub correlation_ref: String,
+}
+
+/// G02 adapter port. Implementations must delegate to the canonical G01 ->
+/// tenant -> G02 composition and return success only for a fully audited ALLOW.
+/// They must not create a parallel policy engine or trust request-supplied identity.
+pub trait G02MemoryAuthorization: Send + Sync {
+    fn authorize(
+        &self,
+        principal: &VerifiedPrincipal,
+        tenant: &dyn ResolvedTenantContext,
+        request: &AuthorizationRequest,
+        now: u64,
+    ) -> Result<(), BoundaryError>;
+}
+
+/// Opaque reference to an explicit, purpose-bound episodic opt-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpisodicConsentRef(pub String);
+
+/// G05-owned episodic consent authority. References are selectors, not proof;
+/// implementations must re-resolve current state and check scope, purpose,
+/// validity, withdrawal, revocation and integrity on every use.
+pub trait G05EpisodicConsentAuthority: Send + Sync {
+    fn verify_active_opt_in(
+        &self,
+        consent: &EpisodicConsentRef,
+        tenant_ref: &str,
+        subject_ref: &str,
+        purpose: Purpose,
+        now: u64,
+    ) -> Result<(), BoundaryError>;
+
+    fn grant_opt_in(
+        &self,
+        principal: &VerifiedPrincipal,
+        tenant: &dyn ResolvedTenantContext,
+        purpose: Purpose,
+        expires_at: u64,
+        now: u64,
+    ) -> Result<EpisodicConsentRef, BoundaryError>;
+
+    fn withdraw_opt_in(
+        &self,
+        principal: &VerifiedPrincipal,
+        tenant: &dyn ResolvedTenantContext,
+        consent: &EpisodicConsentRef,
+        now: u64,
+    ) -> Result<(), BoundaryError>;
+}
+
+/// Record-bound human approval receipt. The proof is opaque to G05 and must be
+/// verified by the canonical G01/reviewer-proof authority, not by a local key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DurableApprovalReceipt {
+    pub approval_ref: String,
+    pub memory_id: String,
+    pub tenant_ref: String,
+    pub subject_ref: String,
+    pub content_sha256: String,
+    pub reviewer_ref: String,
+    pub issued_at: u64,
+    pub expires_at: u64,
+    pub proof: Vec<u8>,
+}
+
+/// G05 reviewer authority. It must resolve current organization-scoped reviewer
+/// designation and check proof signature, exact record binding, expiry,
+/// revocation and single-use replay state.
+pub trait G05DesignatedReviewerAuthority: Send + Sync {
+    fn verify_and_consume(
+        &self,
+        receipt: &DurableApprovalReceipt,
+        reviewer: &VerifiedPrincipal,
+        organization_ref: &str,
+        now: u64,
+    ) -> Result<(), BoundaryError>;
+}
+
+/// G05 lifecycle event vocabulary. Event payloads are content-free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryAuditEventType {
+    Proposed,
+    Created,
+    Activated,
+    Retrieved,
+    Corrected,
+    Restricted,
+    Expired,
+    DeletionRequested,
+    DeletionCompleted,
+    RetentionBlocked,
+    AuthorizationDenied,
+    EpisodicConsentGranted,
+    EpisodicConsentWithdrawn,
+    ReviewerDesignated,
+    ReviewerDesignationRevoked,
+}
+
+/// Content-free, versioned G05 event for the G11 outbox and sink.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryAuditEvent {
+    pub event_id: String,
+    pub schema_version: u32,
+    pub event_type: MemoryAuditEventType,
+    pub memory_id: Option<String>,
+    pub tenant_ref: String,
+    pub actor_ref: String,
+    pub purpose: Purpose,
+    pub record_version: Option<u64>,
+    pub outcome: String,
+    pub correlation_ref: String,
+    pub occurred_at: u64,
+    pub content_sha256: Option<String>,
+}
+
+/// G11-owned durable sink. The repository outbox must retry and deduplicate
+/// delivery by event_id; G05 must not create a parallel audit store.
+pub trait G11MemoryAuditAuthority: Send + Sync {
+    fn append_memory_event(&self, event: &MemoryAuditEvent) -> Result<(), BoundaryError>;
+}
+
+/// Versioned encrypted payload. Ciphertext is the only content representation
+/// permitted in persistent storage; plaintext must never be logged or serialized
+/// into audit events.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncryptedPayload {
+    pub format_version: u32,
+    pub algorithm: String,
+    pub key_id: String,
+    pub nonce: Vec<u8>,
+    pub ciphertext: Vec<u8>,
+}
+
+/// Authenticated associated data must bind ciphertext to its complete scope and
+/// record version. Concrete canonical encoding is part of the crypto review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryAssociatedData {
+    pub memory_id: String,
+    pub tenant_ref: String,
+    pub subject_ref: String,
+    pub application_ref: String,
+    pub purpose: Purpose,
+    pub classification: Classification,
+    pub schema_version: u32,
+    pub record_version: u64,
+}
+
+/// Encryption/key-management port. A production implementation must use an
+/// approved AEAD and server-side envelope-key provider, enforce nonce safety,
+/// support key rotation/revocation, and fail closed on authentication errors.
+/// No cipher or key provider is selected by this interface.
+pub trait MemoryContentCipher: Send + Sync {
+    fn seal(
+        &self,
+        plaintext: &[u8],
+        associated_data: &MemoryAssociatedData,
+    ) -> Result<EncryptedPayload, BoundaryError>;
+
+    fn open(
+        &self,
+        payload: &EncryptedPayload,
+        associated_data: &MemoryAssociatedData,
+    ) -> Result<Vec<u8>, BoundaryError>;
+}
+
+/// Metadata persisted beside ciphertext. No plaintext or content excerpt is
+/// permitted in this structure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryRecordMetadata {
+    pub memory_id: String,
+    pub tenant_ref: String,
+    pub subject_ref: String,
+    pub application_ref: String,
+    pub memory_class: MemoryClass,
+    pub purpose: Purpose,
+    pub classification: Classification,
+    pub lifecycle_state: String,
+    pub content_sha256: String,
+    pub provenance_sha256: String,
+    pub record_version: u64,
+    pub expires_at: Option<u64>,
+    pub retention_policy_ref: String,
+    pub approval_ref: Option<String>,
+    pub episodic_consent_ref: Option<String>,
+}
+
+/// Ciphertext-only repository port. Each mutating method must atomically commit
+/// the encrypted record/tombstone and a content-free G11 outbox event. Deletion
+/// must also enqueue every derivative before acknowledging primary deletion.
+pub trait EncryptedMemoryRepository: Send + Sync {
+    fn insert_with_audit_outbox(
+        &self,
+        metadata: &MemoryRecordMetadata,
+        payload: &EncryptedPayload,
+        event: &MemoryAuditEvent,
+    ) -> Result<(), BoundaryError>;
+
+    fn read_metadata(
+        &self,
+        tenant_ref: &str,
+        subject_ref: &str,
+        memory_id: &str,
+    ) -> Result<Option<MemoryRecordMetadata>, BoundaryError>;
+
+    fn read_payload(
+        &self,
+        tenant_ref: &str,
+        subject_ref: &str,
+        memory_id: &str,
+        expected_version: u64,
+    ) -> Result<EncryptedPayload, BoundaryError>;
+
+    fn update_with_audit_outbox(
+        &self,
+        metadata: &MemoryRecordMetadata,
+        payload: &EncryptedPayload,
+        expected_version: u64,
+        event: &MemoryAuditEvent,
+    ) -> Result<(), BoundaryError>;
+
+    fn delete_and_enqueue_derivatives(
+        &self,
+        tenant_ref: &str,
+        subject_ref: &str,
+        memory_id: &str,
+        expected_version: u64,
+        event: &MemoryAuditEvent,
+    ) -> Result<(), BoundaryError>;
+
+    fn pending_audit_events(&self, limit: u32) -> Result<Vec<MemoryAuditEvent>, BoundaryError>;
+    fn acknowledge_audit_event(&self, event_id: &str) -> Result<(), BoundaryError>;
+}
+
+/// Idempotent deletion worker port for caches, indexes, replicas and external
+/// derivative stores. It must confirm deletion before the repository marks the
+/// corresponding outbox item complete.
+pub trait MemoryDerivativeDeletionAuthority: Send + Sync {
+    fn delete_derivative(
+        &self,
+        target: &str,
+        artifact_ref: &str,
+        idempotency_key: &str,
+    ) -> Result<(), BoundaryError>;
+}
