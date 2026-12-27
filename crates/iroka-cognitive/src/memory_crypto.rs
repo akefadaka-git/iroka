@@ -6,8 +6,8 @@
 //! until a durable host-backed key authority implements these ports.
 
 use aes_gcm_siv::{
-    aead::{Aead, Payload},
-    Aes256GcmSiv, KeyInit, Nonce,
+    aead::{Aead, KeyInit, Payload},
+    Aes256GcmSiv, Nonce,
 };
 use zeroize::Zeroizing;
 
@@ -228,4 +228,198 @@ fn random_nonce() -> Result<[u8; NONCE_BYTES], BoundaryError> {
     let mut nonce = [0_u8; NONCE_BYTES];
     getrandom::getrandom(&mut nonce).map_err(|_| BoundaryError::CipherUnavailable)?;
     Ok(nonce)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory_boundary::{Classification, Purpose};
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    const TEST_KEK: [u8; KEY_BYTES] = [0x5a; KEY_BYTES];
+
+    #[derive(Default)]
+    struct TestKeyAuthority {
+        revoked: Mutex<HashSet<String>>,
+    }
+
+    impl TestKeyAuthority {
+        fn wrap(&self, key_id: &str, data_key: &[u8; KEY_BYTES], aad: &[u8]) -> Result<Vec<u8>, BoundaryError> {
+            let cipher = Aes256GcmSiv::new_from_slice(&TEST_KEK)
+                .map_err(|_| BoundaryError::CipherUnavailable)?;
+            let nonce = random_nonce()?;
+            let mut wrap_aad = b"IROKA-G05-TEST-DEK-WRAP\\0".to_vec();
+            wrap_aad.extend_from_slice(&(key_id.len() as u32).to_be_bytes());
+            wrap_aad.extend_from_slice(key_id.as_bytes());
+            wrap_aad.extend_from_slice(aad);
+            let ciphertext = cipher
+                .encrypt(Nonce::from_slice(&nonce), Payload { msg: data_key, aad: &wrap_aad })
+                .map_err(|_| BoundaryError::CipherUnavailable)?;
+            let mut wrapped = nonce.to_vec();
+            wrapped.extend_from_slice(&ciphertext);
+            Ok(wrapped)
+        }
+    }
+
+    impl EnvelopeKeyAuthority for TestKeyAuthority {
+        fn create_wrapped_data_key(
+            &self,
+            key_associated_data: &[u8],
+        ) -> Result<(String, Vec<u8>, [u8; KEY_BYTES]), BoundaryError> {
+            let mut id = [0_u8; 16];
+            getrandom::getrandom(&mut id).map_err(|_| BoundaryError::CipherUnavailable)?;
+            let key_id = id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+            let mut data_key = [0_u8; KEY_BYTES];
+            getrandom::getrandom(&mut data_key).map_err(|_| BoundaryError::CipherUnavailable)?;
+            let wrapped = self.wrap(&key_id, &data_key, key_associated_data)?;
+            Ok((key_id, wrapped, data_key))
+        }
+
+        fn unwrap_data_key(
+            &self,
+            key_id: &str,
+            wrapped_data_key: &[u8],
+            key_associated_data: &[u8],
+        ) -> Result<[u8; KEY_BYTES], BoundaryError> {
+            if self.revoked.lock().map_err(|_| BoundaryError::CipherUnavailable)?.contains(key_id)
+                || wrapped_data_key.len() < NONCE_BYTES + TAG_BYTES
+            {
+                return Err(BoundaryError::IntegrityFailure);
+            }
+            let cipher = Aes256GcmSiv::new_from_slice(&TEST_KEK)
+                .map_err(|_| BoundaryError::CipherUnavailable)?;
+            let mut wrap_aad = b"IROKA-G05-TEST-DEK-WRAP\\0".to_vec();
+            wrap_aad.extend_from_slice(&(key_id.len() as u32).to_be_bytes());
+            wrap_aad.extend_from_slice(key_id.as_bytes());
+            wrap_aad.extend_from_slice(key_associated_data);
+            let plaintext = cipher
+                .decrypt(
+                    Nonce::from_slice(&wrapped_data_key[..NONCE_BYTES]),
+                    Payload { msg: &wrapped_data_key[NONCE_BYTES..], aad: &wrap_aad },
+                )
+                .map_err(|_| BoundaryError::IntegrityFailure)?;
+            plaintext.try_into().map_err(|_| BoundaryError::IntegrityFailure)
+        }
+    }
+
+    impl EnvelopeKeyLifecycle for TestKeyAuthority {
+        fn destroy_record_key(
+            &self,
+            key_id: &str,
+            _memory_id: &str,
+            _tenant_ref: &str,
+            _subject_ref: &str,
+        ) -> Result<(), BoundaryError> {
+            self.revoked
+                .lock()
+                .map_err(|_| BoundaryError::CipherUnavailable)?
+                .insert(key_id.to_owned());
+            Ok(())
+        }
+
+        fn rewrap_data_key(
+            &self,
+            old_key_id: &str,
+            wrapped_data_key: &[u8],
+            new_key_id: &str,
+            key_associated_data: &[u8],
+        ) -> Result<Vec<u8>, BoundaryError> {
+            let key = self.unwrap_data_key(old_key_id, wrapped_data_key, key_associated_data)?;
+            self.wrap(new_key_id, &key, key_associated_data)
+        }
+    }
+
+    fn test_aad() -> MemoryAssociatedData {
+        MemoryAssociatedData {
+            memory_id: "memory:one".into(),
+            tenant_ref: "tenant:one".into(),
+            subject_ref: "principal:one".into(),
+            application_ref: "application:iroka".into(),
+            purpose: Purpose::TaskContinuity,
+            classification: Classification::Confidential,
+            schema_version: 1,
+            record_version: 7,
+        }
+    }
+
+    #[test]
+    fn encrypts_and_decrypts_with_record_bound_aad_and_fresh_keys() {
+        let cipher = Aes256GcmSivMemoryCipher::new(TestKeyAuthority::default());
+        let aad = test_aad();
+        let first = cipher.seal(b"private memory", &aad).unwrap();
+        let second = cipher.seal(b"private memory", &aad).unwrap();
+
+        assert_eq!(cipher.open(&first, &aad).unwrap(), b"private memory");
+        assert_eq!(cipher.open(&second, &aad).unwrap(), b"private memory");
+        assert_ne!(first.key_id, second.key_id);
+        assert_ne!(first.nonce, second.nonce);
+        assert_ne!(first.wrapped_data_key, second.wrapped_data_key);
+        assert_eq!(first.format_version, CIPHER_FORMAT_VERSION);
+        assert_eq!(first.algorithm, CIPHER_ALGORITHM);
+    }
+
+    #[test]
+    fn rejects_ciphertext_tampering_and_scope_or_version_changes() {
+        let cipher = Aes256GcmSivMemoryCipher::new(TestKeyAuthority::default());
+        let aad = test_aad();
+        let mut payload = cipher.seal(b"private memory", &aad).unwrap();
+
+        payload.ciphertext[0] ^= 0x80;
+        assert_eq!(cipher.open(&payload, &aad), Err(BoundaryError::IntegrityFailure));
+
+        let payload = cipher.seal(b"private memory", &aad).unwrap();
+        let mut wrong_scope = aad.clone();
+        wrong_scope.subject_ref = "principal:other".into();
+        assert_eq!(cipher.open(&payload, &wrong_scope), Err(BoundaryError::IntegrityFailure));
+
+        let mut wrong_version = aad;
+        wrong_version.record_version += 1;
+        assert_eq!(cipher.open(&payload, &wrong_version), Err(BoundaryError::IntegrityFailure));
+    }
+
+    #[test]
+    fn rewrap_changes_only_the_wrapped_key_envelope_and_destroy_revokes_access() {
+        let cipher = Aes256GcmSivMemoryCipher::new(TestKeyAuthority::default());
+        let aad = test_aad();
+        let payload = cipher.seal(b"private memory", &aad).unwrap();
+        let rotated = cipher.rewrap_record_key(&payload, &aad, "test-kek-v2").unwrap();
+
+        assert_eq!(rotated.ciphertext, payload.ciphertext);
+        assert_eq!(rotated.nonce, payload.nonce);
+        assert_ne!(rotated.wrapped_data_key, payload.wrapped_data_key);
+        assert_eq!(rotated.key_id, "test-kek-v2");
+        assert_eq!(cipher.open(&rotated, &aad).unwrap(), b"private memory");
+
+        cipher.destroy_record_key(
+            &rotated.key_id,
+            &aad.memory_id,
+            &aad.tenant_ref,
+            &aad.subject_ref,
+        ).unwrap();
+        assert_eq!(cipher.open(&rotated, &aad), Err(BoundaryError::IntegrityFailure));
+    }
+
+    #[test]
+    fn rejects_unsupported_format_and_oversized_plaintext() {
+        let cipher = Aes256GcmSivMemoryCipher::new(TestKeyAuthority::default());
+        let aad = test_aad();
+        assert_eq!(
+            cipher.seal(&vec![0_u8; MAX_PLAINTEXT_BYTES + 1], &aad),
+            Err(BoundaryError::InvalidRequest)
+        );
+        let mut payload = cipher.seal(b"private memory", &aad).unwrap();
+        payload.format_version += 1;
+        assert_eq!(cipher.open(&payload, &aad), Err(BoundaryError::IntegrityFailure));
+    }
+
+    #[test]
+    fn canonical_aad_is_stable_and_unambiguous() {
+        let aad = test_aad();
+        assert_eq!(canonical_associated_data(&aad), canonical_associated_data(&aad));
+        let mut changed = aad;
+        changed.tenant_ref = "tenant:oneprincipal:one".into();
+        assert_ne!(canonical_associated_data(&changed).unwrap(), canonical_associated_data(&test_aad()).unwrap());
+    }
 }
