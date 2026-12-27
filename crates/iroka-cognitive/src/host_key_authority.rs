@@ -369,8 +369,12 @@ mod tests {
             "iroka-g05-key-revocation-{}-{}.sqlite",
             std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let (authority, aad) = fixture();
+        let (_, aad) = fixture();
         let key_id = "kek-v1";
+        let mut keys = BTreeMap::new();
+        keys.insert("kek-v1".to_owned(), [0x31; KEY_BYTES]);
+        keys.insert("kek-v2".to_owned(), [0x72; KEY_BYTES]);
+        let authority = SystemdCredentialKeyAuthority::for_test_with_db(keys.clone(), key_id, &path);
         let aad_bytes = crate::memory_crypto::canonical_associated_data(&aad).unwrap();
         let (stored_key_id, wrapped, _) = authority.create_wrapped_data_key(&aad_bytes).unwrap();
         assert_eq!(stored_key_id, key_id);
@@ -379,9 +383,6 @@ mod tests {
         ).unwrap();
         drop(authority);
 
-        let mut keys = BTreeMap::new();
-        keys.insert("kek-v1".to_owned(), [0x31; KEY_BYTES]);
-        keys.insert("kek-v2".to_owned(), [0x72; KEY_BYTES]);
         let reopened = SystemdCredentialKeyAuthority::for_test_with_db(keys, key_id, &path);
         assert_eq!(
             reopened.unwrap_data_key(key_id, &wrapped, &aad_bytes),
