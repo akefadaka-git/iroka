@@ -290,10 +290,16 @@ mod tests {
             open_canonical_record(&IdentityCipher, &wrong_tenant, &payload),
             Err(BoundaryError::IntegrityFailure)
         );
-        let mut altered = record;
+        let mut altered = record.clone();
         altered.candidate.provenance.recorded_by_ref = "actor:attacker".into();
         assert_eq!(
             validate_record_binding(&metadata, &altered),
+            Err(BoundaryError::IntegrityFailure)
+        );
+        let mut altered_content = record;
+        altered_content.candidate.content = "substituted plaintext".into();
+        assert_eq!(
+            validate_record_binding(&metadata, &altered_content),
             Err(BoundaryError::IntegrityFailure)
         );
     }

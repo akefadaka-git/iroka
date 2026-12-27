@@ -74,6 +74,7 @@ pub enum BoundaryError {
     ConsentRequired,
     ApprovalUnavailable,
     ApprovalRequired,
+    ApprovalReplay,
     ReviewerNotAuthorized,
     AuditUnavailable,
     CipherUnavailable,

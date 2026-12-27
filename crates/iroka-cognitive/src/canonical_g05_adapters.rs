@@ -442,7 +442,7 @@ fn runtime_classification(value: iroka_g05_memory::Classification) -> Classifica
 }
 fn map_reviewer_error(error: iroka_g05_memory::G05Error) -> BoundaryError {
     match error {
-        iroka_g05_memory::G05Error::ApprovalReplay => BoundaryError::ApprovalRequired,
+        iroka_g05_memory::G05Error::ApprovalReplay => BoundaryError::ApprovalReplay,
         iroka_g05_memory::G05Error::AuthorityUnavailable => BoundaryError::ApprovalUnavailable,
         iroka_g05_memory::G05Error::ReviewerNotAuthorized
         | iroka_g05_memory::G05Error::ApprovalBindingMismatch
@@ -649,4 +649,350 @@ mod tests {
         );
     }
 
+}
+
+
+#[cfg(test)]
+mod canonical_reviewer_authority_tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::sync::Arc;
+
+    use iroka_kernel::{
+        OwnerSecurityAction, OwnerSecurityCommandPayload, ReviewerKeyBinding,
+        ReviewerProofError, ReviewerProofPayload, ReviewerProofVerifier,
+        SignedOwnerSecurityCommand, SqliteSecurityStore, TrustedOwnerKey,
+    };
+
+    struct AllowG02;
+    impl iroka_g05_memory::G02AuthorizationAuthority for AllowG02 {
+        fn authorize_g05(
+            &self,
+            _request: &iroka_g05_memory::AuthorizationRequest,
+        ) -> Result<(), iroka_g05_memory::G05Error> {
+            Ok(())
+        }
+        fn authorize_organization_scope(
+            &self,
+            _request: &iroka_g05_memory::AuthorizationRequest,
+            _organization_ref: &str,
+        ) -> Result<(), iroka_g05_memory::G05Error> {
+            Ok(())
+        }
+    }
+
+    struct AllowDesignationKey;
+    impl iroka_g05_memory::ReviewerDesignationKeyResolver for AllowDesignationKey {
+        fn validate_reviewer_key_binding(
+            &self,
+            reviewer: &str,
+            key_ref: &str,
+            _now: u64,
+        ) -> Result<(), iroka_g05_memory::G05Error> {
+            if reviewer == "reviewer:alice" && key_ref == "reviewer-key-01" {
+                Ok(())
+            } else {
+                Err(iroka_g05_memory::G05Error::ReviewerNotAuthorized)
+            }
+        }
+    }
+
+    struct Bindings {
+        public_key: [u8; 32],
+    }
+    impl ReviewerKeyBindingResolver for Bindings {
+        fn resolve_current_binding(
+            &self,
+            _issuer: &str,
+            _subject: &str,
+            _credential_id: &str,
+            _key_id: &str,
+            _now: u64,
+        ) -> Result<Option<ReviewerKeyBinding>, ReviewerProofError> {
+            Ok(Some(ReviewerKeyBinding {
+                public_key: self.public_key,
+                not_before: 900,
+                not_after: 2_000,
+                revoked: false,
+                credential_revoked: false,
+                resolved_at: 1_200,
+            }))
+        }
+    }
+
+    struct TestTenantContext;
+    impl ResolvedTenantContext for TestTenantContext {
+        fn tenant_ref(&self) -> &str { "tenant:alpha" }
+        fn application_ref(&self) -> &str { "application:iroka" }
+        fn organization_ref(&self) -> Option<&str> { None }
+    }
+
+    struct Fixture {
+        authority: CanonicalG05ReviewerAuthority<Bindings, AllowDesignationKey>,
+        reviewer: VerifiedPrincipal,
+        tenant: TestTenantContext,
+        reviewer_signer: SigningKey,
+        record: iroka_g05_memory::MemoryRecord,
+    }
+
+    fn record_fixture() -> iroka_g05_memory::MemoryRecord {
+        let content = "authenticated durable record";
+        let actor = "actor:owner";
+        let provenance = iroka_g05_memory::Provenance {
+            kind: iroka_g05_memory::ProvenanceKind::OwnerApproved,
+            source_refs: vec!["source:approved".into()],
+            source_revision_refs: vec!["revision:1".into()],
+            derived_from: vec![],
+            recorded_by_ref: actor.into(),
+            recorded_at: 1_000,
+        };
+        iroka_g05_memory::MemoryRecord {
+            candidate: iroka_g05_memory::MemoryCandidate {
+                schema_id: iroka_g05_memory::RECORD_SCHEMA_ID.into(),
+                contract_version: iroka_g05_memory::CONTRACT_VERSION.into(),
+                memory_id: "memory:1".into(),
+                tenant_ref: "tenant:alpha".into(),
+                subject_ref: "org:alpha".into(),
+                actor_ref: actor.into(),
+                memory_class: iroka_g05_memory::MemoryClass::Durable,
+                content: content.into(),
+                content_sha256: iroka_g05_memory::sha256_hex(content.as_bytes()),
+                purpose: iroka_g05_memory::Purpose::OrganizationalContext,
+                classification: iroka_g05_memory::Classification::Confidential,
+                provenance,
+                confidence_milli: Some(950),
+                created_at: 1_000,
+                expires_at: None,
+                retention_policy_ref: "retention:durable-v1".into(),
+                episodic_opt_in_ref: None,
+                record_version: 1,
+            },
+            lifecycle_state: iroka_g05_memory::LifecycleState::PendingReview,
+            approval_ref: None,
+            approved_by_ref: None,
+            approved_at: None,
+            updated_at: 1_000,
+        }
+    }
+
+    fn fixture(designation_valid_until: u64, revoke: bool) -> Fixture {
+        let store = Arc::new(SqliteSecurityStore::open_in_memory().unwrap());
+        let owner_signer = SigningKey::from_bytes(&[73u8; 32]);
+        let owner_verifier = OwnerApprovalVerifier::new(
+            vec![TrustedOwnerKey {
+                owner_subject: "owner:test".into(),
+                key_id: "owner-key".into(),
+                public_key: owner_signer.verifying_key().to_bytes(),
+                not_before: 900,
+                not_after: 3_000,
+            }],
+            store.clone(),
+        ).unwrap();
+        let owner = VerifiedPrincipal::test_support_from_verified_credential(
+            "owner:test", "issuer:owner", "credential:owner",
+        );
+        let membership_payload = OwnerSecurityCommandPayload {
+            command_id: "membership:owner".into(),
+            owner_subject: "owner:test".into(),
+            key_id: "owner-key".into(),
+            issued_at: 1_000,
+            expires_at: 1_300,
+            action: OwnerSecurityAction::SetTenantMembership {
+                subject: "owner:test".into(),
+                tenant_id: "tenant:alpha".into(),
+                active: true,
+                version: 1,
+                reason: "canonical reviewer authority test fixture".into(),
+            },
+        };
+        let membership_signature = owner_signer
+            .sign(&membership_payload.signing_bytes().unwrap())
+            .to_bytes()
+            .to_vec();
+        let membership = SignedOwnerSecurityCommand::from_signature(
+            membership_payload, membership_signature,
+        );
+        owner_verifier.apply_security_command(&membership, 1_100).unwrap();
+        let tenant_resolver = TenantMembershipResolver::new(store.clone());
+        let owner_tenant = tenant_resolver
+            .resolve(&owner, "tenant:alpha", 1_100, 600)
+            .unwrap();
+
+        let reviewer_signer = SigningKey::from_bytes(&[91u8; 32]);
+        let reviewer = VerifiedPrincipal::test_support_from_verified_credential(
+            "reviewer:alice", "issuer:community", "credential:42",
+        );
+        let proof_verifier = ReviewerProofVerifier::new(
+            Bindings { public_key: reviewer_signer.verifying_key().to_bytes() },
+            store,
+        );
+        let g01 = iroka_g05_memory::KernelG01ReviewerProofAdapter::new(
+            proof_verifier,
+            AllowDesignationKey,
+        );
+        let registry = iroka_g05_memory::SqliteG05AuthorityRegistry::open_in_memory().unwrap();
+        registry.designate_reviewer(
+            &owner,
+            &owner_tenant,
+            "org:alpha",
+            "reviewer:alice",
+            "reviewer-key-01",
+            "designation:1",
+            1,
+            1_000,
+            designation_valid_until,
+            1_100,
+            &AllowG02,
+            &g01,
+        ).unwrap();
+        if revoke {
+            registry.revoke_reviewer_designation(
+                &owner,
+                &owner_tenant,
+                "org:alpha",
+                "designation:1",
+                "action:revoke",
+                1_150,
+                &AllowG02,
+            ).unwrap();
+        }
+        let authority = CanonicalG05ReviewerAuthority::new(registry, g01);
+        Fixture {
+            authority,
+            reviewer,
+            tenant: TestTenantContext,
+            reviewer_signer,
+            record: record_fixture(),
+        }
+    }
+
+    fn signed_receipt(
+        fixture: &Fixture,
+        proof_id: &str,
+        approval_ref: &str,
+    ) -> RuntimeDurableApprovalReceipt {
+        let record = &fixture.record;
+        let resource = format!(
+            "g05:durable-approval:{}:{}:{}:v{}:{}",
+            record.candidate.tenant_ref,
+            record.candidate.subject_ref,
+            record.candidate.memory_id,
+            record.candidate.record_version,
+            record.candidate.content_sha256,
+        );
+        let payload = ReviewerProofPayload {
+            proof_id: proof_id.into(),
+            issuer: "issuer:community".into(),
+            subject: "reviewer:alice".into(),
+            credential_id: "credential:42".into(),
+            reviewer_id: "reviewer:alice".into(),
+            designation_id: "designation:1".into(),
+            designation_version: 1,
+            key_id: "reviewer-key-01".into(),
+            approval_id: approval_ref.into(),
+            tenant_id: record.candidate.tenant_ref.clone(),
+            organization_id: record.candidate.subject_ref.clone(),
+            memory_id: record.candidate.memory_id.clone(),
+            record_version: record.candidate.record_version,
+            content_sha256: record.candidate.content_sha256.clone(),
+            purpose: "ORGANIZATIONAL_CONTEXT".into(),
+            classification: "CONFIDENTIAL".into(),
+            capability: "g05.memory.durable.approve".into(),
+            resource,
+            policy_version: iroka_g05_memory::CONTRACT_VERSION.into(),
+            issued_at: 1_100,
+            expires_at: 1_300,
+        };
+        let signature = fixture.reviewer_signer
+            .sign(&payload.signing_bytes().unwrap())
+            .to_bytes()
+            .to_vec();
+        let signed = SignedReviewerProof::from_signature(payload, signature);
+        RuntimeDurableApprovalReceipt {
+            approval_ref: approval_ref.into(),
+            designation_ref: "designation:1".into(),
+            designation_version: 1,
+            memory_id: record.candidate.memory_id.clone(),
+            tenant_ref: record.candidate.tenant_ref.clone(),
+            organization_ref: record.candidate.subject_ref.clone(),
+            subject_ref: record.candidate.subject_ref.clone(),
+            record_version: record.candidate.record_version,
+            content_sha256: record.candidate.content_sha256.clone(),
+            purpose: Purpose::OrganizationalContext,
+            classification: Classification::Confidential,
+            reviewer_ref: "reviewer:alice".into(),
+            policy_version: iroka_g05_memory::CONTRACT_VERSION.into(),
+            issued_at: 1_100,
+            expires_at: 1_300,
+            proof: serde_json::to_vec(&signed).unwrap(),
+        }
+    }
+
+    fn verify(
+        fixture: &Fixture,
+        receipt: &RuntimeDurableApprovalReceipt,
+    ) -> Result<(), BoundaryError> {
+        fixture.authority.verify_and_consume(
+            receipt,
+            &fixture.reviewer,
+            &fixture.tenant,
+            &fixture.record,
+            1_200,
+        )
+    }
+
+    #[test]
+    fn accepts_valid_record_bound_approval() {
+        let fixture = fixture(2_000, false);
+        let receipt = signed_receipt(&fixture, "proof:valid", "approval:valid");
+        assert_eq!(verify(&fixture, &receipt), Ok(()));
+    }
+
+    #[test]
+    fn rejects_wrong_tenant() {
+        let fixture = fixture(2_000, false);
+        let mut receipt = signed_receipt(&fixture, "proof:wrong-tenant", "approval:wrong-tenant");
+        receipt.tenant_ref = "tenant:other".into();
+        assert_eq!(verify(&fixture, &receipt), Err(BoundaryError::ReviewerNotAuthorized));
+    }
+
+    #[test]
+    fn rejects_wrong_organization() {
+        let fixture = fixture(2_000, false);
+        let mut receipt = signed_receipt(&fixture, "proof:wrong-org", "approval:wrong-org");
+        receipt.organization_ref = "org:other".into();
+        receipt.subject_ref = "org:other".into();
+        assert_eq!(verify(&fixture, &receipt), Err(BoundaryError::ReviewerNotAuthorized));
+    }
+
+    #[test]
+    fn rejects_expired_reviewer_designation() {
+        let fixture = fixture(1_150, false);
+        let receipt = signed_receipt(&fixture, "proof:expired-designation", "approval:expired-designation");
+        assert_eq!(verify(&fixture, &receipt), Err(BoundaryError::ReviewerNotAuthorized));
+    }
+
+    #[test]
+    fn rejects_revoked_reviewer_designation() {
+        let fixture = fixture(2_000, true);
+        let receipt = signed_receipt(&fixture, "proof:revoked-designation", "approval:revoked-designation");
+        assert_eq!(verify(&fixture, &receipt), Err(BoundaryError::ReviewerNotAuthorized));
+    }
+
+    #[test]
+    fn g01_rejects_replayed_signed_proof_before_g05_consumption() {
+        let fixture = fixture(2_000, false);
+        let receipt = signed_receipt(&fixture, "proof:replay", "approval:proof-replay");
+        assert_eq!(verify(&fixture, &receipt), Ok(()));
+        assert_eq!(verify(&fixture, &receipt), Err(BoundaryError::ReviewerNotAuthorized));
+    }
+
+    #[test]
+    fn g05_rejects_replayed_approval_even_with_a_fresh_g01_proof() {
+        let fixture = fixture(2_000, false);
+        let first = signed_receipt(&fixture, "proof:approval-first", "approval:single-use");
+        let second = signed_receipt(&fixture, "proof:approval-second", "approval:single-use");
+        assert_eq!(verify(&fixture, &first), Ok(()));
+        assert_eq!(verify(&fixture, &second), Err(BoundaryError::ApprovalReplay));
+    }
 }
