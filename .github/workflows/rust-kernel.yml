@@ -23,6 +23,8 @@ on:
       - "docs/architecture/G01-IDENTITY-CONTRACT.md"
       - "docs/constitutional/IGACMS-A3-IMPLEMENTATION-RECORD.md"
       - "docs/testing/POSTGRES-INTEGRATION.md"
+      - "docs/architecture/G01-P2-POSTGRES-SHARED-STORE-CONTRACT.md"
+      - "scripts/g01_v1_1_contract_audit.py"
       - ".github/workflows/rust-kernel.yml"
 
 permissions:
