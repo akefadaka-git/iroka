@@ -1,4 +1,4 @@
-name: Rust formatting artifact
+name: Rust G05 boundary preflight
 
 on:
   push:
@@ -36,6 +36,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Compile workspace targets without executing tests
         run: cargo check --workspace --all-targets --locked --features iroka-cognitive/test-support
+      - name: Run isolated G11 memory-audit tests
+        run: cargo test -p iroka-kernel memory_audit::tests --locked
       - name: Upload formatted memory module
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
