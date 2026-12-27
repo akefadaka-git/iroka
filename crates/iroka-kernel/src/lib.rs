@@ -11,6 +11,7 @@ mod governance;
 mod identity;
 mod identity_crypto;
 mod igacms;
+mod memory_audit;
 mod owner_approval;
 mod policy;
 mod request;
@@ -42,6 +43,10 @@ pub use igacms::{
     verify_genesis_with_trust_roots, Attestation, Fingerprint, Genesis, HistoricalArtifact,
     IgacmsError, MarkerAssertion, MigrationEvidence, MutationClass, MutationEvidence,
     ValidatedGenome, VerifiedGenesis,
+};
+pub use memory_audit::{
+    MemoryAuditError, MemoryLifecycleAuditSink, MemoryLifecycleEvent,
+    SqliteMemoryLifecycleAuditStore, MEMORY_EVENT_SCHEMA_ID, MEMORY_EVENT_SCHEMA_VERSION,
 };
 pub use owner_approval::{
     OwnerApprovalError, OwnerApprovalPayload, OwnerApprovalVerifier, OwnerSecurityAction,
