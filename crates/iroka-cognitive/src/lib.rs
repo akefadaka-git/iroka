@@ -21,6 +21,7 @@ mod memory;
 pub mod postgres_emergency_stop;
 pub mod production_runtime;
 pub mod production_g05_runtime;
+pub mod canonical_g05_adapters;
 pub mod provider_registry;
 
 use sha2::{Digest, Sha256};
