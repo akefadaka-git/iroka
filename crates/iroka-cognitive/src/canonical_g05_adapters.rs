@@ -367,6 +367,46 @@ mod tests {
         assert_eq!(map_classification(Classification::Restricted), CanonicalClassification::Restricted);
     }
 
+    struct TestAudit;
+    impl AuditSink for TestAudit {
+        fn append(&self, _: &iroka_kernel::AuditEvent) -> Result<(), iroka_kernel::AuditError> {
+            Ok(())
+        }
+    }
+
+    struct TestTenant;
+    impl ResolvedTenantContext for TestTenant {
+        fn tenant_ref(&self) -> &str { "tenant:1" }
+        fn application_ref(&self) -> &str { "application:1" }
+        fn organization_ref(&self) -> Option<&str> { None }
+    }
+
+    #[test]
+    fn organization_subject_is_preserved_for_canonical_g02_delegation() {
+        let principal = VerifiedPrincipal::test_support_from_verified_credential(
+            "reviewer:1", "issuer:test", "credential:test",
+        );
+        let request = AuthorizationRequest {
+            operation: Operation::ActivateDurable,
+            subject_ref: "organization:1".into(),
+            tenant_ref: "tenant:1".into(),
+            application_ref: "application:1".into(),
+            purpose: Purpose::OrganizationalContext,
+            classification: Classification::Confidential,
+            memory_id: Some("memory:1".into()),
+            recipient_refs: Vec::new(),
+            correlation_ref: "trace:approval:1".into(),
+        };
+        let canonical = KernelG05AuthorizationAdapter::<TestAudit>::canonical_request(
+            &principal,
+            &TestTenant,
+            &request,
+        ).expect("organization subject is a G02-governed target, not the reviewer identity");
+        assert_eq!(canonical.principal_ref, "reviewer:1");
+        assert_eq!(canonical.subject_ref, "organization:1");
+        assert_eq!(canonical.operation, CanonicalOperation::ActivateDurable);
+    }
+
     #[test]
     fn consent_administration_is_not_implicitly_granted_by_runtime_adapter() {
         struct Deny;
