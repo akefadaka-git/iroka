@@ -38,6 +38,10 @@ jobs:
         run: cargo check --workspace --all-targets --locked --features iroka-cognitive/test-support
       - name: Run isolated G11 memory-audit tests
         run: cargo test -p iroka-kernel memory_audit::tests --locked
+      - name: Run focused G01 reviewer-proof operation tests
+        run: cargo test -p iroka-kernel --lib reviewer_proof::tests --locked
+      - name: Run focused G05 operation-bound registry tests
+        run: cargo test -p iroka-g05-memory --lib registry::tests --locked
       - name: Run isolated G05 boundary contract tests
         run: cargo test -p iroka-cognitive memory_boundary::tests --locked --features iroka-cognitive/test-support
       - name: Run focused G05 encryption and key-lifecycle tests

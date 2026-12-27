@@ -324,7 +324,7 @@ mod tests {
             "CONFIDENTIAL","content.review","translation:chapter-1","policy:v1","test-operation:review",1200)
     }
     #[test]
-    fn verifies_exact_reviewer_identity_and_scope_then_consumes_once() {
+    fn verifies_exact_reviewer_identity_and_scope_with_operation_bound_retry() {
         let (key,v,principal)=fixture(false);
         let proof=signed(&key,"proof:once");
         let result=verify(&v,&proof,&principal).unwrap();

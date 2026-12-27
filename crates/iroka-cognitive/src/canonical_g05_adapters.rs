@@ -984,11 +984,13 @@ mod canonical_reviewer_authority_tests {
     }
 
     #[test]
-    fn g01_rejects_replayed_signed_proof_before_g05_consumption() {
+    fn g01_allows_exact_receipt_retry_for_operation_recovery() {
         let fixture = fixture(2_000, false);
-        let receipt = signed_receipt(&fixture, "proof:replay", "approval:proof-replay");
+        let receipt = signed_receipt(&fixture, "proof:recovery", "approval:recovery");
         assert_eq!(verify(&fixture, &receipt), Ok(()));
-        assert_eq!(verify(&fixture, &receipt), Err(BoundaryError::ReviewerNotAuthorized));
+        // G01 revalidates the signature/current key binding and returns the
+        // same operation-bound result so the durable journal can resume.
+        assert_eq!(verify(&fixture, &receipt), Ok(()));
     }
 
     #[test]

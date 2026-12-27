@@ -1064,7 +1064,7 @@ mod tests {
         );
     }
     #[test]
-    fn reviewer_scope_expiry_revocation_and_replay_fail_closed() {
+    fn reviewer_scope_expiry_revocation_and_exact_operation_retry() {
         let r = SqliteG05AuthorityRegistry::open_in_memory().unwrap();
         {
             let c = r.connection.lock().unwrap();
