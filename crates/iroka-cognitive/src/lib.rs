@@ -4,6 +4,7 @@
 //! never executes tools, mutates user data, or treats model output as authority.
 //! Network transports are supplied by deployment adapters implementing ModelProvider.
 
+pub mod brain;
 pub mod consent;
 pub mod consent_ledger;
 pub mod http;

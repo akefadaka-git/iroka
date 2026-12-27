@@ -124,7 +124,7 @@ This table is the status of the inspected PR #150 head, not a statement that the
 | Area | Observed implementation at inspected head | BMA disposition |
 |---|---|---|
 | Kernel/G01/G02 | Credential authentication and Kernel governance adapter; four decision outcomes map to fail-closed runtime errors | Existing authority retained; expand adversarial contract coverage |
-| BRAIN/G03 | `CognitiveRuntime` authenticates, requests governance, gates provider dispatch, validates bounded output and audits lifecycle | Partial vertical slice; full cognitive state machine not implemented |
+| BRAIN/G03 | `CognitiveRuntime` authenticates, requests governance, gates provider dispatch, validates bounded output and audits lifecycle; `brain.rs` adds typed bounded task transitions through GovernancePending | Partial — BMA-2 state engine exists, but provider/workflow integration and post-governance lifecycle are not implemented |
 | Model adapter | Provider trait and local-only HTTP v1; bounded blocking pool and output validation | Retain; external providers remain disabled |
 | G05 consent | Signed provider-consent verifier and SQLite atomic claim/revocation primitives exist but are deliberately not wired into HTTP/runtime | Staged only; no external execution and no general memory service |
 | G04/G06 | No complete knowledge retrieval or multimodal perception service in this PR slice | Contract/test design only |

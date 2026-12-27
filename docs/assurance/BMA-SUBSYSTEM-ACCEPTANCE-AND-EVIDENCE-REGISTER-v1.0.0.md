@@ -20,7 +20,7 @@
 | KERNEL | Authorization decisions are deterministic; no model/provider can authorize; stop and audit dependency errors fail closed | `crates/iroka-cognitive/tests/http_adapter.rs`; `tests/audit_failure_paths.rs`; Kernel integration suite | PARTIAL — historical exact-SHA CI pass; new BMA gate NOT RUN |
 | G01 | Invalid, expired, wrong-audience and revoked credentials never reach provider | Credential rejection test; Kernel identity tests | PARTIAL — expand revoked/expiry matrix at runtime boundary |
 | G02 | DENY, REQUIRE_APPROVAL and ESCALATE never dispatch; caller cannot supply authority or approval | `concrete_adapter_preserves_kernel_denial_without_provider_execution`; HTTP request contract excludes consent | PARTIAL — denial covered; approval-specific regression test added in this change; current SHA NOT RUN |
-| G03/BRAIN | Each cognitive transition is typed, bounded, correlated, cancellable; proposals are not effects | Existing `CognitiveRuntime` lifecycle tests | PARTIAL — current runtime is a single provider-assist vertical slice, not full BMA state machine |
+| G03/BRAIN | Each cognitive transition is typed, bounded, correlated, cancellable; proposals are not effects | `crates/iroka-cognitive/src/brain.rs`; `tests/brain_state_machine.rs`; existing `CognitiveRuntime` lifecycle tests | PARTIAL — deterministic BMA-2 state engine added in current candidate; provider/workflow integration and exact-SHA acceptance remain outstanding |
 | INGA | Deterministic topology/compute contracts, resource bounds, numerical stability and model-independent outputs | No INGA implementation or test suite in PR #150 | NOT IMPLEMENTED |
 | G04 | Retrieval enforces principal, tenant, purpose, classification, provenance and freshness | No complete G04 adapter in PR #150 | NOT IMPLEMENTED |
 | G05 | Memory reads/writes require consent/purpose/scope; expiry, revocation, replay, deletion and tenant isolation are enforced | `consent.rs`, `consent_ledger.rs` provide staged provider-consent primitives; not wired to runtime | PARTIAL / BLOCKED — no general memory service; external-provider path remains disabled |
@@ -50,6 +50,7 @@ The following tests are required before the corresponding subsystem can be accep
 | BMA-G11-01 | Missing audit sink or append failure blocks protected dispatch and records no false success | Failure-injection logs; existing audit failure suite | PASS (historical) |
 | BMA-G11-02 | Persisted G11 rows recompute to valid hashes and chain links; mutation/reorder/truncation detected | Independent verifier output and database integration logs | PASS (historical) |
 | BMA-G03-01 | Cognitive state transitions are bounded, typed and trace-correlated; malformed transition rejected | State-machine contract tests | NOT IMPLEMENTED |
+| BMA-G03-02 | BRAIN accepts only ordered phases, enforces transition budget/deadline/cancellation and stops at governance submission | `tests/brain_state_machine.rs`; exact-SHA CI output | NOT RUN (new candidate) |
 | BMA-INGA-01 | Topology, tensor dimensions, resource limits and deterministic baseline behavior are validated | INGA unit/property/benchmark suite | NOT IMPLEMENTED |
 | BMA-G04-01 | Retrieval cannot cross tenant, classification, purpose or access scope; freshness/provenance survive | G04 adversarial integration tests | NOT IMPLEMENTED |
 | BMA-G06-01 | Each supported modality validates size/format and retains provenance; unsupported modality fails explicitly | Per-modality test corpus | NOT IMPLEMENTED |
@@ -88,6 +89,16 @@ Never infer a pass from a green run on a different SHA. Do not rerun stale/orpha
 ## Closure rule
 
 A subsystem is accepted only when all mandatory tests for its current scope pass on the exact candidate SHA, all evidence is attached, and the responsible authority signs off. `PARTIAL`, `NOT RUN`, `NOT IMPLEMENTED` and `BLOCKED` are not completion states. Production enablement remains separately gated.
+
+
+## BMA-2 implementation candidate — bounded BRAIN task state
+
+- Candidate implementation adds `crates/iroka-cognitive/src/brain.rs` and exports it as `iroka_cognitive::brain`.
+- Typed task envelope binds schema version, task/request/correlation/causation references, opaque principal and tenant references, capability, resource, classification, purpose, exclusive deadline and bounded forward-transition budget.
+- Legal path is fixed: Accepted → Normalized → Perceived → Interpreted → ContextRequested → Attended → Reasoned → Predicted → Planned → GovernancePending.
+- Every transition records sequence, from/to stages, timestamp and correlation ID. Backward timestamps, illegal transitions, unsupported schema, malformed references, expired deadlines and exhausted budgets are rejected. Cancellation and deadline expiry are terminal.
+- GovernancePending is the final BRAIN state in this slice. There is deliberately no execution stage, authorization token, G02 policy mutation, G05 memory access, provider invocation, or G09 side effect in this module.
+- Acceptance tests added in `crates/iroka-cognitive/tests/brain_state_machine.rs`; exact-SHA CI status is NOT RUN until a push-triggered workflow completes. G03/BRAIN remains PARTIAL pending integration, independent assurance and further acceptance.
 
 
 ## Exact-SHA validation update — first BMA candidate
