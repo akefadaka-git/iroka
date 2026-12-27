@@ -119,3 +119,14 @@ No AEAD algorithm or production key-management provider is silently selected by 
 8. Only after steps 1–7 are reviewed and complete, run the full lifecycle suite against one exact SHA.
 
 Intermediate commits use the temporary `[defer-g05-lifecycle]` CI marker so the full lifecycle workflow remains skipped while prerequisites are incomplete. Remove this gate before final exact-SHA validation and before any merge. Semantic/vector retrieval remains deferred. External-provider execution remains disabled. No migration, real-user memory ingestion, merge, release or deployment is authorized.
+
+
+## 7. Cryptography and key-custody target selected
+
+Decision record: `docs/brain/G05-CRYPTO-KEY-CUSTODY-DECISION.md` (commit `b77eab3158218385e31ccab9ca17bf93bc8801cd`).
+
+The implementation target is now AES-256-GCM-SIV (RFC 8452), envelope encryption with one random DEK per record, and a dedicated IROKA G05 Key Authority whose production KEK is injected by the host secret-management facility (Linux reference: systemd encrypted credentials). The KEK is not stored in SQLite or the repository. The SQLite record repository, G11 audit outbox and derivative/key-deletion outbox must share one transaction boundary in the single-node adapter.
+
+This decision supersedes the earlier statement that no AEAD/key-custody target had been selected. It does **not** mean the cipher, key provider, repository or workers have been implemented or validated. The workspace currently declares Rust 1.75; select and pin an AES-GCM-SIV release compatible with that MSRV, or separately approve an MSRV change. The latest 0.12.x line requires Rust 1.85 and must not be adopted under the current workspace floor.
+
+Remaining implementation gates: pinned dependency and lockfile review; concrete AEAD and key authority; encrypted SQLite repository; transactional G11 and deletion outboxes; idempotent derivative/key workers; backup/WAL/tombstone recovery; revocation-race tests; exact-SHA focused validation. Full lifecycle validation remains deferred.
