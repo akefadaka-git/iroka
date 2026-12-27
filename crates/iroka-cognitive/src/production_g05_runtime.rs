@@ -18,7 +18,7 @@ use crate::{
     memory_boundary::{
         BoundaryError, EncryptedMemoryRepository, G02MemoryAuthorization,
         G05DesignatedReviewerAuthority, G05EpisodicConsentAuthority,
-        MemoryAssociatedData, MemoryLifecycleState, MemoryRecordMetadata,
+        MemoryAssociatedData, MemoryContentCipher, MemoryLifecycleState, MemoryRecordMetadata,
         Operation, ResolvedTenantContext, TenantAuthority,
     },
     memory_crypto::{Aes256GcmSivMemoryCipher, EnvelopeKeyLifecycle},
