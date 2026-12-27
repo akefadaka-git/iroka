@@ -469,6 +469,13 @@ impl SecurityStore for PostgresSecurityStore {
                 approval_id,
                 reason,
             } => ("revoke_approval", approval_id.clone(), reason.clone()),
+            RevocationTarget::TenantMembership {
+                subject, tenant_id, active, version, reason,
+            } => (
+                "set_tenant_membership",
+                format!("{subject}:{tenant_id}:v{version}:active={active}"),
+                reason.clone(),
+            ),
         };
         match target {
             RevocationTarget::Credential {
@@ -505,6 +512,33 @@ impl SecurityStore for PostgresSecurityStore {
                     &[&approval_id, &at, &reason],
                 )
                 .map_err(|_| SecurityStoreError::Unavailable)?;
+            }
+            RevocationTarget::TenantMembership {
+                subject, tenant_id, active, version, reason: _,
+            } => {
+                if subject.trim().is_empty() || tenant_id.trim().is_empty() || version == 0 {
+                    return Err(SecurityStoreError::InvalidVersion);
+                }
+                let version = as_i64(version)?;
+                let current = tx.query_opt(
+                    "SELECT version FROM tenant_memberships WHERE subject = $1 AND tenant_id = $2 FOR UPDATE",
+                    &[&subject, &tenant_id],
+                ).map_err(|_| SecurityStoreError::Unavailable)?;
+                if current.is_some_and(|row| {
+                    let current_version: i64 = row.get(0);
+                    version <= current_version
+                }) {
+                    return Err(SecurityStoreError::Rollback);
+                }
+                tx.execute(
+                    "INSERT INTO tenant_memberships(subject, tenant_id, active, version, updated_at, command_id)
+                     VALUES($1, $2, $3, $4, $5, $6)
+                     ON CONFLICT(subject, tenant_id) DO UPDATE SET
+                       active = EXCLUDED.active, version = EXCLUDED.version,
+                       updated_at = EXCLUDED.updated_at, command_id = EXCLUDED.command_id
+                     WHERE EXCLUDED.version > tenant_memberships.version",
+                    &[&subject, &tenant_id, &active, &version, &at, &command_id],
+                ).map_err(|_| SecurityStoreError::Unavailable)?;
             }
         }
         tx.execute(
