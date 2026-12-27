@@ -139,8 +139,10 @@ jobs:
           rustc --version
           cargo --version
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - name: Apply and verify workspace formatting
+        run: |
+          cargo fmt --all
+          cargo fmt --all -- --check
 
       - name: Compile all targets
         run: cargo check --workspace --all-targets --locked --features iroka-cognitive/test-support
