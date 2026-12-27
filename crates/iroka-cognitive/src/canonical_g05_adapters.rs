@@ -122,6 +122,7 @@ pub struct KernelG05AuthorizationAdapter<'a, S: AuditSink + Sync> {
     audit_sink: &'a S,
     policy: &'a Policy,
     max_membership_age_secs: u64,
+    clock: &'a dyn TrustedG05Clock,
 }
 
 impl<'a, S: AuditSink + Sync> KernelG05AuthorizationAdapter<'a, S> {
@@ -134,6 +135,7 @@ impl<'a, S: AuditSink + Sync> KernelG05AuthorizationAdapter<'a, S> {
         audit_sink: &'a S,
         policy: &'a Policy,
         max_membership_age_secs: u64,
+        clock: &'a dyn TrustedG05Clock,
     ) -> Result<Self, BoundaryError> {
         if max_membership_age_secs == 0 {
             return Err(BoundaryError::InvalidRequest);
@@ -146,6 +148,7 @@ impl<'a, S: AuditSink + Sync> KernelG05AuthorizationAdapter<'a, S> {
             audit_sink,
             policy,
             max_membership_age_secs,
+            clock,
         })
     }
 
@@ -187,8 +190,9 @@ impl<S: AuditSink + Sync> G02MemoryAuthorization for KernelG05AuthorizationAdapt
         principal: &VerifiedPrincipal,
         tenant: &dyn ResolvedTenantContext,
         request: &AuthorizationRequest,
-        now: u64,
+        _now: u64,
     ) -> Result<(), BoundaryError> {
+        let now = self.clock.unix_seconds()?;
         let canonical = Self::canonical_request(principal, tenant, request)?;
         let kernel_tenant = Self::kernel_tenant(tenant)?;
         let adapter = iroka_g05_memory::KernelG02AuthorizationAdapter::new(
@@ -212,8 +216,9 @@ impl<S: AuditSink + Sync> G02MemoryAuthorization for KernelG05AuthorizationAdapt
         tenant: &dyn ResolvedTenantContext,
         organization_ref: &str,
         request: &AuthorizationRequest,
-        now: u64,
+        _now: u64,
     ) -> Result<(), BoundaryError> {
+        let now = self.clock.unix_seconds()?;
         let canonical = Self::canonical_request(principal, tenant, request)?;
         let kernel_tenant = Self::kernel_tenant(tenant)?;
         let adapter = iroka_g05_memory::KernelG02AuthorizationAdapter::new(
@@ -384,10 +389,4 @@ mod tests {
         );
     }
 
-    struct TestTenant;
-    impl ResolvedTenantContext for TestTenant {
-        fn tenant_ref(&self) -> &str { "tenant:1" }
-        fn application_ref(&self) -> &str { "application:1" }
-        fn organization_ref(&self) -> Option<&str> { None }
-    }
 }
