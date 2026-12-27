@@ -2,8 +2,9 @@
 //!
 //! These are ports, not a runnable memory service. A production composition is
 //! intentionally unavailable until the canonical tenant authority, G02 memory
-//! authorization, G05 consent/reviewer authorities, G11 lifecycle sink, and
-//! encrypted repository are implemented and independently reviewed.
+//! authorization, G05 consent/reviewer authorities, and encrypted repository
+//! are implemented and independently reviewed. The Kernel exposes a separate
+//! G11 versioned, content-free memory lifecycle audit stream.
 //!
 //! G05 MUST receive a G01-verified principal. It MUST resolve tenant context
 //! server-side, authorize before metadata/content access, and keep memory
@@ -144,6 +145,20 @@ pub trait G02MemoryAuthorization: Send + Sync {
         request: &AuthorizationRequest,
         now: u64,
     ) -> Result<(), BoundaryError>;
+
+    /// Organization-scoped reviewer administration is separate from global
+    /// capability authorization. The default is DENY until G02 supplies a
+    /// canonical, current delegation authority.
+    fn authorize_organization_scope(
+        &self,
+        _principal: &VerifiedPrincipal,
+        _tenant: &dyn ResolvedTenantContext,
+        _organization_ref: &str,
+        _request: &AuthorizationRequest,
+        _now: u64,
+    ) -> Result<(), BoundaryError> {
+        Err(BoundaryError::ReviewerNotAuthorized)
+    }
 }
 
 /// Opaque reference to an explicit, purpose-bound episodic opt-in.
@@ -186,25 +201,34 @@ pub trait G05EpisodicConsentAuthority: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DurableApprovalReceipt {
     pub approval_ref: String,
+    pub designation_ref: String,
+    pub designation_version: u64,
     pub memory_id: String,
     pub tenant_ref: String,
+    pub organization_ref: String,
     pub subject_ref: String,
+    pub record_version: u64,
     pub content_sha256: String,
+    pub purpose: Purpose,
+    pub classification: Classification,
     pub reviewer_ref: String,
+    pub policy_version: String,
     pub issued_at: u64,
     pub expires_at: u64,
+    /// Opaque signed proof. G05 must delegate cryptographic verification to G01.
     pub proof: Vec<u8>,
 }
 
 /// G05 reviewer authority. It must resolve current organization-scoped reviewer
-/// designation and check proof signature, exact record binding, expiry,
-/// revocation and single-use replay state.
+/// designation, delegate proof cryptography/key binding to G01, and check exact
+/// organization/tenant/reviewer/memory/version/digest/purpose/classification
+/// binding, expiry, revocation and single-use replay state.
 pub trait G05DesignatedReviewerAuthority: Send + Sync {
     fn verify_and_consume(
         &self,
         receipt: &DurableApprovalReceipt,
         reviewer: &VerifiedPrincipal,
-        organization_ref: &str,
+        tenant: &dyn ResolvedTenantContext,
         now: u64,
     ) -> Result<(), BoundaryError>;
 }
@@ -218,6 +242,7 @@ pub struct EncryptedPayload {
     pub algorithm: String,
     pub key_id: String,
     pub nonce: Vec<u8>,
+    pub wrapped_data_key: Vec<u8>,
     pub ciphertext: Vec<u8>,
 }
 
@@ -251,6 +276,26 @@ pub trait MemoryContentCipher: Send + Sync {
         payload: &EncryptedPayload,
         associated_data: &MemoryAssociatedData,
     ) -> Result<Vec<u8>, BoundaryError>;
+}
+
+/// Per-record envelope-key lifecycle. Implementations must use server-side
+/// key custody. Deletion destroys or irreversibly invalidates the record DEK;
+/// rotation rewraps the DEK without exposing plaintext.
+pub trait MemoryKeyLifecycleAuthority: Send + Sync {
+    fn destroy_record_key(
+        &self,
+        key_id: &str,
+        memory_id: &str,
+        tenant_ref: &str,
+        subject_ref: &str,
+    ) -> Result<(), BoundaryError>;
+
+    fn rewrap_record_key(
+        &self,
+        payload: &EncryptedPayload,
+        associated_data: &MemoryAssociatedData,
+        new_key_id: &str,
+    ) -> Result<EncryptedPayload, BoundaryError>;
 }
 
 /// Governed G05 record lifecycle. Only the authorized state machine may
@@ -292,11 +337,21 @@ pub struct MemoryRecordMetadata {
 
 /// Derivative deletion work item persisted by the repository outbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeletionWorkKind {
+    Derivative,
+    RecordKey,
+}
+
+/// Durable, idempotent deletion work item. Record-key destruction is a
+/// first-class work item and must complete before ciphertext is purged.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingDerivativeDeletion {
     pub deletion_id: String,
     pub memory_id: String,
+    pub kind: DeletionWorkKind,
     pub target: String,
     pub artifact_ref: String,
+    pub key_id: Option<String>,
     pub idempotency_key: String,
 }
 
@@ -355,6 +410,20 @@ pub trait EncryptedMemoryRepository: Send + Sync {
         &self,
         deletion_id: &str,
     ) -> Result<(), BoundaryError>;
+
+    /// Purge the primary ciphertext only after all derivative and record-key
+    /// work items have been acknowledged. A pending tombstone survives backups.
+    fn finalize_deletion_after_outbox(
+        &self,
+        tenant_ref: &str,
+        subject_ref: &str,
+        memory_id: &str,
+        expected_version: u64,
+    ) -> Result<(), BoundaryError>;
+
+    /// Run before serving reads after startup/restore. Reconcile tombstones and
+    /// pending outboxes so backup restoration cannot resurrect deleted records.
+    fn recover_and_reconcile(&self) -> Result<(), BoundaryError>;
 }
 
 /// Idempotent deletion worker port for caches, indexes, replicas and external
