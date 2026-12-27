@@ -6,6 +6,7 @@
 mod assurance;
 mod audit_store;
 mod decision;
+pub mod g01_authority_registry;
 mod g01_compatibility;
 mod g01_identity_root;
 mod g01_lineage;
@@ -26,6 +27,14 @@ mod trust_lifecycle;
 pub use assurance::{record_decision, AuditError, AuditEvent, AuditSink};
 pub use audit_store::{AuditStoreError, SqliteAuditSink};
 pub use decision::{Decision, DecisionCode, DecisionReason};
+pub use g01_authority_registry::{
+    evaluate_identity_root_production, AlgorithmPolicyRecord, CompatibilityContract,
+    CompatibilityPolicy, G01RegistryError, IdentityRootProductionContext, IdentityRootRecord,
+    IdentitySuccessionProof, MigrationArtifactError, MigrationArtifactResolver,
+    SignedCompatibilityRegistryEnvelope, SignedG01AuthoritySnapshot,
+    SignedIdentityRootRegistryEnvelope, SignedIdentitySuccessionProof,
+    SignedSuccessionRegistryEnvelope, SqliteG01AuthorityStore, SuccessionResolutionContext,
+};
 pub use g01_compatibility::{
     evaluate_compatibility, CompatibilityDecision, CompatibilityError, CompatibilityEvidence,
     CompatibilityInput, CompatibilityOutput, CompatibilityProof, CompatibilityResolver,
@@ -72,7 +81,7 @@ pub use reviewer_proof::{
     ReviewerKeyBinding, ReviewerKeyBindingResolver, ReviewerProofError, ReviewerProofPayload,
     ReviewerProofVerifier, SignedReviewerProof, VerifiedReviewerProof,
 };
-pub use security_store::{SecurityStoreError, SqliteSecurityStore};
+pub use security_store::{AuthorityCheckpointStore, SecurityStoreError, SqliteSecurityStore};
 pub use service::authorize_authenticated_with_owner_approval;
 #[cfg(test)]
 pub(crate) use service::{authorize, authorize_authenticated};
