@@ -19,17 +19,19 @@ pub enum SecurityStoreError {
     InvalidVersion,
     AuthorityCheckpointRollback,
     AuthorityCheckpointConflict,
+    SignerRevoked,
+    CommandConflict,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ApprovalConsumptionError {
+pub enum ApprovalConsumptionError {
     Store(SecurityStoreError),
     SigningKeyRevoked,
     ApprovalRevoked,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum RevocationTarget {
+pub enum RevocationTarget {
     Credential {
         issuer: String,
         credential_id: String,
@@ -53,7 +55,7 @@ pub(crate) enum RevocationTarget {
     },
 }
 
-pub(crate) struct ApprovalReceipt<'a> {
+pub struct ApprovalReceipt<'a> {
     pub approval_id: &'a str,
     pub payload_digest: &'a [u8],
     pub owner_subject: &'a str,
