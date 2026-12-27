@@ -298,6 +298,44 @@ mod tests {
     }
 
     #[test]
+    fn record_revocation_is_linearizable_against_concurrent_unwraps() {
+        use std::sync::{Arc, Barrier};
+
+        let (authority, aad) = fixture();
+        let aad_bytes = crate::memory_crypto::canonical_associated_data(&aad).unwrap();
+        let (key_id, wrapped, _) = authority.create_wrapped_data_key(&aad_bytes).unwrap();
+        let authority = Arc::new(authority);
+        let barrier = Arc::new(Barrier::new(5));
+        let mut readers = Vec::new();
+
+        for _ in 0..4 {
+            let authority = Arc::clone(&authority);
+            let barrier = Arc::clone(&barrier);
+            let key_id = key_id.clone();
+            let wrapped = wrapped.clone();
+            let aad_bytes = aad_bytes.clone();
+            readers.push(std::thread::spawn(move || {
+                barrier.wait();
+                authority.unwrap_data_key(&key_id, &wrapped, &aad_bytes)
+            }));
+        }
+
+        barrier.wait();
+        authority.destroy_record_key(
+            &key_id, &aad.memory_id, &aad.tenant_ref, &aad.subject_ref,
+        ).unwrap();
+
+        for reader in readers {
+            let result = reader.join().unwrap();
+            assert!(result.is_ok() || result == Err(BoundaryError::IntegrityFailure));
+        }
+        assert_eq!(
+            authority.unwrap_data_key(&key_id, &wrapped, &aad_bytes),
+            Err(BoundaryError::IntegrityFailure)
+        );
+    }
+
+    #[test]
     fn unknown_kek_and_malformed_wrapped_dek_fail_closed() {
         let (authority, aad) = fixture();
         let cipher = Aes256GcmSivMemoryCipher::new(authority);

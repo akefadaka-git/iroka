@@ -37,7 +37,7 @@ impl SqliteEncryptedMemoryRepository {
     }
 
     #[cfg(test)]
-    fn open_in_memory() -> Result<Self, BoundaryError> {
+    pub(crate) fn open_in_memory() -> Result<Self, BoundaryError> {
         let connection = Connection::open_in_memory()
             .map_err(|_| BoundaryError::RepositoryUnavailable)?;
         Self::initialize(connection, Path::new(":memory:"))
