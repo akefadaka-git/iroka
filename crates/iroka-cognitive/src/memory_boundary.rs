@@ -238,6 +238,7 @@ pub trait G05DesignatedReviewerAuthority: Send + Sync {
         receipt: &DurableApprovalReceipt,
         reviewer: &VerifiedPrincipal,
         tenant: &dyn ResolvedTenantContext,
+        record: &iroka_g05_memory::MemoryRecord,
         now: u64,
     ) -> Result<(), BoundaryError>;
 }

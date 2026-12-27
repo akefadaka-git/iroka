@@ -226,8 +226,10 @@ impl<S: AuditSink + Sync> crate::G02AuthorizationAuthority for KernelG02Authoriz
         request: &crate::AuthorizationRequest,
         organization_ref: &str,
     ) -> Result<(), G05Error> {
-        if !matches!(request.operation, Operation::DesignateReviewer | Operation::RevokeReviewerDesignation)
-            || request.subject_ref != organization_ref
+        if !matches!(
+            request.operation,
+            Operation::DesignateReviewer | Operation::RevokeReviewerDesignation | Operation::ActivateDurable
+        ) || request.subject_ref != organization_ref
         {
             return Err(G05Error::ReviewerNotAuthorized);
         }

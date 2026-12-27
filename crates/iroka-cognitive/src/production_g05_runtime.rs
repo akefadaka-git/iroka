@@ -340,10 +340,50 @@ where
             || receipt.reviewer_ref != reviewer.subject()
             || receipt.organization_ref != request.subject_ref
             || receipt.subject_ref != request.subject_ref
+            || receipt.policy_version != iroka_g05_memory::CONTRACT_VERSION
+            || receipt.record_version == 0
+            || receipt.designation_ref.trim().is_empty()
+            || receipt.designation_version == 0
         {
             return Err(BoundaryError::ReviewerNotAuthorized);
         }
-        self.reviewers.verify_and_consume(receipt, reviewer, &tenant, now)
+
+        // Activation is authorized before either metadata or ciphertext is read.
+        let memory_id = request.memory_id.as_deref().ok_or(BoundaryError::InvalidRequest)?;
+        let metadata = self.repository.read_metadata(
+            &request.tenant_ref,
+            &request.subject_ref,
+            memory_id,
+        )?.ok_or(BoundaryError::RecordNotFound)?;
+        validate_metadata_scope(&metadata, request)?;
+        if metadata.memory_class != crate::memory_boundary::MemoryClass::Durable
+            || metadata.lifecycle_state != MemoryLifecycleState::PendingReview
+            || metadata.record_version != receipt.record_version
+            || metadata.content_sha256 != receipt.content_sha256
+        {
+            return Err(BoundaryError::IntegrityFailure);
+        }
+        let payload = self.repository.read_payload(
+            &metadata.tenant_ref,
+            &metadata.subject_ref,
+            &metadata.memory_id,
+            metadata.record_version,
+        )?;
+        let record = crate::canonical_g05_record::open_canonical_record(
+            &self.cipher,
+            &metadata,
+            &payload,
+        )?;
+        if record.candidate.memory_class != iroka_g05_memory::MemoryClass::Durable
+            || record.lifecycle_state != iroka_g05_memory::LifecycleState::PendingReview
+            || record.candidate.record_version != receipt.record_version
+            || record.candidate.content_sha256 != receipt.content_sha256
+            || record.candidate.purpose != canonical_purpose(request.purpose)
+            || record.candidate.classification != canonical_classification(request.classification)
+        {
+            return Err(BoundaryError::IntegrityFailure);
+        }
+        self.reviewers.verify_and_consume(receipt, reviewer, &tenant, &record, now)
     }
 
     /// G11 items are acknowledged only after canonical sink acceptance.
@@ -384,6 +424,26 @@ where
 
     pub fn reviewer_authority(&self) -> &R {
         &self.reviewers
+    }
+}
+
+fn canonical_purpose(value: crate::memory_boundary::Purpose) -> iroka_g05_memory::Purpose {
+    match value {
+        crate::memory_boundary::Purpose::TaskContinuity => iroka_g05_memory::Purpose::TaskContinuity,
+        crate::memory_boundary::Purpose::UserPreference => iroka_g05_memory::Purpose::UserPreference,
+        crate::memory_boundary::Purpose::ProjectContext => iroka_g05_memory::Purpose::ProjectContext,
+        crate::memory_boundary::Purpose::OrganizationalContext => iroka_g05_memory::Purpose::OrganizationalContext,
+        crate::memory_boundary::Purpose::OperationalHistory => iroka_g05_memory::Purpose::OperationalHistory,
+        crate::memory_boundary::Purpose::AuthorizedSystemAssurance => iroka_g05_memory::Purpose::AuthorizedSystemAssurance,
+    }
+}
+
+fn canonical_classification(value: crate::memory_boundary::Classification) -> iroka_g05_memory::Classification {
+    match value {
+        crate::memory_boundary::Classification::Public => iroka_g05_memory::Classification::Public,
+        crate::memory_boundary::Classification::Internal => iroka_g05_memory::Classification::Internal,
+        crate::memory_boundary::Classification::Confidential => iroka_g05_memory::Classification::Confidential,
+        crate::memory_boundary::Classification::Restricted => iroka_g05_memory::Classification::Restricted,
     }
 }
 

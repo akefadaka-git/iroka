@@ -7,7 +7,8 @@
 
 use iroka_kernel::{
     AuditSink, OrganizationAuthorityResolver, OwnerApprovalVerifier, Policy,
-    TenantContext, TenantMembershipResolver, VerifiedGenesis, VerifiedPrincipal,
+    ReviewerKeyBindingResolver, ReviewerProofVerifier, SignedReviewerProof,
+    SqliteSecurityStore, TenantContext, TenantMembershipResolver, VerifiedGenesis, VerifiedPrincipal,
 };
 use iroka_g05_memory::{
     AuthorizationRequest as CanonicalAuthorizationRequest,
@@ -21,7 +22,8 @@ use iroka_g05_memory::{
 use crate::memory_boundary::{
     AuthorizationRequest, BoundaryError, Classification, G02MemoryAuthorization,
     G05EpisodicConsentAuthority, EpisodicConsentRef, Operation, Purpose,
-    ResolvedTenantContext, TenantAuthority,
+    ResolvedTenantContext, TenantAuthority, G05DesignatedReviewerAuthority,
+    DurableApprovalReceipt as RuntimeDurableApprovalReceipt,
 };
 
 /// Server clock contract. Implementations must use a trusted clock source and
@@ -328,6 +330,123 @@ where
             now,
             &self.g02,
         ).map_err(map_consent_error)
+    }
+}
+
+
+/// Canonical reviewer authority bridge for the production runtime. The signed
+/// proof is decoded from the receipt, cryptographically verified and consumed by
+/// G01, then only the opaque VerifiedReviewerProof plus authenticated canonical
+/// MemoryRecord are passed to the G05 designation/approval registry.
+pub struct CanonicalG05ReviewerAuthority<R, D> {
+    registry: iroka_g05_memory::SqliteG05AuthorityRegistry,
+    g01: iroka_g05_memory::KernelG01ReviewerProofAdapter<R, D>,
+}
+
+impl<R, D> CanonicalG05ReviewerAuthority<R, D> {
+    pub fn new(
+        registry: iroka_g05_memory::SqliteG05AuthorityRegistry,
+        g01: iroka_g05_memory::KernelG01ReviewerProofAdapter<R, D>,
+    ) -> Self {
+        Self { registry, g01 }
+    }
+}
+
+impl<R, D> G05DesignatedReviewerAuthority for CanonicalG05ReviewerAuthority<R, D>
+where
+    R: ReviewerKeyBindingResolver,
+    D: iroka_g05_memory::ReviewerDesignationKeyResolver,
+{
+    fn verify_and_consume(
+        &self,
+        receipt: &RuntimeDurableApprovalReceipt,
+        reviewer: &VerifiedPrincipal,
+        tenant: &dyn ResolvedTenantContext,
+        record: &iroka_g05_memory::MemoryRecord,
+        now: u64,
+    ) -> Result<(), BoundaryError> {
+        if tenant.tenant_ref() != receipt.tenant_ref
+            || reviewer.subject() != receipt.reviewer_ref
+            || record.candidate.memory_class != iroka_g05_memory::MemoryClass::Durable
+            || record.lifecycle_state != iroka_g05_memory::LifecycleState::PendingReview
+            || receipt.organization_ref != record.candidate.subject_ref
+            || receipt.subject_ref != record.candidate.subject_ref
+            || receipt.tenant_ref != record.candidate.tenant_ref
+            || receipt.memory_id != record.candidate.memory_id
+            || receipt.record_version != record.candidate.record_version
+            || receipt.content_sha256 != record.candidate.content_sha256
+            || receipt.purpose != runtime_purpose(record.candidate.purpose)
+            || receipt.classification != runtime_classification(record.candidate.classification)
+            || receipt.policy_version != iroka_g05_memory::CONTRACT_VERSION
+            || receipt.issued_at >= receipt.expires_at
+            || receipt.expires_at <= now
+            || receipt.designation_ref.trim().is_empty()
+            || receipt.designation_version == 0
+        {
+            return Err(BoundaryError::ReviewerNotAuthorized);
+        }
+
+        let signed: SignedReviewerProof = serde_json::from_slice(&receipt.proof)
+            .map_err(|_| BoundaryError::ReviewerNotAuthorized)?;
+        if signed.payload.designation_id != receipt.designation_ref
+            || signed.payload.designation_version != receipt.designation_version
+            || signed.payload.issued_at != receipt.issued_at
+            || signed.payload.expires_at != receipt.expires_at
+        {
+            return Err(BoundaryError::ReviewerNotAuthorized);
+        }
+
+        let canonical_receipt = iroka_g05_memory::DurableApprovalReceipt {
+            approval_ref: receipt.approval_ref.clone(),
+            memory_id: receipt.memory_id.clone(),
+            tenant_ref: receipt.tenant_ref.clone(),
+            subject_ref: receipt.organization_ref.clone(),
+            content_sha256: receipt.content_sha256.clone(),
+            reviewer_ref: receipt.reviewer_ref.clone(),
+            issued_at: receipt.issued_at,
+            expires_at: receipt.expires_at,
+            proof_ref: signed.payload.proof_id.clone(),
+        };
+        let verified = self.g01.verify_signed_approval(
+            &signed, reviewer, &canonical_receipt, record, now,
+        ).map_err(|_| BoundaryError::ReviewerNotAuthorized)?;
+
+        let g05 = iroka_g05_memory::RegistryDesignatedReviewerAuthority::new(
+            self.registry.clone(),
+            iroka_g05_memory::KernelG01ReviewerProofAuthority,
+        );
+        g05.verify_designated_reviewer(
+            &canonical_receipt, &verified, record, &receipt.organization_ref, now,
+        ).map_err(map_reviewer_error)
+    }
+}
+
+fn runtime_purpose(value: iroka_g05_memory::Purpose) -> Purpose {
+    match value {
+        iroka_g05_memory::Purpose::TaskContinuity => Purpose::TaskContinuity,
+        iroka_g05_memory::Purpose::UserPreference => Purpose::UserPreference,
+        iroka_g05_memory::Purpose::ProjectContext => Purpose::ProjectContext,
+        iroka_g05_memory::Purpose::OrganizationalContext => Purpose::OrganizationalContext,
+        iroka_g05_memory::Purpose::OperationalHistory => Purpose::OperationalHistory,
+        iroka_g05_memory::Purpose::AuthorizedSystemAssurance => Purpose::AuthorizedSystemAssurance,
+    }
+}
+fn runtime_classification(value: iroka_g05_memory::Classification) -> Classification {
+    match value {
+        iroka_g05_memory::Classification::Public => Classification::Public,
+        iroka_g05_memory::Classification::Internal => Classification::Internal,
+        iroka_g05_memory::Classification::Confidential => Classification::Confidential,
+        iroka_g05_memory::Classification::Restricted => Classification::Restricted,
+    }
+}
+fn map_reviewer_error(error: iroka_g05_memory::G05Error) -> BoundaryError {
+    match error {
+        iroka_g05_memory::G05Error::ApprovalReplay => BoundaryError::ApprovalRequired,
+        iroka_g05_memory::G05Error::AuthorityUnavailable => BoundaryError::ApprovalUnavailable,
+        iroka_g05_memory::G05Error::ReviewerNotAuthorized
+        | iroka_g05_memory::G05Error::ApprovalBindingMismatch
+        | iroka_g05_memory::G05Error::ApprovalExpired => BoundaryError::ReviewerNotAuthorized,
+        _ => BoundaryError::ApprovalUnavailable,
     }
 }
 
