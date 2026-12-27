@@ -384,7 +384,7 @@ mod tests {
         );
         assert_eq!(
             adapter.grant_opt_in(
-                &VerifiedPrincipal::test_support_from_verified_credential("p".into(), "i".into(), "c".into()),
+                &VerifiedPrincipal::from_verified_credential("p".into(), "i".into(), "c".into()),
                 &TestTenant,
                 Purpose::TaskContinuity,
                 200,
