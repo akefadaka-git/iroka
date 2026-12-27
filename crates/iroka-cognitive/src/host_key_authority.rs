@@ -303,7 +303,7 @@ mod tests {
         let cipher = Aes256GcmSivMemoryCipher::new(authority);
         let mut payload = cipher.seal(b"private", &aad).unwrap();
         payload.key_id = "unknown".into();
-        assert_eq!(cipher.open(&payload, &aad), Err(BoundaryError::CipherUnavailable));
+        assert_eq!(cipher.open(&payload, &aad), Err(BoundaryError::IntegrityFailure));
         payload.key_id = "kek-v1".into();
         payload.wrapped_data_key.pop();
         assert_eq!(cipher.open(&payload, &aad), Err(BoundaryError::IntegrityFailure));
