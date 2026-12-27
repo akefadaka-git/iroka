@@ -73,6 +73,13 @@ At exact SHA `6d8568cf18e57391d15b58a7bfb8447d81c6c18b`:
 
 Run #52075289305, job #161019196447. This was a compile-only workspace check plus the isolated G11 audit test module; it was **not** the full G05 lifecycle suite. The initial dead-code warning from the test-only prototype was removed and the subsequent compile check completed without warnings.
 
+At exact SHA `3f92da844d34381667a3d2682c57c7a8516569fe`, the isolated G05 boundary tests also passed:
+
+- `memory_boundary::tests::organization_reviewer_authority_defaults_to_deny`
+- `memory_boundary::tests::unavailable_g11_sink_fails_closed`
+
+Result: **2 passed, 0 failed**. Run #52075570945, job #161020049356. The full lifecycle suite remains deferred.
+
 **Limits:** this G11 store is currently a single-node SQLite implementation. There is no external checkpoint anchoring, no cross-database atomicity, and no concrete G05 repository/outbox adapter yet. The ports are not a runnable production memory service.
 
 ## 4. Encrypted persistence requirements
