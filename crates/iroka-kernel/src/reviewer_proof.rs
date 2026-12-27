@@ -218,6 +218,7 @@ impl<R: ReviewerKeyBindingResolver> ReviewerProofVerifier<R> {
         expected_capability: &str,
         expected_resource: &str,
         expected_policy_version: &str,
+        operation_id: &str,
         now: u64,
     ) -> Result<VerifiedReviewerProof, ReviewerProofError> {
         let p = &proof.payload;
@@ -229,7 +230,7 @@ impl<R: ReviewerKeyBindingResolver> ReviewerProofVerifier<R> {
             expected_reviewer_id, expected_approval_id, expected_tenant_id,
             expected_organization_id, expected_designation_id, expected_key_id, expected_memory_id,
             expected_content_sha256, expected_purpose, expected_classification, expected_capability, expected_resource,
-            expected_policy_version] {
+            expected_policy_version, operation_id] {
             if value.trim().is_empty() || value.len() > 512 { return Err(ReviewerProofError::Malformed); }
         }
         if p.designation_version == 0 || p.record_version == 0
@@ -266,7 +267,7 @@ impl<R: ReviewerKeyBindingResolver> ReviewerProofVerifier<R> {
         let signature = Signature::from_slice(&proof.signature).map_err(|_| ReviewerProofError::Malformed)?;
         key.verify(&bytes, &signature).map_err(|_| ReviewerProofError::InvalidSignature)?;
         let digest = Sha256::digest(&bytes);
-        self.store.consume_reviewer_proof(&p.issuer, &p.credential_id, &p.proof_id, digest.as_slice(), now)
+        self.store.consume_reviewer_proof_for_operation(&p.issuer, &p.credential_id, &p.proof_id, digest.as_slice(), operation_id, now)
             .map_err(|error| match error {
                 SecurityStoreError::ConflictingVersion => ReviewerProofError::Replay,
                 other => ReviewerProofError::from(other),
@@ -320,7 +321,7 @@ mod tests {
         -> Result<VerifiedReviewerProof,ReviewerProofError> {
         v.verify_and_consume(p,principal,"reviewer:maale-01","approval:17","tenant:alpha",
             "org:alpha","designation:1",3,"reviewer-key-01","memory:1",4,&"a".repeat(64),"ORGANIZATIONAL_CONTEXT",
-            "CONFIDENTIAL","content.review","translation:chapter-1","policy:v1",1200)
+            "CONFIDENTIAL","content.review","translation:chapter-1","policy:v1","test-operation:review",1200)
     }
     #[test]
     fn verifies_exact_reviewer_identity_and_scope_then_consumes_once() {
@@ -330,7 +331,18 @@ mod tests {
         assert_eq!(result.reviewer_id(),"reviewer:maale-01");
         assert_eq!(result.capability(),"content.review");
         assert_eq!(result.resource(),"translation:chapter-1");
-        assert_eq!(verify(&v,&proof,&principal),Err(ReviewerProofError::Replay));
+        // Exact operation retry is idempotent after the signature and current
+        // key binding have been revalidated.
+        assert!(verify(&v,&proof,&principal).is_ok());
+        // A different operation cannot reuse the already-consumed proof.
+        let digest = Sha256::digest(&proof.payload.signing_bytes().unwrap());
+        assert_eq!(
+            v.store.consume_reviewer_proof_for_operation(
+                "issuer:community", "credential:42", "proof:once",
+                digest.as_slice(), "test-operation:different", 1201,
+            ),
+            Err(SecurityStoreError::ConflictingVersion)
+        );
     }
     #[test]
     fn rejects_wrong_approval_scope_and_wrong_principal() {

@@ -73,6 +73,9 @@ where
         {
             return Err(G05Error::ApprovalBindingMismatch);
         }
+        let operation_id = crate::durable_activation_operation_id(
+            receipt, record, &payload.proof_id, &payload.designation_id, payload.designation_version,
+        );
         let resource = format!(
             "g05:durable-approval:{}:{}:{}:v{}:{}",
             record.candidate.tenant_ref,
@@ -99,6 +102,7 @@ where
             "g05.memory.durable.approve",
             &resource,
             crate::CONTRACT_VERSION,
+            &operation_id,
             now,
         ).map_err(|_| G05Error::ReviewerNotAuthorized)
     }

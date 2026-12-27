@@ -21,7 +21,8 @@ use std::collections::BTreeSet;
 mod registry;
 pub use registry::{
     G01ReviewerProofAuthority, KernelG01ReviewerProofAuthority,
-    RegistryDesignatedReviewerAuthority, ReviewerDesignation, SqliteG05AuthorityRegistry,
+    durable_activation_operation_id, RegistryDesignatedReviewerAuthority, ReviewerDesignation,
+    SqliteG05AuthorityRegistry,
 };
 
 #[rustfmt::skip]

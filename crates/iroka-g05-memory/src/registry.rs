@@ -81,6 +81,16 @@ impl SqliteG05AuthorityRegistry {
             occurred_at INTEGER NOT NULL, content_sha256 TEXT NOT NULL,
             delivered_at INTEGER);")
           .map_err(|_| G05Error::AuthorityUnavailable)?;
+        let has_operation_id: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('g05_consumed_reviewer_approvals') WHERE name='operation_id')",
+            [], |row| row.get(0),
+        ).map_err(|_| G05Error::AuthorityUnavailable)?;
+        if !has_operation_id {
+            c.execute(
+                "ALTER TABLE g05_consumed_reviewer_approvals ADD COLUMN operation_id TEXT NOT NULL DEFAULT 'legacy'",
+                [],
+            ).map_err(|_| G05Error::AuthorityUnavailable)?;
+        }
         Ok(Self {
             connection: Arc::new(Mutex::new(c)),
         })
@@ -441,20 +451,19 @@ impl SqliteG05AuthorityRegistry {
           .ok_or(G05Error::ReviewerNotAuthorized)
     }
 
-    fn consume_approval(
-        &self,
-        receipt: &DurableApprovalReceipt,
-        d: &ReviewerDesignation,
-        now: u64,
+    /// Independently consume the G05 approval for a trusted activation operation.
+    /// Only an exact receipt/designation/operation retry is idempotent.
+    fn consume_approval_for_operation(
+        &self, receipt: &DurableApprovalReceipt, d: &ReviewerDesignation,
+        operation_id: &str, now: u64,
     ) -> Result<(), G05Error> {
+        if operation_id.trim().is_empty() || operation_id.len() > 128 {
+            return Err(G05Error::MalformedRecord);
+        }
         let bytes = serde_json::to_vec(receipt).map_err(|_| G05Error::MalformedRecord)?;
         let digest: [u8; 32] = sha2::Sha256::digest(&bytes).into();
-        let mut c = self
-            .connection
-            .lock()
-            .map_err(|_| G05Error::AuthorityUnavailable)?;
-        let tx = c
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+        let mut c = self.connection.lock().map_err(|_| G05Error::AuthorityUnavailable)?;
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| G05Error::AuthorityUnavailable)?;
         let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM g05_reviewer_designations
           WHERE designation_ref=?1 AND tenant_ref=?2 AND organization_ref=?3 AND reviewer_ref=?4
@@ -463,30 +472,32 @@ impl SqliteG05AuthorityRegistry {
           AND revoked_at IS NULL AND valid_from<=?7 AND valid_until>?7)",
           params![d.designation_ref,d.tenant_ref,d.organization_ref,d.reviewer_ref,d.reviewer_key_ref,
             to_i64(d.version)?,to_i64(now)?],|r|r.get(0)).map_err(|_|G05Error::AuthorityUnavailable)?;
-        if !active {
-            return Err(G05Error::ReviewerNotAuthorized);
-        }
-        let n=tx.execute("INSERT OR IGNORE INTO g05_consumed_reviewer_approvals
-          (approval_ref,receipt_digest,designation_ref,designation_version,consumed_at) VALUES(?1,?2,?3,?4,?5)",
-          params![receipt.approval_ref,digest.as_slice(),d.designation_ref,to_i64(d.version)?,to_i64(now)?])
-          .map_err(|_|G05Error::AuthorityUnavailable)?;
-        if n != 1 {
+        if !active { return Err(G05Error::ReviewerNotAuthorized); }
+        let existing: Option<(Vec<u8>,String,String,i64)> = tx.query_row(
+            "SELECT receipt_digest,designation_ref,operation_id,designation_version
+             FROM g05_consumed_reviewer_approvals WHERE approval_ref=?1",
+            [&receipt.approval_ref],
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+        ).optional().map_err(|_|G05Error::AuthorityUnavailable)?;
+        if let Some((stored_digest,stored_designation,stored_operation,stored_version)) = existing {
+            if stored_digest == digest && stored_designation == d.designation_ref
+                && stored_operation == operation_id && stored_version == to_i64(d.version)? {
+                tx.commit().map_err(|_|G05Error::AuthorityUnavailable)?;
+                return Ok(());
+            }
             return Err(G05Error::ApprovalReplay);
         }
-        enqueue_authority_event(
-            &tx,
-            AuthorityOutboxEvent {
-                event_type: "memory.reviewer.approval_consumed",
-                aggregate_ref: &receipt.approval_ref,
-                tenant_ref: &receipt.tenant_ref,
-                actor_ref: &receipt.reviewer_ref,
-                purpose: Purpose::OrganizationalContext,
-                version: d.version,
-                outcome: "consumed",
-                correlation_ref: &receipt.approval_ref,
-                now,
-            },
-        )?;
+        tx.execute("INSERT INTO g05_consumed_reviewer_approvals
+          (approval_ref,receipt_digest,designation_ref,designation_version,consumed_at,operation_id)
+          VALUES(?1,?2,?3,?4,?5,?6)",
+          params![receipt.approval_ref,digest.as_slice(),d.designation_ref,to_i64(d.version)?,to_i64(now)?,operation_id])
+          .map_err(|_|G05Error::AuthorityUnavailable)?;
+        enqueue_authority_event(&tx, AuthorityOutboxEvent {
+            event_type: "memory.reviewer.approval_consumed",
+            aggregate_ref: &receipt.approval_ref, tenant_ref: &receipt.tenant_ref,
+            actor_ref: &receipt.reviewer_ref, purpose: Purpose::OrganizationalContext,
+            version: d.version, outcome: "consumed", correlation_ref: operation_id, now,
+        })?;
         tx.commit().map_err(|_| G05Error::AuthorityUnavailable)
     }
 
@@ -762,8 +773,44 @@ impl<P: G01ReviewerProofAuthority> DesignatedReviewerAuthority
         // Re-resolve the current designation immediately before the G05
         // consume transaction; the transaction repeats this check atomically.
         self.g01.verify_approval_proof(proof, receipt, &designation, record, now)?;
-        self.registry.consume_approval(receipt, &designation, now)
+        let operation_id = durable_activation_operation_id(
+            receipt, record, proof.proof_id(), proof.designation_id(), proof.designation_version(),
+        );
+        self.registry.consume_approval_for_operation(receipt, &designation, &operation_id, now)
     }
+}
+
+
+/// Stable, domain-separated activation operation identity derived inside the
+/// trusted G05 adapter. It binds the approval receipt digest and exact record
+/// scope/version; callers cannot choose an idempotency key.
+pub fn durable_activation_operation_id(
+    receipt: &DurableApprovalReceipt,
+    record: &MemoryRecord,
+    proof_id: &str,
+    designation_id: &str,
+    designation_version: u64,
+) -> String {
+    let receipt_bytes = serde_json::to_vec(receipt).unwrap_or_default();
+    let receipt_digest = sha2::Sha256::digest(&receipt_bytes);
+    let mut input = b"IROKA:G05:DURABLE_ACTIVATION:OPERATION:V1\0".to_vec();
+    for value in [
+        receipt.approval_ref.as_bytes(), receipt.proof_ref.as_bytes(),
+        receipt.memory_id.as_bytes(), receipt.tenant_ref.as_bytes(),
+        receipt.subject_ref.as_bytes(), receipt.reviewer_ref.as_bytes(),
+        designation_id.as_bytes(), proof_id.as_bytes(),
+        record.candidate.memory_id.as_bytes(), record.candidate.tenant_ref.as_bytes(),
+        record.candidate.subject_ref.as_bytes(), record.candidate.content_sha256.as_bytes(),
+    ] {
+        input.extend_from_slice(&(value.len() as u64).to_be_bytes());
+        input.extend_from_slice(value);
+    }
+    input.extend_from_slice(&designation_version.to_be_bytes());
+    input.extend_from_slice(&receipt.issued_at.to_be_bytes());
+    input.extend_from_slice(&receipt.expires_at.to_be_bytes());
+    input.extend_from_slice(&record.candidate.record_version.to_be_bytes());
+    input.extend_from_slice(&receipt_digest);
+    crate::sha256_hex(&input)
 }
 
 struct AuthorityOutboxEvent<'a> {
@@ -1035,7 +1082,7 @@ mod tests {
         assert_eq!(authority.verify_designated_reviewer(&receipt, &proof, &record, "org1", 150), Ok(()));
         assert_eq!(
             authority.verify_designated_reviewer(&receipt, &proof, &record, "org1", 151),
-            Err(G05Error::ApprovalReplay)
+            Ok(())
         );
 
         let mut wrong_tenant = receipt.clone();
@@ -1209,4 +1256,60 @@ mod tests {
             "g05.memory.reviewer.revoke"
         );
     }
+    #[test]
+    fn operation_bound_approval_consumption_is_idempotent_only_for_exact_scope() {
+        let r = SqliteG05AuthorityRegistry::open_in_memory().unwrap();
+        {
+            let c = r.connection.lock().unwrap();
+            c.execute(
+                "INSERT INTO g05_reviewer_designations VALUES
+                 ('d-op','t-op','org-op','reviewer:op','key:op','admin',1,100,300,100,NULL)",
+                [],
+            ).unwrap();
+        }
+        let record = record_fixture("t-op", "org-op", "m-op", &"d".repeat(64));
+        let receipt = receipt_fixture(&record, "approval:op", "proof:op");
+        let designation = designation_fixture(
+            "d-op", "t-op", "org-op", "reviewer:op", "key:op", 1, 100, 300,
+        );
+        assert_eq!(r.consume_approval_for_operation(&receipt, &designation, "activation:exact", 150), Ok(()));
+        assert_eq!(r.consume_approval_for_operation(&receipt, &designation, "activation:exact", 151), Ok(()));
+        assert_eq!(
+            r.consume_approval_for_operation(&receipt, &designation, "activation:other", 152),
+            Err(G05Error::ApprovalReplay)
+        );
+        let mut altered = receipt.clone();
+        altered.proof_ref = "proof:altered".into();
+        assert_eq!(
+            r.consume_approval_for_operation(&altered, &designation, "activation:exact", 153),
+            Err(G05Error::ApprovalReplay)
+        );
+    }
+
+    #[test]
+    fn legacy_consumption_schema_is_upgraded_without_losing_rows() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE g05_consumed_reviewer_approvals(
+               approval_ref TEXT PRIMARY KEY, receipt_digest BLOB NOT NULL CHECK(length(receipt_digest)=32),
+               designation_ref TEXT NOT NULL, designation_version INTEGER NOT NULL, consumed_at INTEGER NOT NULL);
+             INSERT INTO g05_consumed_reviewer_approvals
+               VALUES('approval:legacy',zeroblob(32),'designation:legacy',1,100);"
+        ).unwrap();
+        let registry = SqliteG05AuthorityRegistry::from_connection(c).unwrap();
+        let c = registry.connection.lock().unwrap();
+        let has_column: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('g05_consumed_reviewer_approvals') WHERE name='operation_id')",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert!(has_column);
+        let legacy: (String, Vec<u8>) = c.query_row(
+            "SELECT operation_id,receipt_digest FROM g05_consumed_reviewer_approvals WHERE approval_ref='approval:legacy'",
+            [], |row| Ok((row.get(0)?,row.get(1)?)),
+        ).unwrap();
+        assert_eq!(legacy.0, "legacy");
+        assert_eq!(legacy.1, vec![0u8;32]);
+    }
+
+
 }

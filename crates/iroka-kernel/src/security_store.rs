@@ -245,6 +245,19 @@ impl SqliteSecurityStore {
                PRIMARY KEY(issuer, credential_id, proof_id)
              );"
         ).map_err(|_| SecurityStoreError::Unavailable)?;
+        let has_operation_id: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('reviewer_proof_consumptions') WHERE name='operation_id')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        if !has_operation_id {
+            connection.execute(
+                "ALTER TABLE reviewer_proof_consumptions ADD COLUMN operation_id TEXT NOT NULL DEFAULT 'legacy'",
+                [],
+            ).map_err(|_| SecurityStoreError::Unavailable)?;
+        }
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -907,24 +920,43 @@ impl SqliteSecurityStore {
         ))).transpose()
     }
 
+    /// Consume a G01 proof for one trusted activation operation. An exact retry
+    /// is idempotent; a changed proof digest or operation remains a replay.
     #[rustfmt::skip]
-    pub(crate) fn consume_reviewer_proof(
-        &self, issuer: &str, credential_id: &str, proof_id: &str, digest: &[u8], now: u64,
+    pub(crate) fn consume_reviewer_proof_for_operation(
+        &self, issuer: &str, credential_id: &str, proof_id: &str,
+        digest: &[u8], operation_id: &str, now: u64,
     ) -> Result<(), SecurityStoreError> {
-        if issuer.trim().is_empty() || credential_id.trim().is_empty() || proof_id.trim().is_empty() || digest.len() != 32 {
+        if issuer.trim().is_empty() || credential_id.trim().is_empty() || proof_id.trim().is_empty()
+            || operation_id.trim().is_empty() || operation_id.len() > 128 || digest.len() != 32 {
             return Err(SecurityStoreError::InvalidVersion);
         }
         let now_i = i64::try_from(now).map_err(|_| SecurityStoreError::InvalidVersion)?;
         let connection = self.connection.lock().map_err(|_| SecurityStoreError::Unavailable)?;
-        match connection.execute(
-            "INSERT INTO reviewer_proof_consumptions(issuer,credential_id,proof_id,digest,consumed_at) VALUES(?1,?2,?3,?4,?5)",
-            params![issuer,credential_id,proof_id,digest,now_i],
-        ) {
-            Ok(1) => Ok(()),
-            Ok(_) => Err(SecurityStoreError::ConflictingVersion),
-            Err(rusqlite::Error::SqliteFailure(code, _)) if code.code == rusqlite::ErrorCode::ConstraintViolation => Err(SecurityStoreError::ConflictingVersion),
-            Err(_) => Err(SecurityStoreError::Unavailable),
+        let existing: Option<(Vec<u8>, String)> = connection.query_row(
+            "SELECT digest,operation_id FROM reviewer_proof_consumptions
+             WHERE issuer=?1 AND credential_id=?2 AND proof_id=?3",
+            params![issuer,credential_id,proof_id],
+            |row| Ok((row.get(0)?,row.get(1)?)),
+        ).optional().map_err(|_| SecurityStoreError::Unavailable)?;
+        if let Some((stored_digest, stored_operation)) = existing {
+            return if stored_digest == digest && stored_operation == operation_id {
+                Ok(())
+            } else {
+                Err(SecurityStoreError::ConflictingVersion)
+            };
         }
+        connection.execute(
+            "INSERT INTO reviewer_proof_consumptions
+             (issuer,credential_id,proof_id,digest,consumed_at,operation_id)
+             VALUES(?1,?2,?3,?4,?5,?6)",
+            params![issuer,credential_id,proof_id,digest,now_i,operation_id],
+        ).map_err(|error| match error {
+            rusqlite::Error::SqliteFailure(code, _) if code.code == rusqlite::ErrorCode::ConstraintViolation =>
+                SecurityStoreError::ConflictingVersion,
+            _ => SecurityStoreError::Unavailable,
+        })?;
+        Ok(())
     }
 
     pub(crate) fn tenant_membership(
@@ -1510,4 +1542,27 @@ mod tests {
         assert_eq!(store.highest_trust_bundle_version(), Ok(None));
         assert_eq!(store.trust_bundle_history_count(), Ok(before_count));
     }
+    #[test]
+    fn legacy_reviewer_proof_consumption_schema_is_upgraded_without_losing_rows() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(
+            "CREATE TABLE reviewer_proof_consumptions(
+               issuer TEXT NOT NULL, credential_id TEXT NOT NULL, proof_id TEXT NOT NULL,
+               digest BLOB NOT NULL, consumed_at INTEGER NOT NULL,
+               PRIMARY KEY(issuer,credential_id,proof_id));
+             INSERT INTO reviewer_proof_consumptions VALUES
+               ('issuer:legacy','credential:legacy','proof:legacy',zeroblob(32),100);"
+        ).unwrap();
+        let store = SqliteSecurityStore::from_connection(connection).unwrap();
+        let connection = store.connection.lock().unwrap();
+        let legacy: (String, Vec<u8>) = connection.query_row(
+            "SELECT operation_id,digest FROM reviewer_proof_consumptions
+             WHERE issuer='issuer:legacy' AND credential_id='credential:legacy' AND proof_id='proof:legacy'",
+            [], |row| Ok((row.get(0)?,row.get(1)?)),
+        ).unwrap();
+        assert_eq!(legacy.0, "legacy");
+        assert_eq!(legacy.1, vec![0u8;32]);
+    }
+
+
 }
