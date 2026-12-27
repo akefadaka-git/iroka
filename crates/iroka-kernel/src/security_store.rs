@@ -445,18 +445,34 @@ impl SqliteSecurityStore {
                 tx.execute(
                     "INSERT OR IGNORE INTO revoked_approvals VALUES(?1, ?2, ?3)",
                     params![
-                    approval_id,
-                    i64::try_from(at).map_err(|_| SecurityStoreError::InvalidVersion)?,
-                    reason
-                ],
+                        approval_id,
+                        i64::try_from(at).map_err(|_| SecurityStoreError::InvalidVersion)?,
+                        reason
+                    ],
                 )
                 .map_err(|_| SecurityStoreError::Unavailable)?;
             }
-            RevocationTarget::TenantMembership { subject, tenant_id, active, version, reason: _ } => {
-                let version_i=i64::try_from(version).map_err(|_| SecurityStoreError::InvalidVersion)?;
-                let current: Option<i64>=tx.query_row("SELECT version FROM tenant_memberships WHERE subject=?1 AND tenant_id=?2",params![subject,tenant_id],|row|row.get(0)).optional().map_err(|_|SecurityStoreError::Unavailable)?;
-                if current.is_some_and(|v|version_i<=v){return Err(SecurityStoreError::Rollback);}
-                tx.execute("INSERT INTO tenant_memberships(subject,tenant_id,active,version,updated_at,command_id) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(subject,tenant_id) DO UPDATE SET active=excluded.active,version=excluded.version,updated_at=excluded.updated_at,command_id=excluded.command_id WHERE excluded.version>tenant_memberships.version",params![subject,tenant_id,if active{1_i64}else{0_i64},version_i,i64::try_from(at).map_err(|_|SecurityStoreError::InvalidVersion)?,command_id]).map_err(|_|SecurityStoreError::Unavailable)?;
+            RevocationTarget::TenantMembership {
+                subject,
+                tenant_id,
+                active,
+                version,
+                reason: _,
+            } => {
+                let version_i =
+                    i64::try_from(version).map_err(|_| SecurityStoreError::InvalidVersion)?;
+                let current: Option<i64> = tx
+                    .query_row(
+                        "SELECT version FROM tenant_memberships WHERE subject=?1 AND tenant_id=?2",
+                        params![subject, tenant_id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|_| SecurityStoreError::Unavailable)?;
+                if current.is_some_and(|v| version_i <= v) {
+                    return Err(SecurityStoreError::Rollback);
+                }
+                tx.execute("INSERT INTO tenant_memberships(subject,tenant_id,active,version,updated_at,command_id) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(subject,tenant_id) DO UPDATE SET active=excluded.active,version=excluded.version,updated_at=excluded.updated_at,command_id=excluded.command_id WHERE excluded.version>tenant_memberships.version",params![subject,tenant_id,if active{1_i64}else{0_i64},version_i,i64::try_from(at).map_err(|_| SecurityStoreError::InvalidVersion)?,command_id]).map_err(|_| SecurityStoreError::Unavailable)?;
             }
         }
         tx.execute(
