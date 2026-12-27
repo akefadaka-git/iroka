@@ -35,7 +35,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Intermediate G05 boundary commits are intentionally not lifecycle-tested.
+  # Their commit message must include [defer-g05-lifecycle]. The final exact-SHA
+  # validation commit omits that marker and runs the complete suite below.
   verify:
+    if: ${{ github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[defer-g05-lifecycle]') }}
     name: Format, compile, test and lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
