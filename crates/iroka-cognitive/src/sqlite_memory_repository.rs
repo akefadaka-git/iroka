@@ -223,16 +223,16 @@ impl SqliteEncryptedMemoryRepository {
                  WHERE t.tenant_ref=?4 AND t.subject_ref=?5 AND t.memory_id=?6)",
             params![to_i64(metadata.record_version)?,metadata_json,payload_json,
                 metadata.tenant_ref,metadata.subject_ref,metadata.memory_id,to_i64(expected_version)?]
-        ).map_err(|_| BoundaryError.RepositoryUnavailable)?;
-        if changed != 1 { return Err(BoundaryError.VersionConflict); }
+        ).map_err(|_| BoundaryError::RepositoryUnavailable)?;
+        if changed != 1 { return Err(BoundaryError::VersionConflict); }
         Self::insert_audit(&tx,event)?;
         let updated = tx.execute(
             "UPDATE main.g05_durable_activation_journal SET state='committed',result_version=?1
              WHERE operation_id=?2 AND state='prepared'",
             params![to_i64(metadata.record_version)?,operation_id]
-        ).map_err(|_| BoundaryError.RepositoryUnavailable)?;
-        if updated != 1 { return Err(BoundaryError.VersionConflict); }
-        tx.commit().map_err(|_| BoundaryError.RepositoryUnavailable)
+        ).map_err(|_| BoundaryError::RepositoryUnavailable)?;
+        if updated != 1 { return Err(BoundaryError::VersionConflict); }
+        tx.commit().map_err(|_| BoundaryError::RepositoryUnavailable)
     }
 
     /// Exact-receipt recovery lookup used after a crash that happened after

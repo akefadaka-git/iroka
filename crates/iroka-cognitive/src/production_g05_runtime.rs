@@ -443,7 +443,7 @@ where
         let event = MemoryLifecycleEvent::new(
             event_id, "memory.durable.activated", activated.candidate.memory_id.clone(),
             activated.candidate.tenant_ref.clone(), reviewer.subject().to_owned(),
-            purpose_key(activated.candidate.purpose), activated.candidate.record_version,
+            purpose_key(request.purpose), activated.candidate.record_version,
             "accepted", request.correlation_ref.clone(), now,
         );
         self.repository.commit_durable_activation(
