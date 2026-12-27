@@ -18,6 +18,7 @@ sha2 = "=0.10.9"
 axum = { version = "0.7", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_jcs = "=0.2.0"
 tokio = { version = "1", features = ["net", "rt-multi-thread", "macros", "io-util", "sync", "time"] }
 postgres = "=0.19.15"
 postgres-native-tls = "=0.5.3"

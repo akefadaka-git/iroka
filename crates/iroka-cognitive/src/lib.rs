@@ -10,6 +10,7 @@ pub mod consent_ledger;
 pub mod http;
 pub mod http_adapter;
 pub mod memory_boundary;
+pub mod canonical_g05_record;
 pub mod memory_crypto;
 pub mod host_key_authority;
 pub mod sqlite_memory_repository;
