@@ -552,9 +552,7 @@ impl SecurityStore for PostgresSecurityStore {
             &[&issuer, &credential_id, &proof_id, &digest, &now],
         )
         .map_err(|error| {
-            if error.code() == Some(&postgres::error::SqlState::UNIQUE_VIOLATION)
-                || error.code() == Some(&postgres::error::SqlState::PRIMARY_KEY_VIOLATION)
-            {
+            if error.code() == Some(&postgres::error::SqlState::UNIQUE_VIOLATION) {
                 SecurityStoreError::ConflictingVersion
             } else {
                 SecurityStoreError::Unavailable
