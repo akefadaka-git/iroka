@@ -22,6 +22,9 @@ tokio = { version = "1", features = ["net", "rt-multi-thread", "macros", "io-uti
 postgres = "=0.19.15"
 postgres-native-tls = "=0.5.3"
 native-tls = "=0.2.18"
+aes-gcm-siv = "=0.11.1"
+getrandom = "=0.2.17"
+zeroize = "=1.9.2"
 
 [lints]
 workspace = true
