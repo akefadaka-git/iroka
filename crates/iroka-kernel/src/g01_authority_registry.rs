@@ -23,8 +23,7 @@ use crate::{
         IdentityKeyMaterialResolver, IdentityRootError, IdentityRootInput, IdentityRootRegistry,
         IdentityRootRegistryRecord, IssuerLinkEvidence, RootStatus,
     },
-    AuthorityCheckpointStore, RevocationChecker, SecurityStoreError, SqliteSecurityStore,
-    TrustRootSet, TrustStore,
+    AuthorityCheckpointStore, RevocationChecker, SecurityStoreError, TrustRootSet, TrustStore,
 };
 
 const MAX_SNAPSHOT_LIFETIME: u64 = 31_536_000;
@@ -1463,7 +1462,7 @@ mod independent_registry_tests {
     use super::*;
     use crate::{
         g01_identity_root::RootTrustDecision, identity_crypto::TrustedKey,
-        trust_lifecycle::TrustRoot,
+        trust_lifecycle::TrustRoot, SqliteSecurityStore,
     };
 
     struct StaticMigration(Vec<u8>);
