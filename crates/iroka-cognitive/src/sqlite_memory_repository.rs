@@ -20,6 +20,10 @@ pub struct SqliteEncryptedMemoryRepository {
     connection: Mutex<Connection>,
 }
 
+type DurableActivationJournalRow = (
+    String, String, String, String, i64, String, String, String, Option<i64>,
+);
+
 impl SqliteEncryptedMemoryRepository {
     /// Open a disk-backed ciphertext database and an independently backed-up tombstone ledger.
     pub fn open(
@@ -186,7 +190,7 @@ impl SqliteEncryptedMemoryRepository {
         let mut connection = self.connection.lock().map_err(|_| BoundaryError::RepositoryUnavailable)?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| BoundaryError::RepositoryUnavailable)?;
-        let journal: Option<(String,String,String,String,i64,String,String,String,Option<i64>)> = tx.query_row(
+        let journal: Option<DurableActivationJournalRow> = tx.query_row(
             "SELECT receipt_digest,tenant_ref,subject_ref,memory_id,expected_version,
                     content_sha256,event_id,state,result_version
              FROM main.g05_durable_activation_journal WHERE operation_id=?1",
