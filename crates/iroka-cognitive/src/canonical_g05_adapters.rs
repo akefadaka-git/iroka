@@ -1,0 +1,403 @@
+//! Concrete adapters from the production G05 boundary to canonical Kernel/G05 authorities.
+//!
+//! These adapters do not mint identity, membership, policy, consent or reviewer authority.
+//! The application binding and clock are deployment-owned inputs; all authority decisions
+//! are delegated to the Kernel/G05 owners. Reviewer proof adaptation remains separate because
+//! the encrypted repository currently lacks the complete canonical G05 record projection.
+
+use iroka_kernel::{
+    AuditSink, OrganizationAuthorityResolver, OwnerApprovalVerifier, Policy,
+    TenantContext, TenantMembershipResolver, VerifiedGenesis, VerifiedPrincipal,
+};
+use iroka_g05_memory::{
+    AuthorizationRequest as CanonicalAuthorizationRequest,
+    Classification as CanonicalClassification,
+    EpisodicConsentAuthority as CanonicalConsentAuthority,
+    G02AuthorizationAuthority as CanonicalG02Authority,
+    Operation as CanonicalOperation,
+    Purpose as CanonicalPurpose,
+};
+
+use crate::memory_boundary::{
+    AuthorizationRequest, BoundaryError, Classification, G02MemoryAuthorization,
+    G05EpisodicConsentAuthority, EpisodicConsentRef, Operation, Purpose,
+    ResolvedTenantContext, TenantAuthority,
+};
+
+/// Server clock contract. Implementations must use a trusted clock source and
+/// must not accept time values from a memory request.
+pub trait TrustedG05Clock: Send + Sync {
+    fn unix_seconds(&self) -> Result<u64, BoundaryError>;
+}
+
+/// Kernel tenant membership binding plus a server-configured application identity.
+/// Kernel TenantContext intentionally does not imply organization membership.
+pub struct KernelResolvedG05Tenant {
+    tenant: TenantContext,
+    application_ref: String,
+}
+
+impl ResolvedTenantContext for KernelResolvedG05Tenant {
+    fn tenant_ref(&self) -> &str {
+        self.tenant.tenant_id()
+    }
+
+    fn application_ref(&self) -> &str {
+        &self.application_ref
+    }
+
+    fn organization_ref(&self) -> Option<&str> {
+        None
+    }
+
+    fn kernel_tenant_context(&self) -> Option<&TenantContext> {
+        Some(&self.tenant)
+    }
+}
+
+/// Resolves request tenant selectors against the Kernel's current G01-verified
+/// membership ledger. The application ID is pinned by deployment configuration.
+pub struct KernelG05TenantAuthority<C> {
+    resolver: TenantMembershipResolver,
+    clock: C,
+    application_ref: String,
+    max_membership_age_secs: u64,
+}
+
+impl<C: TrustedG05Clock> KernelG05TenantAuthority<C> {
+    pub fn new(
+        resolver: TenantMembershipResolver,
+        clock: C,
+        application_ref: impl Into<String>,
+        max_membership_age_secs: u64,
+    ) -> Result<Self, BoundaryError> {
+        let application_ref = application_ref.into();
+        if application_ref.trim().is_empty()
+            || application_ref.len() > iroka_g05_memory::MAX_REF_BYTES
+            || max_membership_age_secs == 0
+        {
+            return Err(BoundaryError::InvalidRequest);
+        }
+        Ok(Self {
+            resolver,
+            clock,
+            application_ref,
+            max_membership_age_secs,
+        })
+    }
+}
+
+impl<C: TrustedG05Clock> TenantAuthority for KernelG05TenantAuthority<C> {
+    type Context = KernelResolvedG05Tenant;
+
+    fn resolve(
+        &self,
+        principal: &VerifiedPrincipal,
+        tenant_selector: Option<&str>,
+        application_ref: &str,
+    ) -> Result<Self::Context, BoundaryError> {
+        if application_ref != self.application_ref {
+            return Err(BoundaryError::TenantScopeMismatch);
+        }
+        let tenant_selector = tenant_selector.ok_or(BoundaryError::TenantScopeMismatch)?;
+        let now = self.clock.unix_seconds()?;
+        let tenant = self.resolver
+            .resolve(principal, tenant_selector, now, self.max_membership_age_secs)
+            .map_err(|_| BoundaryError::TenantAuthorityUnavailable)?;
+        Ok(KernelResolvedG05Tenant {
+            tenant,
+            application_ref: self.application_ref.clone(),
+        })
+    }
+}
+
+/// Concrete G02 adapter. It creates the request-scoped Kernel G02 adapter only
+/// after receiving a Kernel-resolved tenant binding, and delegates every decision
+/// to the canonical authenticated authorization pipeline.
+pub struct KernelG05AuthorizationAdapter<'a, S: AuditSink + Sync> {
+    tenant_resolver: &'a TenantMembershipResolver,
+    organization_resolver: &'a OrganizationAuthorityResolver,
+    genesis: &'a VerifiedGenesis,
+    owner_verifier: &'a OwnerApprovalVerifier,
+    audit_sink: &'a S,
+    policy: &'a Policy,
+    max_membership_age_secs: u64,
+}
+
+impl<'a, S: AuditSink + Sync> KernelG05AuthorizationAdapter<'a, S> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        tenant_resolver: &'a TenantMembershipResolver,
+        organization_resolver: &'a OrganizationAuthorityResolver,
+        genesis: &'a VerifiedGenesis,
+        owner_verifier: &'a OwnerApprovalVerifier,
+        audit_sink: &'a S,
+        policy: &'a Policy,
+        max_membership_age_secs: u64,
+    ) -> Result<Self, BoundaryError> {
+        if max_membership_age_secs == 0 {
+            return Err(BoundaryError::InvalidRequest);
+        }
+        Ok(Self {
+            tenant_resolver,
+            organization_resolver,
+            genesis,
+            owner_verifier,
+            audit_sink,
+            policy,
+            max_membership_age_secs,
+        })
+    }
+
+    fn canonical_request(
+        principal: &VerifiedPrincipal,
+        tenant: &dyn ResolvedTenantContext,
+        request: &AuthorizationRequest,
+    ) -> Result<CanonicalAuthorizationRequest, BoundaryError> {
+        if request.subject_ref != principal.subject()
+            || request.tenant_ref != tenant.tenant_ref()
+            || request.application_ref != tenant.application_ref()
+            || request.correlation_ref.trim().is_empty()
+        {
+            return Err(BoundaryError::TenantScopeMismatch);
+        }
+        Ok(CanonicalAuthorizationRequest {
+            operation: map_operation(request.operation),
+            principal_ref: principal.subject().to_owned(),
+            tenant_ref: tenant.tenant_ref().to_owned(),
+            subject_ref: request.subject_ref.clone(),
+            purpose: map_purpose(request.purpose),
+            classification: map_classification(request.classification),
+            memory_id: request.memory_id.clone(),
+            recipient_refs: request.recipient_refs.clone(),
+            correlation_ref: request.correlation_ref.clone(),
+        })
+    }
+
+    fn kernel_tenant<'b>(
+        tenant: &'b dyn ResolvedTenantContext,
+    ) -> Result<&'b TenantContext, BoundaryError> {
+        tenant.kernel_tenant_context().ok_or(BoundaryError::TenantAuthorityUnavailable)
+    }
+}
+
+impl<S: AuditSink + Sync> G02MemoryAuthorization for KernelG05AuthorizationAdapter<'_, S> {
+    fn authorize(
+        &self,
+        principal: &VerifiedPrincipal,
+        tenant: &dyn ResolvedTenantContext,
+        request: &AuthorizationRequest,
+        now: u64,
+    ) -> Result<(), BoundaryError> {
+        let canonical = Self::canonical_request(principal, tenant, request)?;
+        let kernel_tenant = Self::kernel_tenant(tenant)?;
+        let adapter = iroka_g05_memory::KernelG02AuthorizationAdapter::new(
+            principal,
+            kernel_tenant,
+            self.tenant_resolver,
+            self.organization_resolver,
+            self.genesis,
+            self.owner_verifier,
+            self.audit_sink,
+            self.policy,
+            now,
+            self.max_membership_age_secs,
+        );
+        adapter.authorize_g05(&canonical).map_err(|_| BoundaryError::AuthorizationDenied)
+    }
+
+    fn authorize_organization_scope(
+        &self,
+        principal: &VerifiedPrincipal,
+        tenant: &dyn ResolvedTenantContext,
+        organization_ref: &str,
+        request: &AuthorizationRequest,
+        now: u64,
+    ) -> Result<(), BoundaryError> {
+        let canonical = Self::canonical_request(principal, tenant, request)?;
+        let kernel_tenant = Self::kernel_tenant(tenant)?;
+        let adapter = iroka_g05_memory::KernelG02AuthorizationAdapter::new(
+            principal,
+            kernel_tenant,
+            self.tenant_resolver,
+            self.organization_resolver,
+            self.genesis,
+            self.owner_verifier,
+            self.audit_sink,
+            self.policy,
+            now,
+            self.max_membership_age_secs,
+        );
+        adapter.authorize_g05(&canonical).map_err(|_| BoundaryError::AuthorizationDenied)?;
+        adapter.authorize_organization_scope(&canonical, organization_ref)
+            .map_err(|_| BoundaryError::ReviewerNotAuthorized)
+    }
+}
+
+/// Adapter for the canonical G05 consent registry. Verification is supported
+/// here; consent grants/withdrawals remain explicit authenticated actions through
+/// the registry's own transaction API, not an implicit side effect of memory IO.
+pub struct CanonicalG05ConsentAdapter<C> {
+    authority: C,
+}
+
+impl<C> CanonicalG05ConsentAdapter<C> {
+    pub fn new(authority: C) -> Self {
+        Self { authority }
+    }
+
+    pub fn into_inner(self) -> C {
+        self.authority
+    }
+}
+
+impl<C: CanonicalConsentAuthority> G05EpisodicConsentAuthority for CanonicalG05ConsentAdapter<C> {
+    fn verify_active_opt_in(
+        &self,
+        consent: &EpisodicConsentRef,
+        tenant_ref: &str,
+        subject_ref: &str,
+        purpose: Purpose,
+        now: u64,
+    ) -> Result<(), BoundaryError> {
+        self.authority
+            .verify_active_opt_in(
+                &consent.0,
+                tenant_ref,
+                subject_ref,
+                map_purpose(purpose),
+                now,
+            )
+            .map_err(|_| BoundaryError::ConsentRequired)
+    }
+
+    fn grant_opt_in(
+        &self,
+        _principal: &VerifiedPrincipal,
+        _tenant: &dyn ResolvedTenantContext,
+        _purpose: Purpose,
+        _expires_at: u64,
+        _now: u64,
+    ) -> Result<EpisodicConsentRef, BoundaryError> {
+        Err(BoundaryError::UnsupportedOperation)
+    }
+
+    fn withdraw_opt_in(
+        &self,
+        _principal: &VerifiedPrincipal,
+        _tenant: &dyn ResolvedTenantContext,
+        _consent: &EpisodicConsentRef,
+        _now: u64,
+    ) -> Result<(), BoundaryError> {
+        Err(BoundaryError::UnsupportedOperation)
+    }
+}
+
+fn map_operation(value: Operation) -> CanonicalOperation {
+    match value {
+        Operation::Propose => CanonicalOperation::Propose,
+        Operation::CreateWorking => CanonicalOperation::CreateWorking,
+        Operation::CreateEpisodic => CanonicalOperation::CreateEpisodic,
+        Operation::ActivateDurable => CanonicalOperation::ActivateDurable,
+        Operation::Retrieve => CanonicalOperation::Retrieve,
+        Operation::InspectMetadata => CanonicalOperation::InspectMetadata,
+        Operation::Correct => CanonicalOperation::Correct,
+        Operation::Restrict => CanonicalOperation::Restrict,
+        Operation::RequestDeletion => CanonicalOperation::RequestDeletion,
+        Operation::VerifyDeletion => CanonicalOperation::VerifyDeletion,
+        Operation::Share => CanonicalOperation::Share,
+        Operation::GrantEpisodicConsent => CanonicalOperation::GrantEpisodicConsent,
+        Operation::WithdrawEpisodicConsent => CanonicalOperation::WithdrawEpisodicConsent,
+        Operation::DesignateReviewer => CanonicalOperation::DesignateReviewer,
+        Operation::RevokeReviewerDesignation => CanonicalOperation::RevokeReviewerDesignation,
+    }
+}
+
+fn map_purpose(value: Purpose) -> CanonicalPurpose {
+    match value {
+        Purpose::TaskContinuity => CanonicalPurpose::TaskContinuity,
+        Purpose::UserPreference => CanonicalPurpose::UserPreference,
+        Purpose::ProjectContext => CanonicalPurpose::ProjectContext,
+        Purpose::OrganizationalContext => CanonicalPurpose::OrganizationalContext,
+        Purpose::OperationalHistory => CanonicalPurpose::OperationalHistory,
+        Purpose::AuthorizedSystemAssurance => CanonicalPurpose::AuthorizedSystemAssurance,
+    }
+}
+
+fn map_classification(value: Classification) -> CanonicalClassification {
+    match value {
+        Classification::Public => CanonicalClassification::Public,
+        Classification::Internal => CanonicalClassification::Internal,
+        Classification::Confidential => CanonicalClassification::Confidential,
+        Classification::Restricted => CanonicalClassification::Restricted,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operation_and_scope_vocabulary_maps_without_loss() {
+        for (source, expected) in [
+            (Operation::Propose, CanonicalOperation::Propose),
+            (Operation::CreateWorking, CanonicalOperation::CreateWorking),
+            (Operation::CreateEpisodic, CanonicalOperation::CreateEpisodic),
+            (Operation::ActivateDurable, CanonicalOperation::ActivateDurable),
+            (Operation::Retrieve, CanonicalOperation::Retrieve),
+            (Operation::InspectMetadata, CanonicalOperation::InspectMetadata),
+            (Operation::Correct, CanonicalOperation::Correct),
+            (Operation::Restrict, CanonicalOperation::Restrict),
+            (Operation::RequestDeletion, CanonicalOperation::RequestDeletion),
+            (Operation::VerifyDeletion, CanonicalOperation::VerifyDeletion),
+            (Operation::Share, CanonicalOperation::Share),
+            (Operation::GrantEpisodicConsent, CanonicalOperation::GrantEpisodicConsent),
+            (Operation::WithdrawEpisodicConsent, CanonicalOperation::WithdrawEpisodicConsent),
+            (Operation::DesignateReviewer, CanonicalOperation::DesignateReviewer),
+            (Operation::RevokeReviewerDesignation, CanonicalOperation::RevokeReviewerDesignation),
+        ] {
+            assert_eq!(map_operation(source), expected);
+        }
+        assert_eq!(map_purpose(Purpose::OrganizationalContext), CanonicalPurpose::OrganizationalContext);
+        assert_eq!(map_classification(Classification::Restricted), CanonicalClassification::Restricted);
+    }
+
+    #[test]
+    fn consent_administration_is_not_implicitly_granted_by_runtime_adapter() {
+        struct Deny;
+        impl CanonicalConsentAuthority for Deny {
+            fn verify_active_opt_in(&self, _: &str, _: &str, _: &str, _: CanonicalPurpose, _: u64)
+                -> Result<(), iroka_g05_memory::G05Error> {
+                Err(iroka_g05_memory::G05Error::EpisodicOptInRequired)
+            }
+        }
+        let adapter = CanonicalG05ConsentAdapter::new(Deny);
+        assert_eq!(
+            adapter.verify_active_opt_in(
+                &EpisodicConsentRef("consent:missing".into()),
+                "tenant:1",
+                "principal:1",
+                Purpose::TaskContinuity,
+                100,
+            ),
+            Err(BoundaryError::ConsentRequired)
+        );
+        assert_eq!(
+            adapter.grant_opt_in(
+                &VerifiedPrincipal::test_support_from_verified_credential("p".into(), "i".into(), "c".into()),
+                &TestTenant,
+                Purpose::TaskContinuity,
+                200,
+                100,
+            ),
+            Err(BoundaryError::UnsupportedOperation)
+        );
+    }
+
+    struct TestTenant;
+    impl ResolvedTenantContext for TestTenant {
+        fn tenant_ref(&self) -> &str { "tenant:1" }
+        fn application_ref(&self) -> &str { "application:1" }
+        fn organization_ref(&self) -> Option<&str> { None }
+    }
+}
