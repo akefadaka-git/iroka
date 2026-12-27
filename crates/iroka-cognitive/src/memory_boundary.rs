@@ -10,7 +10,7 @@
 //! consent separate from provider consent. A G02 ALLOW is not a G09 effect
 //! grant. No implementation in this module creates authority or stores data.
 
-use iroka_kernel::VerifiedPrincipal;
+use iroka_kernel::{MemoryLifecycleAuditSink, MemoryLifecycleEvent, VerifiedPrincipal};
 
 /// Contract-level memory class from IROKA-G05-MEM-001.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,49 +198,6 @@ pub trait G05DesignatedReviewerAuthority: Send + Sync {
     ) -> Result<(), BoundaryError>;
 }
 
-/// G05 lifecycle event vocabulary. Event payloads are content-free.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemoryAuditEventType {
-    Proposed,
-    Created,
-    Activated,
-    Retrieved,
-    Corrected,
-    Restricted,
-    Expired,
-    DeletionRequested,
-    DeletionCompleted,
-    RetentionBlocked,
-    AuthorizationDenied,
-    EpisodicConsentGranted,
-    EpisodicConsentWithdrawn,
-    ReviewerDesignated,
-    ReviewerDesignationRevoked,
-}
-
-/// Content-free, versioned G05 event for the G11 outbox and sink.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemoryAuditEvent {
-    pub event_id: String,
-    pub schema_version: u32,
-    pub event_type: MemoryAuditEventType,
-    pub memory_id: Option<String>,
-    pub tenant_ref: String,
-    pub actor_ref: String,
-    pub purpose: Purpose,
-    pub record_version: Option<u64>,
-    pub outcome: String,
-    pub correlation_ref: String,
-    pub occurred_at: u64,
-    pub content_sha256: Option<String>,
-}
-
-/// G11-owned durable sink. The repository outbox must retry and deduplicate
-/// delivery by event_id; G05 must not create a parallel audit store.
-pub trait G11MemoryAuditAuthority: Send + Sync {
-    fn append_memory_event(&self, event: &MemoryAuditEvent) -> Result<(), BoundaryError>;
-}
-
 /// Versioned encrypted payload. Ciphertext is the only content representation
 /// permitted in persistent storage; plaintext must never be logged or serialized
 /// into audit events.
@@ -340,7 +297,7 @@ pub trait EncryptedMemoryRepository: Send + Sync {
         &self,
         metadata: &MemoryRecordMetadata,
         payload: &EncryptedPayload,
-        event: &MemoryAuditEvent,
+        event: &MemoryLifecycleEvent,
     ) -> Result<(), BoundaryError>;
 
     fn read_metadata(
@@ -363,7 +320,7 @@ pub trait EncryptedMemoryRepository: Send + Sync {
         metadata: &MemoryRecordMetadata,
         payload: &EncryptedPayload,
         expected_version: u64,
-        event: &MemoryAuditEvent,
+        event: &MemoryLifecycleEvent,
     ) -> Result<(), BoundaryError>;
 
     fn delete_and_enqueue_derivatives(
@@ -372,10 +329,10 @@ pub trait EncryptedMemoryRepository: Send + Sync {
         subject_ref: &str,
         memory_id: &str,
         expected_version: u64,
-        event: &MemoryAuditEvent,
+        event: &MemoryLifecycleEvent,
     ) -> Result<(), BoundaryError>;
 
-    fn pending_audit_events(&self, limit: u32) -> Result<Vec<MemoryAuditEvent>, BoundaryError>;
+    fn pending_audit_events(&self, limit: u32) -> Result<Vec<MemoryLifecycleEvent>, BoundaryError>;
     fn acknowledge_audit_event(&self, event_id: &str) -> Result<(), BoundaryError>;
 
     fn pending_derivative_deletions(
