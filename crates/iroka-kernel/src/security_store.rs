@@ -42,6 +42,7 @@ pub(crate) enum RevocationTarget {
         approval_id: String,
         reason: String,
     },
+    TenantMembership { subject: String, tenant_id: String, active: bool, version: u64, reason: String },
 }
 
 pub(crate) struct ApprovalReceipt<'a> {
@@ -144,6 +145,17 @@ impl SqliteSecurityStore {
              );
              CREATE TABLE IF NOT EXISTS approval_consumptions (
                approval_id TEXT PRIMARY KEY, scope_digest BLOB NOT NULL, consumed_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS reviewer_proof_consumptions (
+               issuer TEXT NOT NULL, credential_id TEXT NOT NULL, proof_id TEXT NOT NULL,
+               digest BLOB NOT NULL, consumed_at INTEGER NOT NULL,
+               PRIMARY KEY(issuer, credential_id, proof_id)
+             );
+             CREATE TABLE IF NOT EXISTS tenant_memberships (
+               subject TEXT NOT NULL, tenant_id TEXT NOT NULL,
+               active INTEGER NOT NULL CHECK(active IN (0,1)), version INTEGER NOT NULL CHECK(version > 0),
+               updated_at INTEGER NOT NULL, command_id TEXT NOT NULL,
+               PRIMARY KEY(subject, tenant_id)
              );"
         ).map_err(|_| SecurityStoreError::Unavailable)?;
         Ok(Self {
@@ -375,6 +387,7 @@ impl SqliteSecurityStore {
                 approval_id,
                 reason,
             } => ("revoke_approval", approval_id.clone(), reason.clone()),
+            RevocationTarget::TenantMembership { subject, tenant_id, active, version, reason } => ("set_tenant_membership", format!("{subject}:{tenant_id}:v{version}:active={active}"), reason.clone()),
         };
         match target {
             RevocationTarget::Credential {
@@ -415,13 +428,14 @@ impl SqliteSecurityStore {
             } => {
                 tx.execute(
                     "INSERT OR IGNORE INTO revoked_approvals VALUES(?1, ?2, ?3)",
-                    params![
-                        approval_id,
-                        i64::try_from(at).map_err(|_| SecurityStoreError::InvalidVersion)?,
-                        reason
-                    ],
-                )
-                .map_err(|_| SecurityStoreError::Unavailable)?;
+                    params![approval_id, i64::try_from(at).map_err(|_| SecurityStoreError::InvalidVersion)?, reason],
+                ).map_err(|_| SecurityStoreError::Unavailable)?;
+            }
+            RevocationTarget::TenantMembership { subject, tenant_id, active, version, reason: _ } => {
+                let version_i=i64::try_from(version).map_err(|_| SecurityStoreError::InvalidVersion)?;
+                let current: Option<i64>=tx.query_row("SELECT version FROM tenant_memberships WHERE subject=?1 AND tenant_id=?2",params![subject,tenant_id],|row|row.get(0)).optional().map_err(|_|SecurityStoreError::Unavailable)?;
+                if current.is_some_and(|v|version_i<=v){return Err(SecurityStoreError::Rollback);}
+                tx.execute("INSERT INTO tenant_memberships(subject,tenant_id,active,version,updated_at,command_id) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(subject,tenant_id) DO UPDATE SET active=excluded.active,version=excluded.version,updated_at=excluded.updated_at,command_id=excluded.command_id WHERE excluded.version>tenant_memberships.version",params![subject,tenant_id,if active{1_i64}else{0_i64},version_i,i64::try_from(at).map_err(|_|SecurityStoreError::InvalidVersion)?,command_id]).map_err(|_|SecurityStoreError::Unavailable)?;
             }
         }
         tx.execute(
@@ -430,6 +444,22 @@ impl SqliteSecurityStore {
         ).map_err(|_| SecurityStoreError::Unavailable)?;
         tx.commit().map_err(|_| SecurityStoreError::Unavailable)?;
         Ok(true)
+    }
+
+    pub(crate) fn consume_reviewer_proof(&self, issuer:&str, credential_id:&str, proof_id:&str, digest:&[u8], now:u64) -> Result<(),SecurityStoreError> {
+        if issuer.trim().is_empty() || credential_id.trim().is_empty() || proof_id.trim().is_empty() || digest.len()!=32 { return Err(SecurityStoreError::InvalidVersion); }
+        let now_i=i64::try_from(now).map_err(|_|SecurityStoreError::InvalidVersion)?;
+        let c=self.connection.lock().map_err(|_|SecurityStoreError::Unavailable)?;
+        match c.execute("INSERT INTO reviewer_proof_consumptions(issuer,credential_id,proof_id,digest,consumed_at) VALUES(?1,?2,?3,?4,?5)",params![issuer,credential_id,proof_id,digest,now_i]) {
+            Ok(1)=>Ok(()), Ok(_)=>Err(SecurityStoreError::ConflictingVersion),
+            Err(rusqlite::Error::SqliteFailure(code,_)) if code.code==rusqlite::ErrorCode::ConstraintViolation=>Err(SecurityStoreError::ConflictingVersion),
+            Err(_)=>Err(SecurityStoreError::Unavailable),
+        }
+    }
+    pub(crate) fn tenant_membership(&self, subject:&str, tenant_id:&str) -> Result<Option<(bool,u64,u64)>,SecurityStoreError> {
+        let c=self.connection.lock().map_err(|_|SecurityStoreError::Unavailable)?;
+        let row:Option<(i64,i64,i64)>=c.query_row("SELECT active,version,updated_at FROM tenant_memberships WHERE subject=?1 AND tenant_id=?2",params![subject,tenant_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(|_|SecurityStoreError::Unavailable)?;
+        row.map(|(active,version,updated_at)|Ok((active==1,u64::try_from(version).map_err(|_|SecurityStoreError::Unavailable)?,u64::try_from(updated_at).map_err(|_|SecurityStoreError::Unavailable)?))).transpose()
     }
 
     pub fn security_command_count(&self) -> Result<u64, SecurityStoreError> {
