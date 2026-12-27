@@ -48,5 +48,15 @@ jobs:
             crates/iroka-cognitive/src/memory.rs
             crates/iroka-cognitive/src/memory_boundary.rs
             crates/iroka-kernel/src/memory_audit.rs
+            crates/iroka-kernel/src/lib.rs
+            crates/iroka-kernel/src/owner_approval.rs
+            crates/iroka-kernel/src/organization_authority.rs
+            crates/iroka-kernel/src/reviewer_proof.rs
+            crates/iroka-kernel/src/security_store.rs
+            crates/iroka-kernel/src/tenant.rs
+            crates/iroka-g05-memory/src/authority.rs
+            crates/iroka-g05-memory/src/kernel_adapters.rs
+            crates/iroka-g05-memory/src/lib.rs
+            crates/iroka-g05-memory/src/registry.rs
           if-no-files-found: error
           retention-days: 3

@@ -298,3 +298,28 @@ fn classification_key(classification: Classification) -> &'static str {
         Classification::Restricted => "RESTRICTED",
     }
 }
+
+/// Compose the authoritative G05 consent and reviewer registries with G02 and
+/// G11. The registry owns episodic consent/revocation and one-time reviewer
+/// approval consumption; G01 owns proof/key verification; G02 owns capability
+/// and organization-delegation decisions; G11 receives the content-free outbox.
+pub fn compose_trusted_governance_adapter<G, R, D, A>(
+    registry: crate::SqliteG05AuthorityRegistry,
+    g02: G,
+    g01: KernelG01ReviewerProofAdapter<R, D>,
+    g11: A,
+) -> crate::TrustedGovernanceAdapter<
+    G,
+    crate::SqliteG05AuthorityRegistry,
+    crate::RegistryDesignatedReviewerAuthority<KernelG01ReviewerProofAdapter<R, D>>,
+    A,
+>
+where
+    G: crate::G02AuthorizationAuthority,
+    R: ReviewerKeyBindingResolver,
+    D: ReviewerDesignationKeyResolver,
+    A: crate::G11MemoryAuditAuthority,
+{
+    let reviewers = crate::RegistryDesignatedReviewerAuthority::new(registry.clone(), g01);
+    crate::TrustedGovernanceAdapter::new(g02, registry, reviewers, g11)
+}
