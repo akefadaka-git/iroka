@@ -11,6 +11,8 @@
 
 use std::{collections::BTreeMap, path::Path};
 
+use sha2::{Digest, Sha256};
+
 use iroka_kernel::{MemoryLifecycleAuditSink, VerifiedPrincipal};
 
 use crate::{
@@ -124,6 +126,82 @@ where
 
         self.g02.authorize(principal, &tenant, request, now)?;
         Ok(tenant)
+    }
+
+    /// Encrypt and persist a new memory only after fresh tenant/G02 checks.
+    /// Episodic capture additionally requires current, purpose-bound G05 opt-in.
+    /// The ciphertext and content-free G11 event enter the repository in one
+    /// transaction; plaintext is never passed to persistence or audit.
+    pub fn insert_authorized(
+        &self,
+        principal: &VerifiedPrincipal,
+        request: &crate::memory_boundary::AuthorizationRequest,
+        metadata: &MemoryRecordMetadata,
+        plaintext: &[u8],
+        now: u64,
+    ) -> Result<(), BoundaryError> {
+        use crate::memory_boundary::{MemoryClass, MemoryLifecycleEvent};
+
+        let expected_operation = match metadata.memory_class {
+            MemoryClass::Working => Operation::CreateWorking,
+            MemoryClass::Episodic => Operation::CreateEpisodic,
+            MemoryClass::Durable => Operation::Propose,
+        };
+        if request.operation != expected_operation
+            || metadata.tenant_ref != request.tenant_ref
+            || metadata.subject_ref != request.subject_ref
+            || metadata.application_ref != request.application_ref
+            || metadata.memory_id != request.memory_id.as_deref().unwrap_or_default()
+            || metadata.purpose != request.purpose
+            || metadata.classification != request.classification
+            || metadata.record_version != 1
+            || metadata.lifecycle_state != match metadata.memory_class {
+                MemoryClass::Durable => MemoryLifecycleState::PendingReview,
+                MemoryClass::Working | MemoryClass::Episodic => MemoryLifecycleState::Active,
+            }
+            || metadata.expires_at.is_some_and(|expires| now >= expires)
+            || (metadata.memory_class != MemoryClass::Durable && metadata.expires_at.is_none())
+            || (metadata.memory_class == MemoryClass::Working
+                && metadata.classification == crate::memory_boundary::Classification::Restricted)
+            || (metadata.memory_class == MemoryClass::Episodic
+                && metadata.episodic_consent_ref.is_none())
+        {
+            return Err(BoundaryError::InvalidRequest);
+        }
+
+        self.authorize_and_resolve(principal, request, now)?;
+        if metadata.memory_class == MemoryClass::Episodic {
+            let consent = metadata.episodic_consent_ref.as_deref()
+                .ok_or(BoundaryError::ConsentRequired)?;
+            self.episodic_consent.verify_active_opt_in(
+                &crate::memory_boundary::EpisodicConsentRef(consent.to_owned()),
+                &metadata.tenant_ref,
+                &metadata.subject_ref,
+                metadata.purpose,
+                now,
+            )?;
+        }
+
+        let digest = Sha256::digest(plaintext);
+        let digest_hex = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        if digest_hex != metadata.content_sha256 {
+            return Err(BoundaryError::IntegrityFailure);
+        }
+        let payload = self.cipher.seal(plaintext, &associated_data(metadata))?;
+        let purpose = purpose_key(metadata.purpose);
+        let event = MemoryLifecycleEvent::new(
+            format!("g05:memory-created:{}:{}:v{}", metadata.tenant_ref, metadata.memory_id, metadata.record_version),
+            "memory.created",
+            metadata.memory_id.clone(),
+            metadata.tenant_ref.clone(),
+            principal.subject().to_owned(),
+            purpose,
+            metadata.record_version,
+            "accepted",
+            request.correlation_ref.clone(),
+            now,
+        );
+        self.repository.insert_with_audit_outbox(metadata, &payload, &event)
     }
 
     /// Read metadata only after tenant resolution and G02 authorization.
@@ -289,5 +367,17 @@ fn associated_data(metadata: &MemoryRecordMetadata) -> MemoryAssociatedData {
         classification: metadata.classification,
         schema_version: 1,
         record_version: metadata.record_version,
+    }
+}
+
+fn purpose_key(purpose: crate::memory_boundary::Purpose) -> &'static str {
+    use crate::memory_boundary::Purpose;
+    match purpose {
+        Purpose::TaskContinuity => "TASK_CONTINUITY",
+        Purpose::UserPreference => "USER_PREFERENCE",
+        Purpose::ProjectContext => "PROJECT_CONTEXT",
+        Purpose::OrganizationalContext => "ORGANIZATIONAL_CONTEXT",
+        Purpose::OperationalHistory => "OPERATIONAL_HISTORY",
+        Purpose::AuthorizedSystemAssurance => "AUTHORIZED_SYSTEM_ASSURANCE",
     }
 }
