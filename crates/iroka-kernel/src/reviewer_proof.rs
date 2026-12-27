@@ -335,7 +335,7 @@ mod tests {
         // key binding have been revalidated.
         assert!(verify(&v,&proof,&principal).is_ok());
         // A different operation cannot reuse the already-consumed proof.
-        let digest = Sha256::digest(&proof.payload.signing_bytes().unwrap());
+        let digest = Sha256::digest(proof.payload.signing_bytes().unwrap());
         assert_eq!(
             v.store.consume_reviewer_proof_for_operation(
                 "issuer:community", "credential:42", "proof:once",
