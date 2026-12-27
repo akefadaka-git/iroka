@@ -106,6 +106,13 @@ pub trait ResolvedTenantContext: Send + Sync {
     /// Organizational scope, when the requested memory belongs to an
     /// organization. A missing value must not be inferred from tenant membership.
     fn organization_ref(&self) -> Option<&str>;
+
+    /// Exposes the immutable Kernel tenant binding only to in-process canonical
+    /// adapters. Remote/custom contexts return None and therefore cannot use
+    /// the Kernel G02 adapter accidentally.
+    fn kernel_tenant_context(&self) -> Option<&iroka_kernel::TenantContext> {
+        None
+    }
 }
 
 /// Canonical server-side tenant resolver. Implementations must bind the
