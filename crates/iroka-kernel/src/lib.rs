@@ -6,6 +6,9 @@
 mod assurance;
 mod audit_store;
 mod decision;
+mod g01_compatibility;
+mod g01_identity_root;
+mod g01_lineage;
 #[cfg(test)]
 mod governance;
 mod identity;
@@ -14,13 +17,29 @@ mod igacms;
 mod owner_approval;
 mod policy;
 mod request;
+mod reviewer_proof;
 mod security_store;
 mod service;
+mod tenant;
 mod trust_lifecycle;
 
 pub use assurance::{record_decision, AuditError, AuditEvent, AuditSink};
 pub use audit_store::{AuditStoreError, SqliteAuditSink};
 pub use decision::{Decision, DecisionCode, DecisionReason};
+pub use g01_compatibility::{
+    evaluate_compatibility, CompatibilityDecision, CompatibilityError, CompatibilityEvidence,
+    CompatibilityInput, CompatibilityOutput, CompatibilityProof, CompatibilityResolver,
+};
+pub use g01_identity_root::{
+    evaluate_identity_root, AlgorithmPolicyEvidence, IdentityRootError, IdentityRootEvidence,
+    IdentityRootInput, IdentityRootOutput, IdentityRootRegistry, IdentityRootRegistryRecord,
+    IssuerLinkEvidence, RootStatus, RootTrustDecision,
+};
+pub use g01_lineage::{
+    evaluate_lineage, EpochValidationEvidence, GraphIntegrityEvidence, LineageError,
+    LineageEvidence, LineageInput, LineageOutput, LineageRelationship, LineageResolver,
+    LineageVerificationRecord, ParentResolutionEvidence, ProofVerificationEvidence,
+};
 #[cfg(test)]
 pub(crate) use governance::{
     validate_approval_scope, ApprovalError, ApprovalEvidence, ApprovalVerifier,
@@ -49,10 +68,15 @@ pub use owner_approval::{
 };
 pub use policy::{Policy, RiskLevel};
 pub use request::AuthorizationRequest;
+pub use reviewer_proof::{
+    ReviewerKeyBinding, ReviewerKeyBindingResolver, ReviewerProofError, ReviewerProofPayload,
+    ReviewerProofVerifier, SignedReviewerProof, VerifiedReviewerProof,
+};
 pub use security_store::{SecurityStoreError, SqliteSecurityStore};
 pub use service::authorize_authenticated_with_owner_approval;
 #[cfg(test)]
 pub(crate) use service::{authorize, authorize_authenticated};
+pub use tenant::{TenantContext, TenantMembershipResolver, TenantResolutionError};
 pub use trust_lifecycle::{
     verify_and_install_trust_bundle, verify_and_install_trust_bundle_with_roots, SignedTrustBundle,
     TrustBundleError, TrustBundlePayload, TrustRoot, TrustRootSet, TrustSnapshotManager,
