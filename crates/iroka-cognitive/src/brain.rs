@@ -175,11 +175,14 @@ impl CognitiveTask {
     /// final stage exposed here; it is not an authorization or execution grant.
     pub fn advance(&mut self, next: TaskStage, now_unix: u64) -> Result<(), TaskError> {
         self.ensure_live_and_monotonic(now_unix)?;
-        if self.forward_transitions >= self.envelope.transition_budget {
-            return Err(TaskError::TransitionBudgetExhausted);
-        }
+        // Reject an illegal transition before checking the forward budget.
+        // In particular, GovernancePending has no outgoing cognitive transition;
+        // exhausting the budget must never obscure that authority boundary.
         if self.stage.next() != Some(next) {
             return Err(TaskError::InvalidTransition);
+        }
+        if self.forward_transitions >= self.envelope.transition_budget {
+            return Err(TaskError::TransitionBudgetExhausted);
         }
         self.record_transition(next, now_unix);
         self.forward_transitions += 1;

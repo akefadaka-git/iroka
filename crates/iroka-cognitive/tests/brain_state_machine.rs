@@ -156,4 +156,7 @@ fn governance_pending_does_not_become_a_tool_or_execution_grant() {
         task.advance(TaskStage::Failed, 30),
         Err(TaskError::InvalidTransition)
     );
+    // The rejected transition cannot mutate the terminal handoff marker or history.
+    assert_eq!(task.stage(), TaskStage::GovernancePending);
+    assert_eq!(task.transitions().len(), 9);
 }
