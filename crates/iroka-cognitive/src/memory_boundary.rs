@@ -350,6 +350,8 @@ pub enum DeletionWorkKind {
 pub struct PendingDerivativeDeletion {
     pub deletion_id: String,
     pub memory_id: String,
+    pub tenant_ref: String,
+    pub subject_ref: String,
     pub kind: DeletionWorkKind,
     pub target: String,
     pub artifact_ref: String,

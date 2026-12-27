@@ -196,6 +196,8 @@ impl SqliteEncryptedMemoryRepository {
         Ok(PendingDerivativeDeletion {
             deletion_id: format!("g05-delete:{id}"),
             memory_id: memory_id.to_owned(),
+            tenant_ref: tenant_ref.to_owned(),
+            subject_ref: subject_ref.to_owned(),
             kind,
             target: target.to_owned(),
             artifact_ref: artifact_ref.to_owned(),
