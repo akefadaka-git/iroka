@@ -15,30 +15,60 @@ use crate::security_store::{
 /// retained for explicitly single-node and test profiles.
 pub trait SecurityStore: RevocationChecker + AuthorityCheckpointStore + Send + Sync {
     fn install_trust_bundle(
-        &self, version: u64, digest: &[u8], issued_at: u64, expires_at: u64, installed_at: u64,
+        &self,
+        version: u64,
+        digest: &[u8],
+        issued_at: u64,
+        expires_at: u64,
+        installed_at: u64,
     ) -> Result<(), SecurityStoreError>;
     fn highest_trust_bundle_version(&self) -> Result<Option<u64>, SecurityStoreError>;
     fn approval_is_revoked(&self, approval_id: &str) -> Result<bool, SecurityStoreError>;
     fn consume_approval(
-        &self, receipt: ApprovalReceipt<'_>,
+        &self,
+        receipt: ApprovalReceipt<'_>,
     ) -> Result<bool, ApprovalConsumptionError>;
     fn consume_reviewer_proof(
-        &self, issuer: &str, credential_id: &str, proof_id: &str, digest: &[u8], now: u64,
+        &self,
+        issuer: &str,
+        credential_id: &str,
+        proof_id: &str,
+        digest: &[u8],
+        now: u64,
     ) -> Result<(), SecurityStoreError>;
     fn tenant_membership(
-        &self, subject: &str, tenant_id: &str,
+        &self,
+        subject: &str,
+        tenant_id: &str,
     ) -> Result<Option<(bool, u64, u64)>, SecurityStoreError>;
     fn apply_signed_revocation(
-        &self, command_id: &str, owner_subject: &str, signer_key_id: &str,
-        digest: &[u8], at: u64, target: RevocationTarget,
+        &self,
+        command_id: &str,
+        owner_subject: &str,
+        signer_key_id: &str,
+        digest: &[u8],
+        at: u64,
+        target: RevocationTarget,
     ) -> Result<bool, SecurityStoreError>;
 }
 
 impl SecurityStore for SqliteSecurityStore {
     fn install_trust_bundle(
-        &self, version: u64, digest: &[u8], issued_at: u64, expires_at: u64, installed_at: u64,
+        &self,
+        version: u64,
+        digest: &[u8],
+        issued_at: u64,
+        expires_at: u64,
+        installed_at: u64,
     ) -> Result<(), SecurityStoreError> {
-        SqliteSecurityStore::install_trust_bundle(self, version, digest, issued_at, expires_at, installed_at)
+        SqliteSecurityStore::install_trust_bundle(
+            self,
+            version,
+            digest,
+            issued_at,
+            expires_at,
+            installed_at,
+        )
     }
 
     fn highest_trust_bundle_version(&self) -> Result<Option<u64>, SecurityStoreError> {
@@ -50,28 +80,56 @@ impl SecurityStore for SqliteSecurityStore {
     }
 
     fn consume_approval(
-        &self, receipt: ApprovalReceipt<'_>,
+        &self,
+        receipt: ApprovalReceipt<'_>,
     ) -> Result<bool, ApprovalConsumptionError> {
         SqliteSecurityStore::consume_approval(self, receipt)
     }
 
     fn consume_reviewer_proof(
-        &self, issuer: &str, credential_id: &str, proof_id: &str, digest: &[u8], now: u64,
+        &self,
+        issuer: &str,
+        credential_id: &str,
+        proof_id: &str,
+        digest: &[u8],
+        now: u64,
     ) -> Result<(), SecurityStoreError> {
-        SqliteSecurityStore::consume_reviewer_proof(self, issuer, credential_id, proof_id, digest, now)
+        SqliteSecurityStore::consume_reviewer_proof(
+            self,
+            issuer,
+            credential_id,
+            proof_id,
+            digest,
+            now,
+        )
     }
 
     fn tenant_membership(
-        &self, subject: &str, tenant_id: &str,
+        &self,
+        subject: &str,
+        tenant_id: &str,
     ) -> Result<Option<(bool, u64, u64)>, SecurityStoreError> {
         SqliteSecurityStore::tenant_membership(self, subject, tenant_id)
     }
 
     fn apply_signed_revocation(
-        &self, command_id: &str, owner_subject: &str, signer_key_id: &str,
-        digest: &[u8], at: u64, target: RevocationTarget,
+        &self,
+        command_id: &str,
+        owner_subject: &str,
+        signer_key_id: &str,
+        digest: &[u8],
+        at: u64,
+        target: RevocationTarget,
     ) -> Result<bool, SecurityStoreError> {
-        SqliteSecurityStore::apply_signed_revocation(self, command_id, owner_subject, signer_key_id, digest, at, target)
+        SqliteSecurityStore::apply_signed_revocation(
+            self,
+            command_id,
+            owner_subject,
+            signer_key_id,
+            digest,
+            at,
+            target,
+        )
     }
 }
 
