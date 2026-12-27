@@ -165,3 +165,23 @@ compilation, production-feature checks, the complete unit/contract suite, the
 G01 audit, PostgreSQL integration tests and Clippy before this work can be
 presented for acceptance. Any later compile, test or runtime failure reopens
 the relevant contract item as a blocker.
+
+## 11. P1 merge reconciliation (2026-12-27)
+
+P1 PR #161 was merged into `main` with merge commit
+`8b4dece2e167f7859664f7c8258067f1ebcad55c`. The P2 branch was reconciled
+without rewriting its implementation commits: reconciliation commit
+`8e2c10fbf440b0eb5e8a5ea7a0ddc6524e0a9283` has the accepted P1 merge as
+its first parent and the previously validated P2 head
+`08b006991e01cc872fd2b178289fa8a4ace44fa4` as its second parent. Its tree
+is unchanged from that P2 head (`a77488096f62e6b1bb16a2a38420a85e56f9fdd8`).
+
+A GitHub comparison of `main` against the reconciled P2 head reports
+`ahead` with zero commits behind. The resulting change set contains the
+12 P2 implementation, workflow, test and documentation files; P1 is no
+longer part of the proposed diff. This preserves the accepted P1 ancestry
+and avoids a wholesale rebase or conflict-prone rewrite.
+
+The final acceptance workflow must run against the exact resulting branch
+head after this reconciliation record is committed. Its result, not the
+earlier P2 run, is the validation evidence for the reconciled candidate.
