@@ -235,6 +235,7 @@ impl<R: ReviewerKeyBindingResolver> ReviewerProofVerifier<R> {
 #[rustfmt::skip]
 mod tests {
     use super::*;
+    use crate::SqliteSecurityStore;
     use ed25519_dalek::{Signer, SigningKey};
     use std::sync::Arc;
     struct Bindings { key: [u8;32], revoked: bool }
