@@ -1,0 +1,42 @@
+name: Rust formatting artifact
+
+on:
+  push:
+    branches: [feat/iroka-cognitive-runtime]
+    paths:
+      - ".github/workflows/rustfmt-artifact.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rustfmt-artifact-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pushed revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install stable Rust formatter
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+          rustc --version
+          cargo --version
+      - name: Apply workspace formatting
+        run: cargo fmt --all
+      - name: Verify formatter output
+        run: cargo fmt --all -- --check
+      - name: Upload formatted memory module
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iroka-g05-memory-rustfmt
+          path: crates/iroka-cognitive/src/memory.rs
+          if-no-files-found: error
+          retention-days: 3
