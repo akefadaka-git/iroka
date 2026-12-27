@@ -343,6 +343,41 @@ fn map_consent_error(error: iroka_g05_memory::G05Error) -> BoundaryError {
     }
 }
 
+fn canonical_request_for_subject(
+    principal_ref: &str,
+    tenant: &dyn ResolvedTenantContext,
+    request: &AuthorizationRequest,
+) -> Result<CanonicalAuthorizationRequest, BoundaryError> {
+    if principal_ref.trim().is_empty()
+        || tenant.tenant_ref() != request.tenant_ref
+        || tenant.application_ref() != request.application_ref
+        || request.subject_ref.trim().is_empty()
+        || request.correlation_ref.trim().is_empty()
+    {
+        return Err(BoundaryError::TenantScopeMismatch);
+    }
+    Ok(CanonicalAuthorizationRequest {
+        operation: map_operation(request.operation),
+        principal_ref: principal_ref.to_owned(),
+        tenant_ref: tenant.tenant_ref().to_owned(),
+        subject_ref: request.subject_ref.clone(),
+        purpose: map_purpose(request.purpose),
+        classification: map_classification(request.classification),
+        memory_id: request.memory_id.clone(),
+        recipient_refs: request.recipient_refs.clone(),
+        correlation_ref: request.correlation_ref.clone(),
+    })
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(&mut encoded, "{byte:02x}").expect("writing to String is infallible");
+    }
+    encoded
+}
+
 fn map_operation(value: Operation) -> CanonicalOperation {
     match value {
         Operation::Propose => CanonicalOperation::Propose,
