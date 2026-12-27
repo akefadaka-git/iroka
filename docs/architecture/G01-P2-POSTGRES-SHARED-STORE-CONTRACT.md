@@ -146,3 +146,22 @@ Migrations must be versioned, deterministic, idempotent where safe, and run only
 - The current canonical Owner verifier is coupled to `Arc<SqliteSecurityStore>`.
 - The current P1 branch adds the checkpoint trait to SQLite, but the historical PostgreSQL candidate does not implement it.
 - The current main SQLite adapter already contains reviewer-proof consumption and tenant-membership read/write behavior; those are mandatory compatibility requirements, not optional future work.
+
+
+## 10. Implementation status (draft)
+
+The P2 branch currently contains the shared `SecurityStore` port, the SQLite
+conformance implementation, Owner approval and trust-lifecycle dependency
+inversion, and a PostgreSQL adapter ported from the historical hardening
+candidate. The PostgreSQL schema and adapter have been extended for reviewer
+proof consumption, tenant membership and P1 authority checkpoints. Targeted
+integration tests cover uniqueness, tenant-pair isolation/version rollback,
+and checkpoint monotonicity across independent connections.
+
+This is a draft implementation statement, not an acceptance assertion. The
+first exact-SHA validation attempts stopped at `cargo fmt --check`; formatting
+corrections have been applied. The next exact-SHA workflow must pass formatting,
+compilation, production-feature checks, the complete unit/contract suite, the
+G01 audit, PostgreSQL integration tests and Clippy before this work can be
+presented for acceptance. Any later compile, test or runtime failure reopens
+the relevant contract item as a blocker.
