@@ -366,9 +366,7 @@ where
             expires_at: receipt.expires_at,
             proof_ref: signed.payload.proof_id.clone(),
         };
-        let receipt_bytes = serde_json::to_vec(&canonical_receipt)
-            .map_err(|_| BoundaryError::IntegrityFailure)?;
-        let receipt_digest = durable_activation_receipt_digest(&receipt_bytes, &receipt.proof);
+        let receipt_digest = durable_activation_receipt_digest(receipt)?;
         let memory_id = request.memory_id.as_deref().ok_or(BoundaryError::InvalidRequest)?;
 
         // If the atomic repository transaction already committed before a
@@ -554,14 +552,36 @@ fn purpose_key(purpose: crate::memory_boundary::Purpose) -> &'static str {
     }
 }
 
-fn durable_activation_receipt_digest(canonical_receipt: &[u8], signed_proof: &[u8]) -> String {
+fn durable_activation_receipt_digest(
+    receipt: &crate::memory_boundary::DurableApprovalReceipt,
+) -> Result<String, BoundaryError> {
+    // Bind every runtime receipt coordinate, not only the narrower G05
+    // canonical receipt, and then bind the exact signed proof envelope bytes.
+    let binding = serde_json::to_vec(&(
+        &receipt.approval_ref,
+        &receipt.designation_ref,
+        receipt.designation_version,
+        &receipt.memory_id,
+        &receipt.tenant_ref,
+        &receipt.organization_ref,
+        &receipt.subject_ref,
+        receipt.record_version,
+        &receipt.content_sha256,
+        &receipt.purpose,
+        &receipt.classification,
+        &receipt.reviewer_ref,
+        &receipt.policy_version,
+        receipt.issued_at,
+        receipt.expires_at,
+    )).map_err(|_| BoundaryError::IntegrityFailure)?;
+
     let mut digest = Sha256::new();
     digest.update(b"IROKA:G05:DURABLE_ACTIVATION:RECEIPT_DIGEST:V1\\0");
-    digest.update((canonical_receipt.len() as u64).to_be_bytes());
-    digest.update(canonical_receipt);
-    digest.update((signed_proof.len() as u64).to_be_bytes());
-    digest.update(signed_proof);
-    encode_hex(&digest.finalize())
+    digest.update((binding.len() as u64).to_be_bytes());
+    digest.update(binding);
+    digest.update((receipt.proof.len() as u64).to_be_bytes());
+    digest.update(&receipt.proof);
+    Ok(encode_hex(&digest.finalize()))
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -586,22 +606,49 @@ fn memory_created_event_id(tenant_ref: &str, memory_id: &str, version: u64) -> S
 #[cfg(test)]
 mod durable_receipt_digest_tests {
     use super::durable_activation_receipt_digest;
+    use crate::memory_boundary::{Classification, DurableApprovalReceipt, Purpose};
+
+    fn receipt() -> DurableApprovalReceipt {
+        DurableApprovalReceipt {
+            approval_ref: "approval:one".into(),
+            designation_ref: "designation:one".into(),
+            designation_version: 3,
+            memory_id: "memory:one".into(),
+            tenant_ref: "tenant:one".into(),
+            organization_ref: "organization:one".into(),
+            subject_ref: "subject:one".into(),
+            record_version: 4,
+            content_sha256: "a".repeat(64),
+            purpose: Purpose::OrganizationalContext,
+            classification: Classification::Confidential,
+            reviewer_ref: "reviewer:one".into(),
+            policy_version: iroka_g05_memory::CONTRACT_VERSION.into(),
+            issued_at: 120,
+            expires_at: 200,
+            proof: b"{\"payload\":{\"proof_id\":\"proof:one\"},\"signature\":[1,2,3]}".to_vec(),
+        }
+    }
 
     #[test]
-    fn committed_receipt_digest_binds_exact_signed_proof_bytes() {
-        let receipt = br#"{\"approval_ref\":\"approval:one\",\"proof_ref\":\"proof:one\"}"#;
-        let original = b"{\"payload\":{\"proof_id\":\"proof:one\"},\"signature\":[1,2,3]}";
-        let mut changed_signature = original.to_vec();
-        let last = changed_signature.len() - 2;
-        changed_signature[last] ^= 1;
+    fn committed_receipt_digest_binds_exact_proof_and_every_runtime_receipt_field() {
+        let original = receipt();
+        let digest = durable_activation_receipt_digest(&original).unwrap();
 
-        assert_ne!(
-            durable_activation_receipt_digest(receipt, original),
-            durable_activation_receipt_digest(receipt, &changed_signature),
-        );
-        assert_ne!(
-            durable_activation_receipt_digest(receipt, original),
-            durable_activation_receipt_digest(receipt, b""),
-        );
+        let mut changed_proof = original.clone();
+        let last = changed_proof.proof.len() - 2;
+        changed_proof.proof[last] ^= 1;
+        assert_ne!(digest, durable_activation_receipt_digest(&changed_proof).unwrap());
+
+        let mut changed_version = original.clone();
+        changed_version.record_version += 1;
+        assert_ne!(digest, durable_activation_receipt_digest(&changed_version).unwrap());
+
+        let mut changed_purpose = original.clone();
+        changed_purpose.purpose = Purpose::ProjectContext;
+        assert_ne!(digest, durable_activation_receipt_digest(&changed_purpose).unwrap());
+
+        let mut changed_designation = original.clone();
+        changed_designation.designation_version += 1;
+        assert_ne!(digest, durable_activation_receipt_digest(&changed_designation).unwrap());
     }
 }
