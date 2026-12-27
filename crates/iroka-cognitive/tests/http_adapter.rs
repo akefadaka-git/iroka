@@ -192,3 +192,18 @@ fn concrete_adapter_accepts_openapi_medium_risk_value() {
         .is_ok());
     assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
 }
+
+
+#[test]
+fn concrete_adapter_requires_kernel_approval_before_provider_execution() {
+    let (backend, provider) = backend(GovernanceOutcome::RequireApproval, ProviderKind::Local);
+    assert!(matches!(
+        backend.assist("valid", "req-approval", "corr-approval", request("public")),
+        Err(BackendError::ApprovalRequired)
+    ));
+    assert_eq!(
+        provider.calls.load(Ordering::SeqCst),
+        0,
+        "REQUIRE_APPROVAL must never be treated as ALLOW"
+    );
+}
