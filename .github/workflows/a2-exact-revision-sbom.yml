@@ -1,0 +1,221 @@
+name: A2 exact-revision Cargo SBOM and dependency audit
+
+on:
+  push:
+    branches:
+      - audit/a2-sbom-exact-revisions-2026-12-27
+    paths:
+      - .github/workflows/a2-exact-revision-sbom.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a2-exact-revision-sbom
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Cargo metadata, SBOM, licenses and advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout audit branch with full history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install stable Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Install pinned SBOM and dependency audit tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install cargo-cyclonedx --version 0.5.10 --locked
+          cargo install cargo-deny --version 0.22.3 --locked
+          cargo-cyclonedx --version
+          cargo-deny --version
+
+      - name: Audit the three exact source revisions
+        shell: bash
+        env:
+          G03_SHA: 0680337b7dd0966374acd2649cd9197e56b8d92a
+          G05_SHA: 8f7ddb9e9dd2b796cd303ba645a1a3c843eb3810
+          BRAIN_TALORA_SHA: 8056cea136f42436d896078046796eba2129092b
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/a2-sbom"
+          OUT="$RUNNER_TEMP/a2-sbom"
+          FAILED=0
+
+          cat > deny.toml <<'TOML'
+          [advisories]
+          ignore = []
+
+          [licenses]
+          allow = [
+            "0BSD",
+            "Apache-2.0",
+            "BSD-2-Clause",
+            "BSD-3-Clause",
+            "BSL-1.0",
+            "CC0-1.0",
+            "CDLA-Permissive-2.0",
+            "ISC",
+            "MIT",
+            "MIT-0",
+            "MPL-2.0",
+            "OpenSSL",
+            "Unicode-3.0",
+            "Unlicense",
+            "Zlib"
+          ]
+          confidence-threshold = 0.93
+
+          [licenses.private]
+          ignore = true
+
+          [bans]
+          multiple-versions = "warn"
+
+          [sources]
+          unknown-registry = "deny"
+          unknown-git = "deny"
+          TOML
+
+          run_check() {
+            local label="$1"
+            shift
+            set +e
+            "$@" > "$CURRENT_OUT/$label.log" 2>&1
+            local rc=$?
+            set -e
+            printf '%s=%s\n' "$label" "$rc" | tee -a "$CURRENT_OUT/check-status.txt"
+            if [ "$rc" -ne 0 ]; then FAILED=1; fi
+          }
+
+          audit_revision() {
+            local label="$1"
+            local sha="$2"
+            CURRENT_OUT="$OUT/$label"
+            mkdir -p "$CURRENT_OUT"
+            echo "Expected SHA: $sha" > "$CURRENT_OUT/source.txt"
+
+            git fetch --no-tags origin "$sha" || return 1
+            git checkout --detach "$sha" || return 1
+            local actual
+            actual="$(git rev-parse HEAD)"
+            echo "Actual SHA: $actual" >> "$CURRENT_OUT/source.txt"
+            if [ "$actual" != "$sha" ]; then
+              echo "Exact SHA mismatch" >> "$CURRENT_OUT/source.txt"
+              FAILED=1
+              return 1
+            fi
+
+            sha256sum Cargo.lock > "$CURRENT_OUT/Cargo.lock.sha256"
+            cargo metadata --locked --format-version 1 > "$CURRENT_OUT/cargo-metadata.json" 2> "$CURRENT_OUT/cargo-metadata.log" || FAILED=1
+            cargo fetch --locked > "$CURRENT_OUT/cargo-fetch.log" 2>&1 || FAILED=1
+
+            cargo cyclonedx --manifest-path Cargo.toml --format json --all --all-features --license-strict --spec-version 1.6 > "$CURRENT_OUT/cyclonedx.log" 2>&1 || FAILED=1
+            find . -type f -name 'bom.json' -print0 | while IFS= read -r -d '' f; do
+              rel="${f#./}"
+              mkdir -p "$CURRENT_OUT/cyclonedx/$(dirname "$rel")"
+              cp "$f" "$CURRENT_OUT/cyclonedx/$rel"
+            done
+            if ! find "$CURRENT_OUT/cyclonedx" -type f -name 'bom.json' | grep -q .; then
+              echo "No CycloneDX bom.json generated" >> "$CURRENT_OUT/cyclonedx.log"
+              FAILED=1
+            fi
+
+            cargo deny check licenses > "$CURRENT_OUT/license-check.log" 2>&1 || FAILED=1
+            cargo deny check advisories > "$CURRENT_OUT/advisory-check.log" 2>&1 || FAILED=1
+            cargo deny check sources > "$CURRENT_OUT/source-check.log" 2>&1 || FAILED=1
+
+            python3 - "$CURRENT_OUT/cargo-metadata.json" "$CURRENT_OUT/notices" "$CURRENT_OUT/license-inventory.csv" <<'PY'
+          import csv, json, pathlib, shutil, sys
+          metadata_path, notices_dir, csv_path = map(pathlib.Path, sys.argv[1:])
+          data = json.loads(metadata_path.read_text())
+          notices_dir.mkdir(parents=True, exist_ok=True)
+          rows = []
+          for pkg in data.get("packages", []):
+              if not pkg.get("source"):
+                  continue
+              manifest = pathlib.Path(pkg["manifest_path"])
+              root = manifest.parent
+              candidates = set()
+              lf = pkg.get("license_file")
+              if lf:
+                  candidates.add(root / lf)
+              for pattern in ("LICENSE*", "LICENCE*", "COPYING*", "NOTICE*", "COPYRIGHT*"):
+                  candidates.update(root.glob(pattern))
+              copied = []
+              target = notices_dir / f'{pkg["name"]}-{pkg["version"]}'
+              for candidate in sorted(candidates):
+                  if candidate.is_file():
+                      target.mkdir(parents=True, exist_ok=True)
+                      dest = target / candidate.name
+                      shutil.copy2(candidate, dest)
+                      copied.append(str(dest.relative_to(notices_dir)))
+              rows.append({
+                  "name": pkg["name"],
+                  "version": pkg["version"],
+                  "license_expression": pkg.get("license") or "",
+                  "license_file": lf or "",
+                  "notice_files_copied": ";".join(copied),
+                  "notice_file_found": bool(copied),
+                  "manifest_path": str(manifest)
+              })
+          with csv_path.open("w", newline="") as f:
+              w = csv.DictWriter(f, fieldnames=list(rows[0]) if rows else ["name","version","license_expression","license_file","notice_files_copied","notice_file_found","manifest_path"])
+              w.writeheader()
+              w.writerows(rows)
+          print(f"Recorded {len(rows)} registry packages; source notice files copied where present.")
+          PY
+            python3 - "$CURRENT_OUT/cargo-metadata.json" "$CURRENT_OUT/package-summary.json" <<'PY'
+          import json, pathlib, sys
+          m=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          p=m.get("packages",[])
+          summary={
+            "workspace_members":m.get("workspace_members",[]),
+            "registry_package_count":sum(1 for x in p if x.get("source")),
+            "workspace_package_count":sum(1 for x in p if not x.get("source")),
+            "packages":[{"name":x["name"],"version":x["version"],"source":x.get("source"),"license":x.get("license"),"license_file":x.get("license_file")} for x in p]
+          }
+          pathlib.Path(sys.argv[2]).write_text(json.dumps(summary,indent=2)+"\n")
+          PY
+          }
+
+          set -e
+          audit_revision g03-g08 "$G03_SHA" || FAILED=1
+          audit_revision g05-g02-g11 "$G05_SHA" || FAILED=1
+          audit_revision brain-talora "$BRAIN_TALORA_SHA" || FAILED=1
+
+          {
+            echo "## A2 exact-revision Cargo audit"
+            echo "- G03/G08: $G03_SHA"
+            echo "- G05/G02/G11: $G05_SHA"
+            echo "- BRAIN/TALORA: $BRAIN_TALORA_SHA"
+            echo "- License allow-list is a provisional screening policy, not legal approval."
+            echo "- A missing copied notice file is not proof that no notice obligation exists."
+            echo "- Exit status: $FAILED"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$FAILED" > "$OUT/overall-failure-status.txt"
+          if [ "$FAILED" -ne 0 ]; then exit 1; fi
+
+      - name: Upload exact-revision audit evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: a2-iroka-exact-revision-sbom-audit
+          path: ${{ runner.temp }}/a2-sbom/
+          if-no-files-found: error
+          retention-days: 90
