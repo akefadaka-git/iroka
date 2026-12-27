@@ -5,8 +5,8 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use iroka_kernel::{
-    ApprovalConsumptionError, ApprovalReceipt, AuthorityCheckpointStore, PostgresSecurityStore, RevocationChecker,
-    RevocationTarget, SecurityStore, SecurityStoreError,
+    ApprovalConsumptionError, ApprovalReceipt, AuthorityCheckpointStore, PostgresSecurityStore,
+    RevocationChecker, RevocationTarget, SecurityStore, SecurityStoreError,
 };
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode, SslVersion};
 use postgres::config::SslMode;
@@ -770,7 +770,6 @@ fn postgres_tls_accepts_rotated_certificate_from_trusted_ca() {
     assert!(tls_active);
 }
 
-
 #[test]
 fn postgres_reviewer_proof_consumption_is_unique_and_durable() {
     let harness = Harness::new();
@@ -811,9 +810,18 @@ fn postgres_tenant_membership_is_pair_scoped_and_version_monotonic() {
         ),
         Ok(true)
     );
-    assert_eq!(store.tenant_membership("principal:alice", "tenant:one"), Ok(Some((true, 1, 40))));
-    assert_eq!(store.tenant_membership("principal:bob", "tenant:one"), Ok(None));
-    assert_eq!(store.tenant_membership("principal:alice", "tenant:two"), Ok(None));
+    assert_eq!(
+        store.tenant_membership("principal:alice", "tenant:one"),
+        Ok(Some((true, 1, 40)))
+    );
+    assert_eq!(
+        store.tenant_membership("principal:bob", "tenant:one"),
+        Ok(None)
+    );
+    assert_eq!(
+        store.tenant_membership("principal:alice", "tenant:two"),
+        Ok(None)
+    );
     assert_eq!(
         store.apply_signed_revocation(
             "command:tenant-membership-rollback",
@@ -831,15 +839,24 @@ fn postgres_tenant_membership_is_pair_scoped_and_version_monotonic() {
         ),
         Err(SecurityStoreError::Rollback)
     );
-    assert_eq!(store.tenant_membership("principal:alice", "tenant:one"), Ok(Some((true, 1, 40))));
+    assert_eq!(
+        store.tenant_membership("principal:alice", "tenant:one"),
+        Ok(Some((true, 1, 40)))
+    );
 }
 
 #[test]
 fn postgres_authority_checkpoints_are_monotonic_and_shared() {
     let harness = Harness::new();
     let store = harness.store();
-    assert_eq!(store.advance_checkpoint("identity_roots", 1, &[1; 32]), Ok(()));
-    assert_eq!(store.verify_checkpoint("identity_roots", 1, &[1; 32]), Ok(()));
+    assert_eq!(
+        store.advance_checkpoint("identity_roots", 1, &[1; 32]),
+        Ok(())
+    );
+    assert_eq!(
+        store.verify_checkpoint("identity_roots", 1, &[1; 32]),
+        Ok(())
+    );
     assert_eq!(
         store.advance_checkpoint("identity_roots", 1, &[2; 32]),
         Err(SecurityStoreError::AuthorityCheckpointConflict)
@@ -848,13 +865,19 @@ fn postgres_authority_checkpoints_are_monotonic_and_shared() {
         store.advance_checkpoint("identity_roots", 0, &[2; 32]),
         Err(SecurityStoreError::InvalidVersion)
     );
-    assert_eq!(store.advance_checkpoint("identity_roots", 2, &[2; 32]), Ok(()));
+    assert_eq!(
+        store.advance_checkpoint("identity_roots", 2, &[2; 32]),
+        Ok(())
+    );
     assert_eq!(
         store.verify_checkpoint("identity_roots", 1, &[1; 32]),
         Err(SecurityStoreError::AuthorityCheckpointRollback)
     );
     let independent = harness.another_connection();
-    assert_eq!(independent.verify_checkpoint("identity_roots", 2, &[2; 32]), Ok(()));
+    assert_eq!(
+        independent.verify_checkpoint("identity_roots", 2, &[2; 32]),
+        Ok(())
+    );
     assert_eq!(
         independent.advance_checkpoint("unregistered_registry", 3, &[3; 32]),
         Err(SecurityStoreError::InvalidVersion)
