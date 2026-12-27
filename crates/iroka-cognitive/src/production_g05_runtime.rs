@@ -281,22 +281,26 @@ where
         self.cipher.open(&payload, &associated_data(&metadata))
     }
 
-    /// Verify and consume a canonical G05 durable approval before activation.
-    /// G02 authorization for ActivateDurable must be performed by the caller.
+    /// Authorize the reviewer through current tenant/G02 policy, then verify
+    /// and consume the canonical G05 approval against the resolved organization.
     pub fn verify_durable_approval(
         &self,
+        request: &crate::memory_boundary::AuthorizationRequest,
         receipt: &crate::memory_boundary::DurableApprovalReceipt,
         reviewer: &VerifiedPrincipal,
-        tenant: &dyn ResolvedTenantContext,
         now: u64,
     ) -> Result<(), BoundaryError> {
+        if request.operation != Operation::ActivateDurable {
+            return Err(BoundaryError::UnsupportedOperation);
+        }
+        let tenant = self.authorize_and_resolve(reviewer, request, now)?;
         if receipt.tenant_ref != tenant.tenant_ref()
             || receipt.reviewer_ref != reviewer.subject()
             || receipt.organization_ref != tenant.organization_ref().unwrap_or_default()
         {
             return Err(BoundaryError::ReviewerNotAuthorized);
         }
-        self.reviewers.verify_and_consume(receipt, reviewer, tenant, now)
+        self.reviewers.verify_and_consume(receipt, reviewer, &tenant, now)
     }
 
     /// G11 items are acknowledged only after canonical sink acceptance.
