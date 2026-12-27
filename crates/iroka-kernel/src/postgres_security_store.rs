@@ -16,7 +16,8 @@ use postgres_openssl::MakeTlsConnector;
 use crate::identity_crypto::{RevocationChecker, RevocationError};
 use crate::persistence::SecurityStore;
 use crate::security_store::{
-    ApprovalConsumptionError, ApprovalReceipt, AuthorityCheckpointStore, RevocationTarget, SecurityStoreError,
+    ApprovalConsumptionError, ApprovalReceipt, AuthorityCheckpointStore, RevocationTarget,
+    SecurityStoreError,
 };
 
 const SECURITY_WRITE_LOCK: i64 = 0x0049_524f_4b41_534b;
@@ -470,7 +471,11 @@ impl SecurityStore for PostgresSecurityStore {
                 reason,
             } => ("revoke_approval", approval_id.clone(), reason.clone()),
             RevocationTarget::TenantMembership {
-                subject, tenant_id, active, version, reason,
+                subject,
+                tenant_id,
+                active,
+                version,
+                reason,
             } => (
                 "set_tenant_membership",
                 format!("{subject}:{tenant_id}:v{version}:active={active}"),
@@ -514,7 +519,11 @@ impl SecurityStore for PostgresSecurityStore {
                 .map_err(|_| SecurityStoreError::Unavailable)?;
             }
             RevocationTarget::TenantMembership {
-                subject, tenant_id, active, version, reason: _,
+                subject,
+                tenant_id,
+                active,
+                version,
+                reason: _,
             } => {
                 if subject.trim().is_empty() || tenant_id.trim().is_empty() || version == 0 {
                     return Err(SecurityStoreError::InvalidVersion);
@@ -578,7 +587,9 @@ impl SecurityStore for PostgresSecurityStore {
         }
         let now = as_i64(now)?;
         let mut client = self.lock_client()?;
-        let mut tx = client.transaction().map_err(|_| SecurityStoreError::Unavailable)?;
+        let mut tx = client
+            .transaction()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         lock_writes(&mut tx).map_err(|_| SecurityStoreError::Unavailable)?;
         tx.execute(
             "INSERT INTO reviewer_proof_consumptions(issuer, credential_id, proof_id, digest, consumed_at)
@@ -617,9 +628,9 @@ impl SecurityStore for PostgresSecurityStore {
                 u64::try_from(version).map_err(|_| SecurityStoreError::Unavailable)?,
                 u64::try_from(updated_at).map_err(|_| SecurityStoreError::Unavailable)?,
             ))
-        }).transpose()
+        })
+        .transpose()
     }
-
 }
 
 impl RevocationChecker for PostgresSecurityStore {
@@ -665,8 +676,10 @@ impl AuthorityCheckpointStore for PostgresSecurityStore {
         revision: u64,
         digest: &[u8],
     ) -> Result<(), SecurityStoreError> {
-        if !matches!(registry, "identity_roots" | "identity_succession" | "compatibility")
-            || revision == 0
+        if !matches!(
+            registry,
+            "identity_roots" | "identity_succession" | "compatibility"
+        ) || revision == 0
             || digest.len() != 32
         {
             return Err(SecurityStoreError::InvalidVersion);
@@ -675,10 +688,12 @@ impl AuthorityCheckpointStore for PostgresSecurityStore {
         let mut client = self.lock_client()?;
         let mut tx = client.transaction().map_err(|_| SecurityStoreError::Unavailable)?;
         lock_writes(&mut tx).map_err(|_| SecurityStoreError::Unavailable)?;
-        let current = tx.query_opt(
-            "SELECT revision, digest FROM authority_registry_checkpoints WHERE registry = $1",
-            &[&registry],
-        ).map_err(|_| SecurityStoreError::Unavailable)?;
+        let current = tx
+            .query_opt(
+                "SELECT revision, digest FROM authority_registry_checkpoints WHERE registry = $1",
+                &[&registry],
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         if let Some(row) = current {
             let old_revision: i64 = row.get(0);
             let old_digest: Vec<u8> = row.get(1);
@@ -716,10 +731,12 @@ impl AuthorityCheckpointStore for PostgresSecurityStore {
         }
         let revision = as_i64(revision)?;
         let mut client = self.lock_client()?;
-        let row = client.query_opt(
-            "SELECT revision, digest FROM authority_registry_checkpoints WHERE registry = $1",
-            &[&registry],
-        ).map_err(|_| SecurityStoreError::Unavailable)?;
+        let row = client
+            .query_opt(
+                "SELECT revision, digest FROM authority_registry_checkpoints WHERE registry = $1",
+                &[&registry],
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         match row {
             Some(row) => {
                 let stored_revision: i64 = row.get(0);
