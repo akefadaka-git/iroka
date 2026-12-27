@@ -72,6 +72,21 @@ impl VerifiedPrincipal {
         }
     }
 
+    /// Construct a synthetic principal in tests only. This is not compiled
+    /// into production builds and must never be used as an authentication path.
+    #[cfg(feature = "test-support")]
+    pub fn for_test(
+        subject: impl Into<String>,
+        issuer: impl Into<String>,
+        credential_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            subject: subject.into(),
+            issuer: issuer.into(),
+            credential_id: credential_id.into(),
+        }
+    }
+
     /// Construct a principal only for downstream test-support builds.
     /// Production builds cannot call this; production principals must come
     /// from the cryptographic credential verifier.

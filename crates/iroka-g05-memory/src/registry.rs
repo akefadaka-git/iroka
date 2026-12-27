@@ -990,8 +990,8 @@ mod tests {
             TestReviewerBindings(key.verifying_key().to_bytes()), store,
         );
         let adapter = crate::KernelG01ReviewerProofAdapter::new(verifier, TestDesignationKey);
-        let principal = VerifiedPrincipal::from_verified_credential(
-            "reviewer:1".into(), "issuer:test".into(), "credential:1".into(),
+        let principal = VerifiedPrincipal::for_test(
+            "reviewer:1", "issuer:test", "credential:1",
         );
         let proof = signed_cross_authority_proof(&key, record, receipt, &receipt.proof_ref);
         (key, adapter, principal, proof)
