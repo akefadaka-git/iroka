@@ -269,6 +269,24 @@ where
         Ok((metadata, payload))
     }
 
+    /// Reconstruct the complete canonical G05 record only after the existing
+    /// authorization-first retrieval path has checked current tenant membership,
+    /// G02 scope, lifecycle, expiry, and episodic consent. AEAD authentication and
+    /// canonical-envelope validation complete before the record is returned.
+    pub fn read_canonical_record_authorized(
+        &self,
+        principal: &VerifiedPrincipal,
+        request: &crate::memory_boundary::AuthorizationRequest,
+        now: u64,
+    ) -> Result<iroka_g05_memory::MemoryRecord, BoundaryError> {
+        let (metadata, payload) = self.read_payload_authorized(principal, request, now)?;
+        crate::canonical_g05_record::open_canonical_record(
+            &self.cipher,
+            &metadata,
+            &payload,
+        )
+    }
+
     /// Authorized plaintext retrieval. Callers must not log, cache, audit, or
     /// forward plaintext without a separate authorization/effect-boundary grant.
     pub fn open_payload_authorized(

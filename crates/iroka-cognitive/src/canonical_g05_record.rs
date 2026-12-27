@@ -102,9 +102,15 @@ pub fn validate_record_binding(
         || candidate.tenant_ref.trim().is_empty()
         || candidate.subject_ref.trim().is_empty()
         || candidate.actor_ref.trim().is_empty()
+        || candidate.actor_ref != candidate.provenance.recorded_by_ref
         || candidate.record_version == 0
         || record.updated_at < candidate.created_at
+        || candidate.provenance.recorded_at < candidate.created_at
         || candidate.provenance.recorded_at > record.updated_at
+        || candidate.expires_at.is_some_and(|expires| expires <= candidate.created_at)
+        || record.approved_at.is_some_and(|approved| approved > record.updated_at)
+        || (record.approved_at.is_some() != record.approved_by_ref.is_some())
+        || (record.approved_at.is_some() != record.approval_ref.is_some())
     {
         return Err(BoundaryError::IntegrityFailure);
     }
