@@ -5,6 +5,7 @@ on:
     branches: [feat/iroka-cognitive-runtime]
     paths:
       - ".github/workflows/rustfmt-artifact.yml"
+      - "crates/**/*.rs"
 
 permissions:
   contents: read
@@ -37,6 +38,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: iroka-g05-memory-rustfmt
-          path: crates/iroka-cognitive/src/memory.rs
+          path: |
+            crates/iroka-cognitive/src/memory.rs
+            crates/iroka-cognitive/src/memory_boundary.rs
           if-no-files-found: error
           retention-days: 3
