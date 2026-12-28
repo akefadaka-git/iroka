@@ -83,6 +83,51 @@ impl VerifiedPrincipal {
     }
 }
 
+/// Immutable verifier-produced credential evidence. It is not an authorization
+/// decision and cannot be constructed by request handlers or callers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedCredentialEvidence {
+    pub(crate) principal: VerifiedPrincipal,
+    pub(crate) audience: String,
+    pub(crate) key_id: String,
+    pub(crate) issued_at: u64,
+    pub(crate) not_before: Option<u64>,
+    pub(crate) expires_at: u64,
+    pub(crate) verified_at: u64,
+    pub(crate) claims_digest: [u8; 32],
+    pub(crate) trust_snapshot_digest: [u8; 32],
+}
+
+impl VerifiedCredentialEvidence {
+    pub fn principal(&self) -> &VerifiedPrincipal {
+        &self.principal
+    }
+    pub fn audience(&self) -> &str {
+        &self.audience
+    }
+    pub fn key_id(&self) -> &str {
+        &self.key_id
+    }
+    pub fn issued_at(&self) -> u64 {
+        self.issued_at
+    }
+    pub fn not_before(&self) -> Option<u64> {
+        self.not_before
+    }
+    pub fn expires_at(&self) -> u64 {
+        self.expires_at
+    }
+    pub fn verified_at(&self) -> u64 {
+        self.verified_at
+    }
+    pub fn claims_digest(&self) -> &[u8; 32] {
+        &self.claims_digest
+    }
+    pub fn trust_snapshot_digest(&self) -> &[u8; 32] {
+        &self.trust_snapshot_digest
+    }
+}
+
 /// Verify an assertion before producing the opaque principal used by the service.
 #[cfg(test)]
 pub(crate) fn authenticate<V: IdentityVerifier>(

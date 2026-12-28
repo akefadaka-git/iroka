@@ -811,7 +811,11 @@ fn postgres_tenant_membership_is_pair_scoped_and_version_monotonic() {
         Ok(true)
     );
     assert_eq!(
-        store.tenant_membership("principal:alice", "tenant:one"),
+        store
+            .tenant_membership("principal:alice", "tenant:one")
+            .map(
+                |entry| entry.map(|(active, version, updated_at, _)| (active, version, updated_at))
+            ),
         Ok(Some((true, 1, 40)))
     );
     assert_eq!(
@@ -837,10 +841,14 @@ fn postgres_tenant_membership_is_pair_scoped_and_version_monotonic() {
                 reason: "stale membership".into(),
             },
         ),
-        Err(SecurityStoreError::Rollback)
+        Err(SecurityStoreError::ConflictingVersion)
     );
     assert_eq!(
-        store.tenant_membership("principal:alice", "tenant:one"),
+        store
+            .tenant_membership("principal:alice", "tenant:one")
+            .map(
+                |entry| entry.map(|(active, version, updated_at, _)| (active, version, updated_at))
+            ),
         Ok(Some((true, 1, 40)))
     );
 }
@@ -882,4 +890,87 @@ fn postgres_authority_checkpoints_are_monotonic_and_shared() {
         independent.advance_checkpoint("unregistered_registry", 3, &[3; 32]),
         Err(SecurityStoreError::InvalidVersion)
     );
+}
+
+#[test]
+fn postgres_tenant_membership_versions_are_digest_bound_and_idempotent() {
+    let harness = Harness::new();
+    let store = harness.store();
+    let active = RevocationTarget::TenantMembership {
+        subject: "principal:tenant-test".into(),
+        tenant_id: "tenant:alpha".into(),
+        active: true,
+        version: 1,
+        reason: "fixture".into(),
+    };
+    assert_eq!(
+        store.apply_signed_revocation(
+            "membership:v1:first",
+            "owner:test",
+            "owner-key",
+            &[71; 32],
+            100,
+            active.clone()
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        store.apply_signed_revocation(
+            "membership:v1:retry",
+            "owner:test",
+            "owner-key",
+            &[72; 32],
+            101,
+            active
+        ),
+        Ok(true),
+        "same version and same record digest must be idempotent"
+    );
+    assert!(
+        store
+            .tenant_membership("principal:tenant-test", "tenant:alpha")
+            .unwrap()
+            .unwrap()
+            .0
+    );
+    assert_eq!(
+        store.apply_signed_revocation(
+            "membership:v1:conflict",
+            "owner:test",
+            "owner-key",
+            &[73; 32],
+            102,
+            RevocationTarget::TenantMembership {
+                subject: "principal:tenant-test".into(),
+                tenant_id: "tenant:alpha".into(),
+                active: false,
+                version: 1,
+                reason: "conflicting fixture".into(),
+            }
+        ),
+        Err(SecurityStoreError::ConflictingVersion)
+    );
+    assert_eq!(
+        store.apply_signed_revocation(
+            "membership:v0:rollback",
+            "owner:test",
+            "owner-key",
+            &[74; 32],
+            103,
+            RevocationTarget::TenantMembership {
+                subject: "principal:tenant-test".into(),
+                tenant_id: "tenant:alpha".into(),
+                active: false,
+                version: 0,
+                reason: "rollback fixture".into(),
+            }
+        ),
+        Err(SecurityStoreError::InvalidVersion)
+    );
+    let (_, version, _, digest) = store
+        .tenant_membership("principal:tenant-test", "tenant:alpha")
+        .unwrap()
+        .unwrap();
+    assert_eq!(version, 1);
+    assert_ne!(digest, [0u8; 32]);
 }

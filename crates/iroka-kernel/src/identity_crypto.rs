@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::identity::VerifiedPrincipal;
 
@@ -40,6 +41,7 @@ struct KeyRecord {
 pub struct TrustStore {
     issuers: HashSet<String>,
     keys: HashMap<(String, String), KeyRecord>,
+    snapshot_digest: [u8; 32],
 }
 
 impl TrustStore {
@@ -84,10 +86,35 @@ impl TrustStore {
         if records.is_empty() {
             return Err(TrustConfigError::NoTrustedKeys);
         }
+        let mut snapshot = Sha256::new();
+        snapshot.update(b"IROKA:G01:TRUST-SNAPSHOT:V1|");
+        let mut issuer_list: Vec<_> = issuers.iter().collect();
+        issuer_list.sort();
+        for issuer in issuer_list {
+            snapshot.update((issuer.len() as u64).to_be_bytes());
+            snapshot.update(issuer.as_bytes());
+        }
+        let mut key_entries: Vec<_> = records.iter().collect();
+        key_entries.sort_by(|a, b| a.0.cmp(b.0));
+        for ((issuer, key_id), record) in key_entries {
+            snapshot.update((issuer.len() as u64).to_be_bytes());
+            snapshot.update(issuer.as_bytes());
+            snapshot.update((key_id.len() as u64).to_be_bytes());
+            snapshot.update(key_id.as_bytes());
+            snapshot.update(record.key.to_bytes());
+            snapshot.update(record.not_before.to_be_bytes());
+            snapshot.update(record.not_after.to_be_bytes());
+        }
+        let snapshot_digest = snapshot.finalize().into();
         Ok(Self {
             issuers,
             keys: records,
+            snapshot_digest,
         })
+    }
+
+    pub(crate) fn snapshot_digest(&self) -> [u8; 32] {
+        self.snapshot_digest
     }
 
     pub(crate) fn trusted_public_key(
@@ -249,6 +276,18 @@ impl<R: RevocationChecker> Ed25519CredentialVerifier<R> {
         expected_audience: &str,
         now: u64,
     ) -> Result<VerifiedPrincipal, CredentialError> {
+        self.authenticate_with_evidence(compact_token, expected_audience, now)
+            .map(|evidence| evidence.principal().clone())
+    }
+
+    /// Verify a credential and retain the exact verifier-derived claims, key
+    /// identity, claims digest and immutable trust-snapshot fingerprint.
+    pub fn authenticate_with_evidence(
+        &self,
+        compact_token: &str,
+        expected_audience: &str,
+        now: u64,
+    ) -> Result<crate::VerifiedCredentialEvidence, CredentialError> {
         if compact_token.len() > MAX_TOKEN_BYTES || expected_audience.trim().is_empty() {
             return Err(CredentialError::Malformed);
         }
@@ -331,9 +370,19 @@ impl<R: RevocationChecker> Ed25519CredentialVerifier<R> {
             return Err(CredentialError::RevokedCredential);
         }
 
-        Ok(VerifiedPrincipal::from_verified_credential(
-            claims.sub, claims.iss, claims.jti,
-        ))
+        let principal =
+            VerifiedPrincipal::from_verified_credential(claims.sub, claims.iss, claims.jti);
+        Ok(crate::VerifiedCredentialEvidence {
+            principal,
+            audience: claims.aud,
+            key_id: header.kid,
+            issued_at: claims.iat,
+            not_before: claims.nbf,
+            expires_at: claims.exp,
+            verified_at: now,
+            claims_digest: Sha256::digest(&claims_bytes).into(),
+            trust_snapshot_digest: self.trust.snapshot_digest(),
+        })
     }
 }
 
@@ -417,6 +466,25 @@ mod tests {
         assert_eq!(principal.subject(), "principal:42");
         assert_eq!(principal.issuer(), "issuer:iroka-test");
         assert_eq!(principal.credential_id(), "cred-001");
+    }
+
+    #[test]
+    fn verified_evidence_retains_signed_claims_and_trust_snapshot_identity() {
+        let (signing, trust) = fixture();
+        let expected_snapshot = trust.snapshot_digest();
+        let verifier = Ed25519CredentialVerifier::new(trust, NoRevocations);
+        let evidence = verifier
+            .authenticate_with_evidence(&token(&signing, "key-2026-a", 4700), "iroka-kernel", 1200)
+            .expect("credential evidence should verify");
+        assert_eq!(evidence.principal().subject(), "principal:42");
+        assert_eq!(evidence.audience(), "iroka-kernel");
+        assert_eq!(evidence.key_id(), "key-2026-a");
+        assert_eq!(evidence.issued_at(), 1100);
+        assert_eq!(evidence.not_before(), Some(1100));
+        assert_eq!(evidence.expires_at(), 4700);
+        assert_eq!(evidence.verified_at(), 1200);
+        assert_eq!(evidence.trust_snapshot_digest(), &expected_snapshot);
+        assert_ne!(evidence.claims_digest(), &[0u8; 32]);
     }
 
     #[test]
