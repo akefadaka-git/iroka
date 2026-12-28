@@ -658,6 +658,7 @@ mod durable_receipt_digest_tests {
 #[cfg(all(test, feature = "test-support"))]
 mod production_runtime_orchestration_tests {
     use super::*;
+    use ed25519_dalek::Signer;
     use crate::memory_boundary::{
         AuthorizationRequest, BoundaryError, Classification, DurableApprovalReceipt,
         EncryptedMemoryRepository, G02MemoryAuthorization, G05DesignatedReviewerAuthority,
