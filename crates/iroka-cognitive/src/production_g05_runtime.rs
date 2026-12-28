@@ -1083,7 +1083,53 @@ mod production_runtime_orchestration_tests {
 
     const REAL_AUTHORITY_CONTENT: &str = "real authority orchestration content";
 
+    struct PersistentAuthorityPaths {
+        root: std::path::PathBuf,
+        security: std::path::PathBuf,
+        registry: std::path::PathBuf,
+        content: std::path::PathBuf,
+        tombstone: std::path::PathBuf,
+    }
+
+    impl PersistentAuthorityPaths {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(1);
+            let root = std::env::temp_dir().join(format!(
+                "iroka-g05-restart-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::SeqCst),
+            ));
+            std::fs::create_dir(&root).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            Self {
+                security: root.join("g01-security.sqlite"),
+                registry: root.join("g05-authority.sqlite"),
+                content: root.join("g05-content.sqlite"),
+                tombstone: root.join("g05-tombstones.sqlite"),
+                root,
+            }
+        }
+    }
+
+    impl Drop for PersistentAuthorityPaths {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
     fn real_fixture(interrupt: Option<InterruptAfter>) -> RealFixture {
+        real_fixture_with_paths(interrupt, None, true)
+    }
+
+    fn real_fixture_with_paths(
+        interrupt: Option<InterruptAfter>,
+        paths: Option<&PersistentAuthorityPaths>,
+        initialize_authorities: bool,
+    ) -> RealFixture {
         use ed25519_dalek::{Signer, SigningKey};
         use iroka_kernel::{
             OwnerApprovalVerifier, OwnerSecurityAction, OwnerSecurityCommandPayload,
@@ -1094,7 +1140,10 @@ mod production_runtime_orchestration_tests {
 
         let owner_signer = SigningKey::from_bytes(&[73u8; 32]);
         let reviewer_signer = SigningKey::from_bytes(&[91u8; 32]);
-        let security_store = Arc::new(SqliteSecurityStore::open_in_memory().unwrap());
+        let security_store = Arc::new(match paths {
+            Some(paths) => SqliteSecurityStore::open(&paths.security).unwrap(),
+            None => SqliteSecurityStore::open_in_memory().unwrap(),
+        });
         let owner_verifier = OwnerApprovalVerifier::new(
             vec![TrustedOwnerKey {
                 owner_subject: "owner:orchestration".into(),
@@ -1125,10 +1174,12 @@ mod production_runtime_orchestration_tests {
         let membership_signature = owner_signer.sign(
             &membership_payload.signing_bytes().unwrap(),
         ).to_bytes().to_vec();
-        owner_verifier.apply_security_command(
-            &SignedOwnerSecurityCommand::from_signature(membership_payload, membership_signature),
-            110,
-        ).unwrap();
+        if initialize_authorities {
+            owner_verifier.apply_security_command(
+                &SignedOwnerSecurityCommand::from_signature(membership_payload, membership_signature),
+                110,
+            ).unwrap();
+        }
         let tenant_resolver = TenantMembershipResolver::new(security_store.clone());
         let owner_tenant = tenant_resolver.resolve(&owner, TENANT, 110, 60).unwrap();
 
@@ -1142,12 +1193,17 @@ mod production_runtime_orchestration_tests {
             ),
             AllowDesignationKey,
         );
-        let registry = iroka_g05_memory::SqliteG05AuthorityRegistry::open_in_memory().unwrap();
-        registry.designate_reviewer(
+        let registry = match paths {
+            Some(paths) => iroka_g05_memory::SqliteG05AuthorityRegistry::open(&paths.registry).unwrap(),
+            None => iroka_g05_memory::SqliteG05AuthorityRegistry::open_in_memory().unwrap(),
+        };
+        if initialize_authorities {
+            registry.designate_reviewer(
             &owner, &owner_tenant, ORGANIZATION, REVIEWER,
             "reviewer-key:orchestration", "designation:orchestration", 7,
-            100, 200, 110, &AllowRegistryG02, &g01,
-        ).unwrap();
+                100, 200, 110, &AllowRegistryG02, &g01,
+            ).unwrap();
+        }
 
         let content_sha256 = encode_hex(&Sha256::digest(REAL_AUTHORITY_CONTENT.as_bytes()));
         let proof_payload = ReviewerProofPayload {
@@ -1220,12 +1276,17 @@ mod production_runtime_orchestration_tests {
         };
         let keys = BTreeMap::from([("test-kek".to_owned(), [0x5a; 32])]);
         let key_authority = SystemdCredentialKeyAuthority::for_test(keys, "test-kek");
+        let repository = match paths {
+            Some(paths) => SqliteEncryptedMemoryRepository::open(&paths.content, &paths.tombstone).unwrap(),
+            None => SqliteEncryptedMemoryRepository::open_in_memory().unwrap(),
+        };
+        repository.recover_and_reconcile().unwrap();
         let runtime = ProductionG05Runtime {
             tenant_authority: TestTenantAuthority,
             g02: TestG02::default(),
             episodic_consent: TestConsent,
             reviewers,
-            repository: SqliteEncryptedMemoryRepository::open_in_memory().unwrap(),
+            repository,
             cipher: Aes256GcmSivMemoryCipher::new(key_authority),
             audit_sink: TestAuditSink::default(),
             derivative_deletion: TestDerivativeDeletion,
@@ -1400,5 +1461,107 @@ mod production_runtime_orchestration_tests {
             .unwrap().unwrap();
         assert_eq!(active.record_version, 2);
     }
+
+    #[test]
+    fn real_g01_g05_and_encrypted_repository_recover_after_process_restart() {
+        let paths = PersistentAuthorityPaths::new();
+
+        // First process: bootstrap authorities and persist the pending record.
+        // Interrupt after both G01 and G05 durably consume the signed approval.
+        let first = real_fixture_with_paths(Some(InterruptAfter::G05), Some(&paths), true);
+        insert_real_pending_record(&first.runtime, &first.receipt.content_sha256);
+        let req = request();
+        assert_eq!(
+            first.runtime.verify_durable_approval(&req, &first.receipt, &first.reviewer, NOW),
+            Err(BoundaryError::ApprovalUnavailable),
+        );
+        let pending = first.runtime.repository.read_metadata(TENANT, ORGANIZATION, MEMORY)
+            .unwrap().unwrap();
+        assert_eq!(pending.lifecycle_state, MemoryLifecycleState::PendingReview);
+        assert_eq!(pending.record_version, 1);
+        drop(first);
+
+        // Reconstruct every adapter and repository from the same durable files.
+        // No bootstrap command or reviewer designation is replayed.
+        let recovered = real_fixture_with_paths(None, Some(&paths), false);
+        let recovered_request = request();
+        recovered.runtime.verify_durable_approval(
+            &recovered_request, &recovered.receipt, &recovered.reviewer, NOW + 1,
+        ).unwrap();
+        recovered.runtime.verify_durable_approval(
+            &recovered_request, &recovered.receipt, &recovered.reviewer, NOW + 2,
+        ).unwrap();
+
+        let active = recovered.runtime.repository.read_metadata(TENANT, ORGANIZATION, MEMORY)
+            .unwrap().unwrap();
+        assert_eq!(active.lifecycle_state, MemoryLifecycleState::Active);
+        assert_eq!(active.record_version, 2);
+        let payload = recovered.runtime.repository.read_payload(TENANT, ORGANIZATION, MEMORY, 2)
+            .unwrap();
+        let canonical = crate::canonical_g05_record::open_canonical_record(
+            &recovered.runtime.cipher, &active, &payload,
+        ).unwrap();
+        assert_eq!(canonical.lifecycle_state, iroka_g05_memory::LifecycleState::Active);
+        assert_eq!(canonical.candidate.record_version, 2);
+        assert_eq!(canonical.approved_by_ref.as_deref(), Some(REVIEWER));
+
+        // A conflicting record-version binding is not an exact retry.
+        let mut conflict = recovered.receipt.clone();
+        conflict.record_version = 2;
+        assert_eq!(
+            recovered.runtime.verify_durable_approval(
+                &recovered_request, &conflict, &recovered.reviewer, NOW + 2,
+            ),
+            Err(BoundaryError::IntegrityFailure),
+        );
+        let still_active = recovered.runtime.repository.read_metadata(TENANT, ORGANIZATION, MEMORY)
+            .unwrap().unwrap();
+        assert_eq!(still_active.record_version, 2);
+        assert_eq!(still_active.lifecycle_state, MemoryLifecycleState::Active);
+
+        // Confirm that G01 and G05 consumption survived reopen and was not
+        // duplicated by the recovery retry.
+        let security = rusqlite::Connection::open(&paths.security).unwrap();
+        let g01_count: i64 = security.query_row(
+            "SELECT COUNT(*) FROM reviewer_proof_consumptions WHERE proof_id=?1",
+            ["proof:real-orchestration"], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(g01_count, 1);
+
+        let g05 = rusqlite::Connection::open(&paths.registry).unwrap();
+        let g05_count: i64 = g05.query_row(
+            "SELECT COUNT(*) FROM g05_consumed_reviewer_approvals WHERE approval_ref=?1",
+            ["approval:real-orchestration"], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(g05_count, 1);
+        let g05_event_count: i64 = g05.query_row(
+            "SELECT COUNT(*) FROM g05_authority_outbox
+             WHERE event_type='memory.reviewer.approval_consumed'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(g05_event_count, 1);
+
+        let content = rusqlite::Connection::open(&paths.content).unwrap();
+        let (state, result_version): (String, Option<i64>) = content.query_row(
+            "SELECT state,result_version FROM g05_durable_activation_journal",
+            [], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(state, "committed");
+        assert_eq!(result_version, Some(2));
+        let activation_count: i64 = content.query_row(
+            "SELECT COUNT(*) FROM g05_memory_audit_outbox
+             WHERE event_json LIKE '%memory.durable.activated%'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(activation_count, 1);
+
+        assert_eq!(recovered.runtime.drain_audit_outbox(10).unwrap(), 2);
+        let delivered = recovered.runtime.audit_sink.events.lock().unwrap();
+        assert_eq!(
+            delivered.iter().filter(|event| event.event_type == "memory.durable.activated").count(),
+            1,
+        );
+    }
+
 
 }
