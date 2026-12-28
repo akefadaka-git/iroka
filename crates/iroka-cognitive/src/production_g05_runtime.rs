@@ -1,4 +1,5 @@
 //! Production G05 composition root.
+// Exact-SHA validation trigger; implementation remains at the referenced parent commit.
 //!
 //! Requires every governance authority explicitly, provisions no local
 //! identity/policy/consent/reviewer authority, loads KEKs only from systemd
