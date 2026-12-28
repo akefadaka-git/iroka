@@ -1076,8 +1076,11 @@ mod production_runtime_orchestration_tests {
     struct RealFixture {
         runtime: RealRuntime,
         reviewer: VerifiedPrincipal,
+        reviewer_signer: ed25519_dalek::SigningKey,
         receipt: DurableApprovalReceipt,
     }
+
+    const REAL_AUTHORITY_CONTENT: &str = "real authority orchestration content";
 
     fn real_fixture(interrupt: Option<InterruptAfter>) -> RealFixture {
         use ed25519_dalek::{Signer, SigningKey};
@@ -1145,7 +1148,7 @@ mod production_runtime_orchestration_tests {
             100, 200, 110, &AllowRegistryG02, &g01,
         ).unwrap();
 
-        let content_sha256 = "b".repeat(64);
+        let content_sha256 = encode_hex(&Sha256::digest(REAL_AUTHORITY_CONTENT.as_bytes()));
         let proof_payload = ReviewerProofPayload {
             proof_id: "proof:real-orchestration".into(),
             issuer: reviewer.issuer().into(),
@@ -1165,7 +1168,7 @@ mod production_runtime_orchestration_tests {
             classification: "CONFIDENTIAL".into(),
             capability: "g05.memory.durable.approve".into(),
             resource: format!(
-                "g05:durable-approval:{ORGANIZATION}:{ORGANIZATION}:{MEMORY}:v1:{content_sha256}"
+                "g05:durable-approval:{TENANT}:{ORGANIZATION}:{MEMORY}:v1:{content_sha256}"
             ),
             policy_version: iroka_g05_memory::CONTRACT_VERSION.into(),
             issued_at: 110,
@@ -1226,7 +1229,7 @@ mod production_runtime_orchestration_tests {
             audit_sink: TestAuditSink::default(),
             derivative_deletion: TestDerivativeDeletion,
         };
-        RealFixture { runtime, reviewer, receipt }
+        RealFixture { runtime, reviewer, reviewer_signer, receipt }
     }
 
     fn insert_real_pending_record(runtime: &RealRuntime, digest: &str) {
@@ -1252,7 +1255,7 @@ mod production_runtime_orchestration_tests {
                 subject_ref: ORGANIZATION.into(),
                 actor_ref: "principal:author".into(),
                 memory_class: iroka_g05_memory::MemoryClass::Durable,
-                content: "real authority orchestration content".into(),
+                content: REAL_AUTHORITY_CONTENT.into(),
                 content_sha256: digest.into(),
                 purpose: iroka_g05_memory::Purpose::OrganizationalContext,
                 classification: iroka_g05_memory::Classification::Confidential,
@@ -1325,6 +1328,30 @@ mod production_runtime_orchestration_tests {
             fixture.runtime.verify_durable_approval(&req, &fixture.receipt, &fixture.reviewer, NOW),
             Err(BoundaryError::ApprovalUnavailable),
         );
+        // A fresh G01 proof ID cannot reuse the already-consumed G05 approval
+        // reference. Re-sign the changed payload so this reaches G05 replay
+        // detection rather than failing G01 signature verification.
+        let mut replay = fixture.receipt.clone();
+        let mut signed: iroka_kernel::SignedReviewerProof =
+            serde_json::from_slice(&replay.proof).unwrap();
+        signed.payload.proof_id = "proof:real-orchestration-replay".into();
+        let signature = fixture.reviewer_signer
+            .sign(&signed.payload.signing_bytes().unwrap())
+            .to_bytes()
+            .to_vec();
+        let replay_signed = iroka_kernel::SignedReviewerProof::from_signature(
+            signed.payload, signature,
+        );
+        replay.proof = serde_json::to_vec(&replay_signed).unwrap();
+        assert_eq!(
+            fixture.runtime.verify_durable_approval(
+                &req, &replay, &fixture.reviewer, NOW + 1,
+            ),
+            Err(BoundaryError::ApprovalReplay),
+        );
+
+        // The original exact proof/operation remains recoverable after the
+        // rejected fresh-proof attempt.
         fixture.runtime.verify_durable_approval(
             &req, &fixture.receipt, &fixture.reviewer, NOW + 1,
         ).unwrap();
