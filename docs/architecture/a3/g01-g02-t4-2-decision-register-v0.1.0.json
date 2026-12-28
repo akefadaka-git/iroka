@@ -1,0 +1,176 @@
+{
+  "contract_id": "IROKA-G01-G02-T4.2-DECISION-REGISTER",
+  "version": "0.1.0",
+  "parent_sha": "e2686b45c35f0375bd62afcedc3c94f561e3b17a",
+  "package_path": "docs/architecture/a3/G01-G02-T4.2-SOURCE-SELECTION-POLICY-DECISIONS-v0.1.0.md",
+  "status": "INTERNAL_DECISION_PACKAGE",
+  "provider_state": "DISABLED_UNSELECTED",
+  "production_state": "NOT_READY",
+  "source_candidates": [
+    {
+      "id": "A",
+      "name": "Owner-signed G02 authority ledger in Kernel security store",
+      "status": "PREFERRED_TO_INVESTIGATE_NOT_SELECTED",
+      "evidence": "PR #50 is open draft/unmerged historical candidate; not canonical source proof"
+    },
+    {
+      "id": "B",
+      "name": "Existing external organization/identity authority service",
+      "status": "NOT_EVALUABLE_UNTIL_NAMED",
+      "evidence": "No named service or accountable source owner currently established"
+    },
+    {
+      "id": "C",
+      "name": "External canonical source with local G02 projection",
+      "status": "DEFERRED",
+      "evidence": "Requires selected upstream source, authenticated monotonic event stream, gap detection and revocation watermark"
+    },
+    {
+      "id": "D",
+      "name": "Caller claims, local config, G01 identity claims, model/provider",
+      "status": "REJECTED",
+      "evidence": "Violates G01/G02 authority boundary"
+    }
+  ],
+  "source_selection_gates": [
+    "S1_SOURCE_IDENTITY",
+    "S2_ACCOUNTABLE_OWNER",
+    "S3_GOVERNANCE_LEGITIMACY",
+    "S4_TRUST_AND_PROVENANCE",
+    "S5_RECORD_CONTRACT",
+    "S6_VERSION_HIGH_WATER",
+    "S7_REVOCATION",
+    "S8_FRESHNESS_AVAILABILITY",
+    "S9_DURABILITY_OPERATIONS",
+    "S10_TENANT_ISOLATION",
+    "S11_SECURITY_REVIEW",
+    "S12_APPROVAL_RECORD"
+  ],
+  "proposed_policy": {
+    "clock_skew_seconds": {
+      "value": 30,
+      "status": "PROPOSED"
+    },
+    "authority_snapshot_max_age_seconds": {
+      "value": 30,
+      "status": "PROPOSED"
+    },
+    "positive_decision_cache_seconds": {
+      "value": 0,
+      "status": "PROPOSED"
+    },
+    "designation_max_lifetime_seconds": {
+      "value": 7776000,
+      "status": "PROPOSED"
+    },
+    "delegation_max_lifetime_seconds": {
+      "value": 86400,
+      "status": "PROPOSED_DELEGATION_DISABLED"
+    },
+    "revocation_propagation_target_seconds": {
+      "value": 5,
+      "status": "PROPOSED_OPERATIONAL_SLO"
+    },
+    "revocation_check": "AUTHORITATIVE_AT_PROTECTED_CONSUMPTION_OR_DENY_ESCALATE",
+    "owner_approval_max_lifetime_seconds": {
+      "value": 900,
+      "status": "EXISTING_MERGED_CONTRACT"
+    },
+    "reviewer_proof_max_lifetime_seconds": {
+      "value": 300,
+      "status": "EXISTING_G01_CONTRACT"
+    },
+    "reviewer_key_binding_max_age_seconds": {
+      "value": 30,
+      "status": "EXISTING_G01_CONTRACT"
+    }
+  },
+  "decisions": [
+    {
+      "id": "T42-D01",
+      "name": "canonical G02 source/provider",
+      "status": "UNSELECTED",
+      "blocks": "provider implementation"
+    },
+    {
+      "id": "T42-D02",
+      "name": "accountable source owner",
+      "status": "UNASSIGNED",
+      "blocks": "provider implementation"
+    },
+    {
+      "id": "T42-D03",
+      "name": "Owner bootstrap, succession, multiple Owner/quorum and emergency authority",
+      "status": "OPEN"
+    },
+    {
+      "id": "T42-D04",
+      "name": "source authentication and provenance mechanism",
+      "status": "OPEN"
+    },
+    {
+      "id": "T42-D05",
+      "name": "organization/designation/delegation source schema mapping",
+      "status": "CONTRACT_SHAPE_FROZEN_SOURCE_MAPPING_OPEN"
+    },
+    {
+      "id": "T42-D06",
+      "name": "per-stream version/high-water and replica consistency",
+      "status": "SEMANTICS_FROZEN_SOURCE_PROOF_OPEN"
+    },
+    {
+      "id": "T42-D07",
+      "name": "positive snapshot freshness ceiling",
+      "status": "PROPOSED_REQUIRES_POLICY_APPROVAL"
+    },
+    {
+      "id": "T42-D08",
+      "name": "designation maximum lifetime",
+      "status": "PROPOSED_REQUIRES_POLICY_APPROVAL"
+    },
+    {
+      "id": "T42-D09",
+      "name": "delegation maximum lifetime and enablement",
+      "status": "PROPOSED_DELEGATION_DISABLED"
+    },
+    {
+      "id": "T42-D10",
+      "name": "revocation check and propagation",
+      "status": "CHECK_AT_CONSUMPTION_FROZEN_PROPAGATION_TARGET_PROPOSED"
+    },
+    {
+      "id": "T42-D11",
+      "name": "cache and positive-decision reuse",
+      "status": "PROPOSED_NO_CACHED_ALLOW"
+    },
+    {
+      "id": "T42-D12",
+      "name": "G02 audit and G11 lifecycle failure semantics",
+      "status": "OPEN"
+    },
+    {
+      "id": "T42-D13",
+      "name": "provider implementation authorization",
+      "status": "BLOCKED"
+    }
+  ],
+  "implementation_gate": {
+    "all_source_gates_must_pass": true,
+    "all_policy_decisions_must_be_approved_or_explicitly_not_applicable": true,
+    "separate_user_authorization_required": true,
+    "provider_implementation_authorized": false,
+    "production_activation_authorized": false
+  },
+  "exclusions": [
+    "production keys",
+    "secrets",
+    "production migrations",
+    "role provisioning",
+    "live onboarding",
+    "protected effects",
+    "external provider execution",
+    "deployment",
+    "merge"
+  ],
+  "generated_for": "IROKA T4.2 source-selection and policy-decision preparation"
+}
