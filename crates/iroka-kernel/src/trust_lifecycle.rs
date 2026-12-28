@@ -193,9 +193,11 @@ pub fn verify_and_install_trust_bundle(
         .map_err(|_| TrustBundleError::InvalidSignature)?;
 
     let trust = TrustStore::new(p.trusted_issuers.clone(), p.keys.clone())?;
-    let digest = Sha256::digest(&signing_bytes);
-    store.install_trust_bundle(p.version, digest.as_slice(), p.issued_at, p.expires_at, now)?;
-    Ok(trust)
+    let digest: [u8; 32] = Sha256::digest(&signing_bytes).into();
+    store.install_trust_bundle(p.version, &digest, p.issued_at, p.expires_at, now)?;
+    // Only publish version/digest metadata after signature verification and
+    // successful durable anti-rollback acceptance.
+    Ok(trust.with_verified_bundle_metadata(p.version, digest))
 }
 
 /// Select the signing root by key ID from an explicitly provisioned overlapping
@@ -323,8 +325,11 @@ mod tests {
     fn accepts_root_signed_bundle_and_persists_version() {
         let (_, root, bundle) = fixture(1);
         let store = SqliteSecurityStore::open_in_memory().unwrap();
-        assert!(verify_and_install_trust_bundle(&bundle, &root, &store, 1_100).is_ok());
+        let trust = verify_and_install_trust_bundle(&bundle, &root, &store, 1_100).unwrap();
+        let expected_digest: [u8; 32] = Sha256::digest(bundle.signing_bytes().unwrap()).into();
         assert_eq!(store.highest_trust_bundle_version(), Ok(Some(1)));
+        assert_eq!(trust.bundle_version(), Some(bundle.payload.version));
+        assert_eq!(trust.bundle_digest(), Some(expected_digest));
     }
 
     #[test]

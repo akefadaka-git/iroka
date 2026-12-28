@@ -42,6 +42,8 @@ pub struct TrustStore {
     issuers: HashSet<String>,
     keys: HashMap<(String, String), KeyRecord>,
     snapshot_digest: [u8; 32],
+    bundle_version: Option<u64>,
+    bundle_digest: Option<[u8; 32]>,
 }
 
 impl TrustStore {
@@ -110,11 +112,33 @@ impl TrustStore {
             issuers,
             keys: records,
             snapshot_digest,
+            bundle_version: None,
+            bundle_digest: None,
         })
+    }
+
+    /// Bind metadata only after the root-signed bundle has been verified and
+    /// its monotonic version/digest has been durably accepted by SecurityStore.
+    pub(crate) fn with_verified_bundle_metadata(
+        mut self,
+        version: u64,
+        digest: [u8; 32],
+    ) -> Self {
+        self.bundle_version = Some(version);
+        self.bundle_digest = Some(digest);
+        self
     }
 
     pub(crate) fn snapshot_digest(&self) -> [u8; 32] {
         self.snapshot_digest
+    }
+
+    pub(crate) fn bundle_version(&self) -> Option<u64> {
+        self.bundle_version
+    }
+
+    pub(crate) fn bundle_digest(&self) -> Option<[u8; 32]> {
+        self.bundle_digest
     }
 
     pub(crate) fn trusted_public_key(
@@ -382,6 +406,8 @@ impl<R: RevocationChecker> Ed25519CredentialVerifier<R> {
             verified_at: now,
             claims_digest: Sha256::digest(&claims_bytes).into(),
             trust_snapshot_digest: self.trust.snapshot_digest(),
+            trust_bundle_version: self.trust.bundle_version(),
+            trust_bundle_digest: self.trust.bundle_digest(),
         })
     }
 }
@@ -472,6 +498,8 @@ mod tests {
     fn verified_evidence_retains_signed_claims_and_trust_snapshot_identity() {
         let (signing, trust) = fixture();
         let expected_snapshot = trust.snapshot_digest();
+        let expected_bundle_digest = [42u8; 32];
+        let trust = trust.with_verified_bundle_metadata(7, expected_bundle_digest);
         let verifier = Ed25519CredentialVerifier::new(trust, NoRevocations);
         let evidence = verifier
             .authenticate_with_evidence(&token(&signing, "key-2026-a", 4700), "iroka-kernel", 1200)
@@ -484,6 +512,8 @@ mod tests {
         assert_eq!(evidence.expires_at(), 4700);
         assert_eq!(evidence.verified_at(), 1200);
         assert_eq!(evidence.trust_snapshot_digest(), &expected_snapshot);
+        assert_eq!(evidence.trust_bundle_version(), Some(7));
+        assert_eq!(evidence.trust_bundle_digest(), Some(&expected_bundle_digest));
         assert_ne!(evidence.claims_digest(), &[0u8; 32]);
     }
 

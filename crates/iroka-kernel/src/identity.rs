@@ -96,6 +96,11 @@ pub struct VerifiedCredentialEvidence {
     pub(crate) verified_at: u64,
     pub(crate) claims_digest: [u8; 32],
     pub(crate) trust_snapshot_digest: [u8; 32],
+    /// Version from the root-signed trust-bundle payload; absent only for
+    /// verifier snapshots constructed without the signed-bundle lifecycle.
+    pub(crate) trust_bundle_version: Option<u64>,
+    /// SHA-256 of the exact root-signed bundle envelope bytes.
+    pub(crate) trust_bundle_digest: Option<[u8; 32]>,
 }
 
 impl VerifiedCredentialEvidence {
@@ -125,6 +130,14 @@ impl VerifiedCredentialEvidence {
     }
     pub fn trust_snapshot_digest(&self) -> &[u8; 32] {
         &self.trust_snapshot_digest
+    }
+    /// Monotonic version of the verified root-signed trust bundle.
+    pub fn trust_bundle_version(&self) -> Option<u64> {
+        self.trust_bundle_version
+    }
+    /// SHA-256 digest of the exact root-signed trust-bundle signing bytes.
+    pub fn trust_bundle_digest(&self) -> Option<&[u8; 32]> {
+        self.trust_bundle_digest.as_ref()
     }
 }
 
