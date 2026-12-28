@@ -1,0 +1,509 @@
+{
+  "contract_id": "IROKA-G01-G02-T4.0-CONFORMANCE",
+  "version": "1.0.0",
+  "baseline_sha": "f065a9dc68ceee193e541e8f3f411293ecd07a79",
+  "status": "contract-only-not-runtime-executable",
+  "authority_source_status": "UNSELECTED",
+  "case_count": 35,
+  "cases": [
+    {
+      "case_id": "T4-0-N01",
+      "polarity": "negative",
+      "boundary": "g02_authority",
+      "scenario": "No canonical organization authority record exists for a valid G01 principal.",
+      "input": {
+        "g01_identity": "verified",
+        "g02_record": "missing"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "g02_record_missing"
+      }
+    },
+    {
+      "case_id": "T4-0-N02",
+      "polarity": "negative",
+      "boundary": "g02_authority",
+      "scenario": "Designation subject differs from exact verified issuer/subject.",
+      "input": {
+        "verified_subject": "issuer-A|subject-A",
+        "designation_subject": "issuer-A|subject-B"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "subject_mismatch"
+      }
+    },
+    {
+      "case_id": "T4-0-N03",
+      "polarity": "negative",
+      "boundary": "g02_authority",
+      "scenario": "Designation belongs to a different immutable organization.",
+      "input": {
+        "requested_org": "org-A",
+        "record_org": "org-B"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "organization_mismatch"
+      }
+    },
+    {
+      "case_id": "T4-0-N04",
+      "polarity": "negative",
+      "boundary": "g02_authority",
+      "scenario": "Authority record tenant differs from server-resolved G01 tenant.",
+      "input": {
+        "tenant_context": "tenant-A",
+        "record_tenant": "tenant-B"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "tenant_mismatch"
+      }
+    },
+    {
+      "case_id": "T4-0-N05",
+      "polarity": "negative",
+      "boundary": "g02_authority",
+      "scenario": "Caller supplies organization/role/designation claims without a canonical G02 record.",
+      "input": {
+        "caller_asserted_authority": true,
+        "g02_record": "missing"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "caller_assertion_not_authority"
+      }
+    },
+    {
+      "case_id": "T4-0-N06",
+      "polarity": "negative",
+      "boundary": "identity_escalation",
+      "scenario": "A VerifiedPrincipal is passed directly as organization or capability authority.",
+      "input": {
+        "g01_identity": "verified",
+        "g02_decision": "absent"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "identity_is_not_authority"
+      }
+    },
+    {
+      "case_id": "T4-0-N07",
+      "polarity": "negative",
+      "boundary": "identity_escalation",
+      "scenario": "A cryptographically valid reviewer proof is presented without current G02 designation.",
+      "input": {
+        "reviewer_proof": "valid",
+        "g02_designation": "missing"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "reviewer_proof_is_not_designation"
+      }
+    },
+    {
+      "case_id": "T4-0-N08",
+      "polarity": "negative",
+      "boundary": "g02_source",
+      "scenario": "Canonical authority source remains unselected.",
+      "input": {
+        "authority_source_status": "UNSELECTED"
+      },
+      "expected": {
+        "decision": "escalate",
+        "reason": "authority_source_unselected"
+      }
+    },
+    {
+      "case_id": "T4-0-N09",
+      "polarity": "negative",
+      "boundary": "g02_source",
+      "scenario": "Canonical G02 provider is unavailable.",
+      "input": {
+        "provider_status": "unavailable"
+      },
+      "expected": {
+        "decision": "escalate",
+        "reason": "authority_provider_unavailable"
+      }
+    },
+    {
+      "case_id": "T4-0-N10",
+      "polarity": "negative",
+      "boundary": "g02_freshness",
+      "scenario": "Authority resolution is older than the configured maximum age.",
+      "input": {
+        "checked_at": 1000,
+        "now": 1061,
+        "max_age_secs": 60
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "authority_resolution_stale"
+      }
+    },
+    {
+      "case_id": "T4-0-N11",
+      "polarity": "negative",
+      "boundary": "g02_freshness",
+      "scenario": "Authority resolver reports a future checked_at timestamp.",
+      "input": {
+        "checked_at": 1101,
+        "now": 1100
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "authority_resolution_from_future"
+      }
+    },
+    {
+      "case_id": "T4-0-N12",
+      "polarity": "negative",
+      "boundary": "g02_validity",
+      "scenario": "Designation has reached or passed its strict expiry.",
+      "input": {
+        "expires_at": 2000,
+        "now": 2000
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "designation_expired"
+      }
+    },
+    {
+      "case_id": "T4-0-N13",
+      "polarity": "negative",
+      "boundary": "g02_revocation",
+      "scenario": "Canonical designation is revoked.",
+      "input": {
+        "designation_status": "revoked"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "designation_revoked"
+      }
+    },
+    {
+      "case_id": "T4-0-N14",
+      "polarity": "negative",
+      "boundary": "g02_version",
+      "scenario": "Incoming designation version is lower than canonical high-water version.",
+      "input": {
+        "current_version": 8,
+        "incoming_version": 7
+      },
+      "expected": {
+        "decision": "reject",
+        "reason": "designation_version_rollback"
+      }
+    },
+    {
+      "case_id": "T4-0-N15",
+      "polarity": "negative",
+      "boundary": "g02_version",
+      "scenario": "Same designation version has a different canonical digest.",
+      "input": {
+        "current_version": 8,
+        "incoming_version": 8,
+        "current_digest": "sha256:aaaa",
+        "incoming_digest": "sha256:bbbb"
+      },
+      "expected": {
+        "decision": "reject",
+        "reason": "same_version_digest_conflict"
+      }
+    },
+    {
+      "case_id": "T4-0-N16",
+      "polarity": "negative",
+      "boundary": "g02_version",
+      "scenario": "Reviewer proof designation version differs from current G02 designation version.",
+      "input": {
+        "proof_designation_version": 4,
+        "current_designation_version": 5
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "designation_version_mismatch"
+      }
+    },
+    {
+      "case_id": "T4-0-N17",
+      "polarity": "negative",
+      "boundary": "g02_scope",
+      "scenario": "Requested capability/resource/purpose widens the canonical designation scope.",
+      "input": {
+        "designation_scope": [
+          "content.review"
+        ],
+        "requested_scope": [
+          "content.review",
+          "memory.activate"
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "authority_scope_widening"
+      }
+    },
+    {
+      "case_id": "T4-0-N18",
+      "polarity": "negative",
+      "boundary": "g02_delegation",
+      "scenario": "Delegation is presented without required direct Owner authorization or while delegation is disabled.",
+      "input": {
+        "delegation_present": true,
+        "owner_authorization": "missing",
+        "delegation_enabled": false
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "delegation_not_owner_authorized"
+      }
+    },
+    {
+      "case_id": "T4-0-N19",
+      "polarity": "negative",
+      "boundary": "g02_owner_approval",
+      "scenario": "A bare OwnerApprovalPayload is treated as an organization designation despite lacking tenant/org/designation binding.",
+      "input": {
+        "owner_approval": "valid",
+        "tenant_binding": "absent",
+        "organization_binding": "absent",
+        "designation_binding": "absent"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "owner_approval_not_org_designation"
+      }
+    },
+    {
+      "case_id": "T4-0-N20",
+      "polarity": "negative",
+      "boundary": "g02_owner_approval",
+      "scenario": "Owner signing key is revoked at approval verification.",
+      "input": {
+        "owner_key_status": "revoked"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "owner_key_revoked"
+      }
+    },
+    {
+      "case_id": "T4-0-N21",
+      "polarity": "negative",
+      "boundary": "g02_owner_approval",
+      "scenario": "Approval ID has an authoritative revocation record.",
+      "input": {
+        "approval_status": "revoked"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "approval_revoked"
+      }
+    },
+    {
+      "case_id": "T4-0-N22",
+      "polarity": "negative",
+      "boundary": "g02_owner_approval",
+      "scenario": "The same one-time approval is submitted again.",
+      "input": {
+        "approval_consumption": "already_consumed"
+      },
+      "expected": {
+        "decision": "reject",
+        "reason": "approval_replay"
+      }
+    },
+    {
+      "case_id": "T4-0-N23",
+      "polarity": "negative",
+      "boundary": "g02_owner_approval",
+      "scenario": "Owner approval expires at or before the current time.",
+      "input": {
+        "issued_at": 1000,
+        "expires_at": 1900,
+        "now": 1900
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "owner_approval_expired"
+      }
+    },
+    {
+      "case_id": "T4-0-N24",
+      "polarity": "negative",
+      "boundary": "g02_owner_approval",
+      "scenario": "Owner approval lifetime exceeds the existing 900-second maximum.",
+      "input": {
+        "issued_at": 1000,
+        "expires_at": 1901,
+        "now": 1100
+      },
+      "expected": {
+        "decision": "reject",
+        "reason": "owner_approval_ttl_exceeded"
+      }
+    },
+    {
+      "case_id": "T4-0-N25",
+      "polarity": "negative",
+      "boundary": "g01_reviewer_binding",
+      "scenario": "Reviewer key binding is older than the 30-second freshness ceiling.",
+      "input": {
+        "resolved_at": 1000,
+        "now": 1031,
+        "max_binding_age_secs": 30
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "reviewer_binding_stale"
+      }
+    },
+    {
+      "case_id": "T4-0-N26",
+      "polarity": "negative",
+      "boundary": "g01_reviewer_proof",
+      "scenario": "Reviewer proof expires at or before the current time.",
+      "input": {
+        "issued_at": 1000,
+        "expires_at": 1300,
+        "now": 1300
+      },
+      "expected": {
+        "decision": "reject",
+        "reason": "reviewer_proof_expired"
+      }
+    },
+    {
+      "case_id": "T4-0-N27",
+      "polarity": "negative",
+      "boundary": "g01_revocation",
+      "scenario": "Credential or issuer key is revoked.",
+      "input": {
+        "credential_status": "revoked"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "credential_or_key_revoked"
+      }
+    },
+    {
+      "case_id": "T4-0-N28",
+      "polarity": "negative",
+      "boundary": "g01_tenant",
+      "scenario": "No active G01 membership exists for the exact subject/tenant pair.",
+      "input": {
+        "membership": "missing"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "tenant_membership_missing"
+      }
+    },
+    {
+      "case_id": "T4-0-N29",
+      "polarity": "negative",
+      "boundary": "g01_tenant",
+      "scenario": "Membership is inactive, future-dated or older than trusted max_age_secs.",
+      "input": {
+        "membership_status": "inactive_or_stale"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "tenant_membership_inactive_or_stale"
+      }
+    },
+    {
+      "case_id": "T4-0-N30",
+      "polarity": "negative",
+      "boundary": "g01_tenant_version",
+      "scenario": "Same membership version is presented with different record content.",
+      "input": {
+        "current_version": 3,
+        "incoming_version": 3,
+        "current_digest": "sha256:aaaa",
+        "incoming_digest": "sha256:bbbb",
+        "current_store_digest_support": false
+      },
+      "expected": {
+        "decision": "reject",
+        "reason": "tenant_membership_same_version_conflict"
+      }
+    },
+    {
+      "case_id": "T4-0-N31",
+      "polarity": "negative",
+      "boundary": "g01_tenant_version",
+      "scenario": "Membership update attempts to roll back the per-subject/per-tenant version.",
+      "input": {
+        "current_version": 5,
+        "incoming_version": 4
+      },
+      "expected": {
+        "decision": "reject",
+        "reason": "tenant_membership_rollback"
+      }
+    },
+    {
+      "case_id": "T4-0-N32",
+      "polarity": "negative",
+      "boundary": "g01_trust",
+      "scenario": "G01 evidence references an unsupported or stale trust-snapshot schema/version.",
+      "input": {
+        "trust_snapshot_status": "unsupported_or_stale"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "trust_snapshot_unusable"
+      }
+    },
+    {
+      "case_id": "T4-0-N33",
+      "polarity": "negative",
+      "boundary": "revocation",
+      "scenario": "Authoritative revocation lookup is unavailable or times out.",
+      "input": {
+        "revocation_source": "unavailable"
+      },
+      "expected": {
+        "decision": "escalate",
+        "reason": "revocation_state_unknown"
+      }
+    },
+    {
+      "case_id": "T4-0-N34",
+      "polarity": "negative",
+      "boundary": "g02_consistency",
+      "scenario": "Authoritative replicas return conflicting organization/designation versions or digests.",
+      "input": {
+        "replica_A": "v9|sha256:aaaa",
+        "replica_B": "v9|sha256:bbbb"
+      },
+      "expected": {
+        "decision": "escalate",
+        "reason": "authority_replica_conflict"
+      }
+    },
+    {
+      "case_id": "T4-0-N35",
+      "polarity": "negative",
+      "boundary": "evidence_schema",
+      "scenario": "G02 receives an unsupported G01 evidence-envelope schema version.",
+      "input": {
+        "evidence_schema_version": "99.0.0",
+        "supported_versions": [
+          "1.0.0"
+        ]
+      },
+      "expected": {
+        "decision": "reject",
+        "reason": "evidence_schema_unsupported"
+      }
+    }
+  ]
+}
