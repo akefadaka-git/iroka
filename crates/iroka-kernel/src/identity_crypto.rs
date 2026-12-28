@@ -119,11 +119,7 @@ impl TrustStore {
 
     /// Bind metadata only after the root-signed bundle has been verified and
     /// its monotonic version/digest has been durably accepted by SecurityStore.
-    pub(crate) fn with_verified_bundle_metadata(
-        mut self,
-        version: u64,
-        digest: [u8; 32],
-    ) -> Self {
+    pub(crate) fn with_verified_bundle_metadata(mut self, version: u64, digest: [u8; 32]) -> Self {
         self.bundle_version = Some(version);
         self.bundle_digest = Some(digest);
         self
@@ -513,7 +509,10 @@ mod tests {
         assert_eq!(evidence.verified_at(), 1200);
         assert_eq!(evidence.trust_snapshot_digest(), &expected_snapshot);
         assert_eq!(evidence.trust_bundle_version(), Some(7));
-        assert_eq!(evidence.trust_bundle_digest(), Some(&expected_bundle_digest));
+        assert_eq!(
+            evidence.trust_bundle_digest(),
+            Some(&expected_bundle_digest)
+        );
         assert_ne!(evidence.claims_digest(), &[0u8; 32]);
     }
 
