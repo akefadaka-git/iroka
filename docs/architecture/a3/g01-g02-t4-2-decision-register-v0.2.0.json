@@ -1,0 +1,231 @@
+{
+  "contract_id": "IROKA-G01-G02-T4.2-DECISION-REGISTER",
+  "version": "0.2.0",
+  "parent_sha": "c663b1dd0b2ed617132fc308c57aa9a5d6ec9c61",
+  "addendum_path": "docs/architecture/a3/G01-G02-T4.2-SINGLE-OWNER-GOVERNANCE-OPERATIONAL-ACCEPTANCE-v0.2.0.md",
+  "status": "INTERNAL_GOVERNANCE_ADDENDUM_OWNER_DECLARATION_RECORDED",
+  "accountable_owner": {
+    "designation": "sole_interim_g02_owner_and_source_operations_accountable_person",
+    "identity_source": "explicit_user_declaration_only",
+    "separate_team_or_operator": null,
+    "independently_verified": false,
+    "production_signing_key_bound": false,
+    "production_trust_root_provisioned": false,
+    "operational_controls_evidenced": false,
+    "succession_procedure": "OPEN",
+    "single_point_of_failure": true
+  },
+  "source_selection": {
+    "canonical_source": "UNSELECTED",
+    "preferred_candidate": "A",
+    "candidate_status": "PREFERRED_FOR_FURTHER_EVALUATION_NOT_SELECTED",
+    "candidate_description": "PostgreSQL-backed G02 Owner registry and signed command ledger",
+    "repository_evidence": [
+      {
+        "pr": 82,
+        "head_sha": "689cc0b8ec415b5aff9151e586db7872efff8c00",
+        "state": "OPEN_DRAFT_UNMERGED",
+        "workflow_run": 46239387267,
+        "workflow_conclusion": "SUCCESS",
+        "evidence_scope": "repository_ci_only"
+      },
+      {
+        "pr": 79,
+        "head_sha": "87a9bcc8ebfc7416771878a9b83ef3d285447f26",
+        "state": "OPEN_DRAFT_UNMERGED",
+        "evidence_scope": "design_description_only"
+      }
+    ],
+    "production_source_identity_established": false,
+    "production_deployment_verified": false
+  },
+  "source_assessment": {
+    "consistency": {
+      "design_evidence": "transactional signed commands, monotonic versions, G09 locking",
+      "production_guarantees": "UNVERIFIED",
+      "required": "single canonical writer, monotonic high-water, fail closed on conflict/rollback/replica uncertainty"
+    },
+    "freshness": {
+      "measured_latency_or_slo": "NOT_EVIDENCED",
+      "numeric_max_age_seconds": null,
+      "required": "synchronous authoritative read/check bound to current revision at protected consumption or DENY_ESCALATE"
+    },
+    "revocation": {
+      "semantic_rule": "AUTHORITATIVE_CHECK_AT_PROTECTED_CONSUMPTION_OR_DENY_ESCALATE",
+      "numeric_propagation_target_seconds": null,
+      "asynchronous_projection_authoritative": false
+    },
+    "operations": {
+      "production_topology": "NOT_EVIDENCED",
+      "multi_node": "NOT_VERIFIED",
+      "backup_restore": "NOT_VERIFIED",
+      "failover": "NOT_VERIFIED",
+      "monitoring": "NOT_VERIFIED",
+      "incident_response": "NOT_VERIFIED",
+      "rpo_rto": "NOT_SET"
+    }
+  },
+  "policy_dispositions": {
+    "clock_skew_seconds": {
+      "value": null,
+      "status": "NOT_APPROVED",
+      "prior_proposal": 30
+    },
+    "authority_snapshot_max_age_seconds": {
+      "value": null,
+      "status": "NOT_APPROVED",
+      "prior_proposal": 30
+    },
+    "positive_decision_cache_seconds": {
+      "value": 0,
+      "status": "FROZEN_SEMANTIC_NO_CACHED_ALLOW_ACROSS_PROTECTED_EFFECT_BOUNDARY"
+    },
+    "designation_max_lifetime_seconds": {
+      "value": null,
+      "status": "NOT_APPROVED_FINITE_EXPIRY_REQUIRED",
+      "prior_proposal": 7776000
+    },
+    "delegation_max_lifetime_seconds": {
+      "value": null,
+      "status": "NOT_APPROVED_DELEGATION_DISABLED",
+      "prior_proposal": 86400
+    },
+    "revocation_check": {
+      "status": "FROZEN_SEMANTIC",
+      "value": "AUTHORITATIVE_AT_PROTECTED_CONSUMPTION_OR_DENY_ESCALATE"
+    },
+    "revocation_propagation_target_seconds": {
+      "value": null,
+      "status": "NOT_APPROVED",
+      "prior_proposal": 5
+    },
+    "organization_designation_availability": {
+      "status": "FROZEN_SEMANTIC",
+      "value": "NO_AVAILABILITY_BYPASS"
+    },
+    "positive_decision_binding": {
+      "status": "FROZEN_CONTRACT_REQUIREMENT",
+      "value": "EXACT_SCOPE_SINGLE_CONSUMPTION"
+    },
+    "owner_approval_max_lifetime_seconds": {
+      "value": 900,
+      "status": "EXISTING_MERGED_CONTRACT"
+    },
+    "reviewer_proof_max_lifetime_seconds": {
+      "value": 300,
+      "status": "EXISTING_G01_CONTRACT"
+    },
+    "reviewer_key_binding_max_age_seconds": {
+      "value": 30,
+      "status": "EXISTING_G01_CONTRACT"
+    }
+  },
+  "decisions": [
+    {
+      "id": "T42-D01",
+      "name": "canonical G02 source",
+      "status": "CANDIDATE_A_PREFERRED_NOT_SELECTED",
+      "blocks": "provider implementation"
+    },
+    {
+      "id": "T42-D02",
+      "name": "accountable source owner",
+      "status": "USER_DECLARED_SOLE_INTERIM_OWNER_NOT_INDEPENDENTLY_VERIFIED",
+      "blocks": "production source selection and provider implementation"
+    },
+    {
+      "id": "T42-D03",
+      "name": "Owner bootstrap succession and emergency authority",
+      "status": "OPEN_SINGLE_OWNER_UNAVAILABILITY_BLOCKER"
+    },
+    {
+      "id": "T42-D04",
+      "name": "source authentication and provenance",
+      "status": "DESIGN_CANDIDATE_EXISTS_PRODUCTION_TRUST_CEREMONY_OPEN"
+    },
+    {
+      "id": "T42-D05",
+      "name": "record schema mapping",
+      "status": "CONTRACT_SHAPE_FROZEN_SOURCE_MAPPING_OPEN"
+    },
+    {
+      "id": "T42-D06",
+      "name": "version high-water and consistency",
+      "status": "SEMANTICS_FROZEN_DEPLOYED_MULTI_NODE_PROOF_OPEN"
+    },
+    {
+      "id": "T42-D07",
+      "name": "freshness ceiling",
+      "status": "30_SECOND_PROPOSAL_NOT_APPROVED_SYNCHRONOUS_CONSUMPTION_CHECK_REQUIRED"
+    },
+    {
+      "id": "T42-D08",
+      "name": "designation maximum lifetime",
+      "status": "90_DAY_PROPOSAL_NOT_APPROVED_FINITE_EXPIRY_REQUIRED"
+    },
+    {
+      "id": "T42-D09",
+      "name": "delegation maximum lifetime and enablement",
+      "status": "DISABLED_24_HOUR_PROPOSAL_NOT_APPROVED"
+    },
+    {
+      "id": "T42-D10",
+      "name": "revocation check and propagation",
+      "status": "CHECK_AT_CONSUMPTION_FROZEN_FIVE_SECOND_TARGET_NOT_APPROVED"
+    },
+    {
+      "id": "T42-D11",
+      "name": "cache and positive decision reuse",
+      "status": "NO_CACHED_ALLOW_ACROSS_PROTECTED_EFFECT_BOUNDARY_SINGLE_OPERATION_BINDING"
+    },
+    {
+      "id": "T42-D12",
+      "name": "audit and G11 lifecycle",
+      "status": "OPEN_OPERATIONAL_EVIDENCE_REQUIRED"
+    },
+    {
+      "id": "T42-D13",
+      "name": "provider implementation authorization",
+      "status": "BLOCKED_SEPARATE_EXPLICIT_AUTHORIZATION_REQUIRED"
+    }
+  ],
+  "operational_acceptance": [
+    "OWNER_PUBLIC_KEY_BOUND_THROUGH_DOCUMENTED_OFFLINE_TRUST_ROOT_CEREMONY",
+    "TRUST_ROOT_CUSTODY_BACKUP_ROTATION_COMPROMISE_AND_RECOVERY_TESTED",
+    "SUCCESSION_AND_UNAVAILABILITY_PROCEDURE_APPROVED",
+    "CANONICAL_POSTGRESQL_TOPOLOGY_AND_SINGLE_WRITER_GUARANTEES_DOCUMENTED",
+    "LEAST_PRIVILEGE_PRODUCTION_ROLES_VERIFIED",
+    "ENCRYPTED_BACKUP_RETENTION_AND_RESTORE_DRILL_EVIDENCED",
+    "FAILOVER_AND_RECOVERY_TESTED_RPO_RTO_ACCEPTED",
+    "CROSS_NODE_HIGH_WATER_READ_AFTER_WRITE_ROLLBACK_AND_CONFLICT_TESTS_PASSED",
+    "REVOCATION_AT_PROTECTED_CONSUMPTION_TESTED_INCLUDING_OUTAGE_AND_RACE",
+    "MONITORING_ALERTING_INCIDENT_RESPONSE_AND_AUDIT_RETENTION_OPERATIONAL",
+    "NUMERIC_FRESHNESS_AND_CLOCK_POLICIES_APPROVED_AGAINST_MEASUREMENTS",
+    "INTERNAL_SECURITY_REVIEW_CRITICAL_HIGH_FINDINGS_CLOSED",
+    "SEPARATE_PROVIDER_IMPLEMENTATION_AUTHORIZATION_RECORDED"
+  ],
+  "implementation_gate": {
+    "all_source_gates_must_pass": true,
+    "all_policy_decisions_must_be_approved_or_explicitly_not_applicable": true,
+    "operational_acceptance_required": true,
+    "separate_user_authorization_required": true,
+    "provider_implementation_authorized": false,
+    "production_activation_authorized": false,
+    "merge_authorized": false,
+    "deployment_authorized": false
+  },
+  "exclusions": [
+    "production keys",
+    "secrets",
+    "production migrations",
+    "role provisioning",
+    "organization or designation creation",
+    "delegation",
+    "live onboarding",
+    "protected effects",
+    "external provider execution",
+    "merge",
+    "deployment"
+  ],
+  "generated_for": "IROKA T4.2 single-owner governance and operational acceptance addendum"
+}
