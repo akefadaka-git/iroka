@@ -1528,7 +1528,8 @@ mod tests {
             .sign(&expired_payload.signing_bytes().unwrap())
             .to_bytes()
             .to_vec();
-        let expired_approval = SignedOwnerApproval::from_signature(expired_payload, expired_signature);
+        let expired_approval =
+            SignedOwnerApproval::from_signature(expired_payload, expired_signature);
         assert!(
             !authorizer.authorize(&actor, "permit:expired", Some(&expired_approval), 1_200),
             "expired Owner approval must fail closed"
@@ -2338,7 +2339,9 @@ mod tests {
 
         let mut coordinator_client = coordinator.connect().unwrap();
         assert!(
-            coordinator.has_orphaned_permits(&mut coordinator_client).unwrap(),
+            coordinator
+                .has_orphaned_permits(&mut coordinator_client)
+                .unwrap(),
             "PID reuse with a different backend_start must be treated as an orphan"
         );
         drop(coordinator_client);
