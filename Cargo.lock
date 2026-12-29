@@ -450,6 +450,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "iroka-cognitive"
+version = "0.1.0"
+dependencies = [
+ "iroka-g0",
+]
+
+[[package]]
 name = "iroka-g0"
 version = "0.1.0"
 dependencies = [
@@ -458,6 +465,24 @@ dependencies = [
  "native-tls",
  "postgres",
  "postgres-native-tls",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "iroka-g11"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "iroka-g11-postgres"
+version = "0.1.0"
+dependencies = [
+ "iroka-g11",
+ "openssl",
+ "postgres",
+ "postgres-openssl",
  "sha2 0.10.9",
 ]
 
