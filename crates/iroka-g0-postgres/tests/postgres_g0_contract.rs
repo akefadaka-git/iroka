@@ -1,4 +1,5 @@
 use std::{
+    path::PathBuf,
     str::FromStr,
     sync::{Arc, Barrier},
     thread,
@@ -45,7 +46,8 @@ impl OrphanReconciliationAuthorizer for AllowOrphanReconciliation {
 fn tls_connector() -> MakeTlsConnector {
     let mut builder = SslConnector::builder(SslMethod::tls()).expect("TLS builder");
     builder.set_verify(SslVerifyMode::PEER);
-    builder.set_default_verify_paths().expect("trusted CI CA");
+    let ca = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path"));
+    builder.set_ca_file(ca).expect("load disposable CI CA");
     let mut connector = MakeTlsConnector::new(builder.build());
     connector.set_callback(|config, _domain| {
         config.set_verify_hostname(true);
@@ -153,7 +155,11 @@ fn disposable_postgres_g0_contracts() {
     prepare_disposable_database();
     let actor = principal();
     let url = runtime_url();
-    let boundary = PostgresG0Boundary::connect(&url).expect("runtime G0 TLS connections");
+    let boundary = PostgresG0Boundary::connect_with_ca(
+        &url,
+        &PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path")),
+    )
+    .expect("runtime G0 TLS connections");
     let initial = boundary.status().expect("read initialized stop state");
     assert!(initial.active, "new G0 installation must start stopped");
     assert_eq!(initial.fencing_generation, 0);
@@ -179,7 +185,11 @@ fn disposable_postgres_g0_contracts() {
     assert_eq!(boundary.status().unwrap().outstanding_permits, 1);
 
     // A second independently connected coordinator races admission against stop.
-    let contender = PostgresG0Boundary::connect(&url).expect("second runtime coordinator");
+    let contender = PostgresG0Boundary::connect_with_ca(
+        &url,
+        &PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path")),
+    )
+    .expect("second runtime coordinator");
     let barrier = Arc::new(Barrier::new(3));
     let admission_barrier = Arc::clone(&barrier);
     let admission_actor = actor.clone();
@@ -191,7 +201,11 @@ fn disposable_postgres_g0_contracts() {
     let stop_actor = actor.clone();
     let stop_url = url.clone();
     let stopper = thread::spawn(move || {
-        let stop = PostgresG0Boundary::connect(&stop_url).expect("stop coordinator");
+        let stop = PostgresG0Boundary::connect_with_ca(
+            &stop_url,
+            &PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path")),
+        )
+        .expect("stop coordinator");
         stop_barrier.wait();
         stop.activate(&stop_actor)
     });
@@ -245,7 +259,11 @@ fn disposable_postgres_g0_contracts() {
     drop(admission_result);
     if race_admitted {
         let reconciler =
-            PostgresG0Boundary::connect_with_authorizer(&url, Arc::new(AllowOrphanReconciliation))
+            PostgresG0Boundary::connect_with_authorizer_and_ca(
+                &url,
+                Arc::new(AllowOrphanReconciliation),
+                &PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path")),
+            )
                 .expect("authorized reconciliation coordinator");
         reconciler
             .reconcile_orphan(&actor, "permit:race", NOW)
