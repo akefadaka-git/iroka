@@ -329,7 +329,7 @@ fn disposable_postgres_g0_contracts() {
         let denied_generation: i64 = row.get(2);
         assert_eq!(denied_actor, actor.subject());
         assert_eq!(denied_permit, "permit:race");
-        assert_eq!(denied_generation, 1);
+        assert_eq!(denied_generation, 0, "race permit was admitted before stop activation");
 
         // Authentication as a different principal must not authorize this
         // actor/permit scope; the denial itself must be durably audited.
