@@ -213,6 +213,9 @@ impl RecoveryVerifier {
 
         let mut previous_digest = ZERO;
         let mut previous_sequence = 0_u64;
+        let mut previous_event_count = 0_u64;
+        let mut expected_first_sequence = None;
+        let mut expected_chain_format: Option<&str> = None;
         for (index, record) in history.iter().enumerate() {
             record.verify().map_err(|_| RecoveryError::AnchorHistoryInvalid)?;
             let number = u64::try_from(index).ok().and_then(|v| v.checked_add(1))
@@ -220,11 +223,17 @@ impl RecoveryVerifier {
             let p = &record.payload;
             if p.stream_id != stream_id || p.checkpoint_number != number
                 || p.previous_checkpoint_digest != previous_digest
-                || p.last_sequence <= previous_sequence {
+                || p.last_sequence <= previous_sequence
+                || p.event_count <= previous_event_count
+                || expected_first_sequence.is_some_and(|first| first != p.first_sequence)
+                || expected_chain_format.is_some_and(|format| format != p.chain_format) {
                 return Err(RecoveryError::AnchorHistoryInvalid);
             }
+            expected_first_sequence = Some(p.first_sequence);
+            expected_chain_format = Some(&p.chain_format);
             previous_digest = record.digest;
             previous_sequence = p.last_sequence;
+            previous_event_count = p.event_count;
         }
         let last = history.last().ok_or(RecoveryError::AnchorHistoryEmpty)?;
         let high = anchor.high_water(stream_id).map_err(|_| RecoveryError::AnchorUnavailable)?
@@ -237,7 +246,11 @@ impl RecoveryVerifier {
 
         let local_head = local.verify_chain_from_genesis().map_err(map_chain_error)?
             .ok_or(RecoveryError::LocalChainMissing)?;
-        if local_head.stream_id != stream_id { return Err(RecoveryError::LocalChainInvalid); }
+        if local_head.stream_id != stream_id
+            || local_head.head.first_sequence != last.payload.first_sequence
+            || local_head.head.chain_format != last.payload.chain_format {
+            return Err(RecoveryError::LocalChainInvalid);
+        }
         local_head.head.validate().map_err(|_| RecoveryError::LocalChainInvalid)?;
         if local_head.head.last_sequence < high.last_sequence {
             return Err(RecoveryError::LocalRollbackOrTruncation);
