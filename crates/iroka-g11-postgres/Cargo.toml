@@ -1,0 +1,15 @@
+[package]
+name = "iroka-g11-postgres"
+version = "0.1.0"
+description = "Read-only PostgreSQL reader for the IROKA G11 audit hash chain"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+iroka-g11 = { path = "../iroka-g11" }
+postgres = "=0.19.15"
+sha2 = "=0.10.9"
+
+[lints]
+workspace = true
