@@ -1,0 +1,13 @@
+[package]
+name = "iroka-cognitive"
+version = "0.1.0"
+description = "Bounded cognitive runtime with a PostgreSQL G0 dispatch boundary"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+iroka-g0 = { path = "../iroka-g0" }
+
+[lints]
+workspace = true
