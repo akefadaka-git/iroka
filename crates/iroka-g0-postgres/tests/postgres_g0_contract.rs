@@ -188,8 +188,9 @@ fn disposable_postgres_g0_contracts() {
     });
     let stop_barrier = Arc::clone(&barrier);
     let stop_actor = actor.clone();
+    let stop_url = url.clone();
     let stopper = thread::spawn(move || {
-        let stop = PostgresG0Boundary::connect(&url).expect("stop coordinator");
+        let stop = PostgresG0Boundary::connect(&stop_url).expect("stop coordinator");
         stop_barrier.wait();
         stop.activate(&stop_actor)
     });
