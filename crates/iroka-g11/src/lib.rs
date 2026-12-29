@@ -668,7 +668,9 @@ mod tests {
     #[test]
     fn recovery_uses_single_snapshot_result_for_head_and_prefix() {
         let (anchor, _) = anchored();
-        let split = SplitReadTrap { chain: chain(20, 18, 20, 99) };
+        let split = SplitReadTrap {
+            chain: chain(20, 18, 20, 99),
+        };
         let report = RecoveryVerifier::verify("stream:test", &split, &anchor).unwrap();
         assert_eq!(report.anchored_sequence, 20);
     }
