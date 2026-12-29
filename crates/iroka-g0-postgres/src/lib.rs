@@ -98,49 +98,64 @@ pub struct PostgresG0Boundary {
 impl PostgresG0Boundary {
     /// Connect with certificate and hostname verification. The caller must
     /// separately apply reviewed migrations and provision least-privilege roles.
-    pub fn connect(database_url: &str) -> Result<Self, G0Error> {
-        Self::connect_with_authorizer(database_url, Arc::new(DenyOrphanReconciliation))
+    pub fn connect(dispatch_database_url: &str, control_database_url: &str) -> Result<Self, G0Error> {
+        Self::connect_with_authorizer(
+            dispatch_database_url,
+            control_database_url,
+            Arc::new(DenyOrphanReconciliation),
+        )
     }
 
-    pub fn connect_with_ca(database_url: &str, ca_certificate: &Path) -> Result<Self, G0Error> {
+    pub fn connect_with_ca(
+        dispatch_database_url: &str,
+        control_database_url: &str,
+        ca_certificate: &Path,
+    ) -> Result<Self, G0Error> {
         Self::connect_with_authorizer_and_ca(
-            database_url,
+            dispatch_database_url,
+            control_database_url,
             Arc::new(DenyOrphanReconciliation),
             ca_certificate,
         )
     }
 
     pub fn connect_with_authorizer(
-        database_url: &str,
+        dispatch_database_url: &str,
+        control_database_url: &str,
         reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
     ) -> Result<Self, G0Error> {
-        Self::connect_inner(database_url, reconciliation_authorizer, None)
+        Self::connect_inner(dispatch_database_url, control_database_url, reconciliation_authorizer, None)
     }
 
     pub fn connect_with_authorizer_and_ca(
-        database_url: &str,
+        dispatch_database_url: &str,
+        control_database_url: &str,
         reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
         ca_certificate: &Path,
     ) -> Result<Self, G0Error> {
         Self::connect_inner(
-            database_url,
+            dispatch_database_url,
+            control_database_url,
             reconciliation_authorizer,
             Some(ca_certificate),
         )
     }
 
     fn connect_inner(
-        database_url: &str,
+        dispatch_database_url: &str,
+        control_database_url: &str,
         reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
         ca_certificate: Option<&Path>,
     ) -> Result<Self, G0Error> {
-        let mut config = Config::from_str(database_url).map_err(|_| G0Error::InvalidInput)?;
-        config.ssl_mode(SslMode::Require);
+        let mut dispatch_config = Config::from_str(dispatch_database_url).map_err(|_| G0Error::InvalidInput)?;
+        dispatch_config.ssl_mode(SslMode::Require);
+        let mut control_config = Config::from_str(control_database_url).map_err(|_| G0Error::InvalidInput)?;
+        control_config.ssl_mode(SslMode::Require);
 
-        let dispatch = config
+        let dispatch = dispatch_config
             .connect(make_tls_connector(ca_certificate)?)
             .map_err(|_| G0Error::Unavailable)?;
-        let control = config
+        let control = control_config
             .connect(make_tls_connector(ca_certificate)?)
             .map_err(|_| G0Error::Unavailable)?;
 
@@ -163,10 +178,12 @@ impl PostgresG0Boundary {
         }
         let mut client = self.dispatch.try_lock().map_err(map_lock)?;
         let mut tx = client.transaction().map_err(|_| G0Error::Unavailable)?;
+        tx.query_one("SELECT pg_advisory_xact_lock_shared(720166001)", &[])
+            .map_err(|_| G0Error::Unavailable)?;
         let state = tx
             .query_one(
                 "SELECT active, schema_version, fencing_generation
-                 FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE FOR UPDATE",
+                 FROM iroka_g0_emergency_stop WHERE singleton_key = TRUE",
                 &[],
             )
             .map_err(|_| G0Error::Unavailable)?;
@@ -257,6 +274,8 @@ impl PostgresG0Boundary {
         }
         let mut client = self.control.try_lock().map_err(map_lock)?;
         let mut tx = client.transaction().map_err(|_| G0Error::Unavailable)?;
+        tx.query_one("SELECT pg_advisory_xact_lock(720166001)", &[])
+            .map_err(|_| G0Error::Unavailable)?;
         let row = tx
             .query_one(
                 "UPDATE iroka_g0_emergency_stop
@@ -321,6 +340,8 @@ impl PostgresG0Boundary {
             .authorize(actor, permit_id, now);
         let mut client = self.control.try_lock().map_err(map_lock)?;
         let mut tx = client.transaction().map_err(|_| G0Error::Unavailable)?;
+        tx.query_one("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", &[&permit_id])
+            .map_err(|_| G0Error::Unavailable)?;
         let row = tx
             .query_opt(
                 "SELECT fencing_generation, backend_pid, backend_start
