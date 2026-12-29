@@ -90,5 +90,5 @@ jobs:
       - name: Push exact validated SHA
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(git rev-parse HEAD)" = "$target_sha"
           git push origin "HEAD:refs/heads/feat/g0-postgres-safety-boundary-s1"
