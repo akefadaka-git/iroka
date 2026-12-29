@@ -227,10 +227,7 @@ impl PostgresG0Boundary {
             return Err(G0Error::InvalidInput);
         }
         let mut client = self.control.try_lock().map_err(map_lock)?;
-        let mut tx = client.transaction().map_err(|error| {
-            eprintln!("G0 reconciliation transaction begin failed: {error}");
-            G0Error::Unavailable
-        })?;
+        let mut tx = client.transaction().map_err(|_| G0Error::Unavailable)?;
         let row = tx
             .query_one(
                 "UPDATE iroka_g0_emergency_stop
@@ -298,13 +295,10 @@ impl PostgresG0Boundary {
         let row = tx
             .query_opt(
                 "SELECT fencing_generation, backend_pid, backend_start
-                 FROM iroka_g0_dispatch_permits WHERE permit_id = $1 FOR UPDATE",
+                 FROM iroka_g0_dispatch_permits WHERE permit_id = $1",
                 &[&permit_id],
             )
-            .map_err(|error| {
-                eprintln!("G0 reconciliation permit lookup failed: {error}");
-                G0Error::Unavailable
-            })?
+            .map_err(|_| G0Error::Unavailable)?
             .ok_or(G0Error::PermitNotFound)?;
         let generation: i64 = row.get(0);
         let backend_pid: i32 = row.get(1);
@@ -317,14 +311,8 @@ impl PostgresG0Boundary {
                  VALUES ('orphan_reconciliation_denied', $1, $2, $3)",
                 &[&actor.subject(), &permit_id, &generation],
             )
-            .map_err(|error| {
-                eprintln!("G0 denied-reconciliation audit insert failed: {error}");
-                G0Error::Unavailable
-            })?;
-            tx.commit().map_err(|error| {
-                eprintln!("G0 denied-reconciliation audit commit failed: {error}");
-                G0Error::Unavailable
-            })?;
+            .map_err(|_| G0Error::Unavailable)?;
+            tx.commit().map_err(|_| G0Error::Unavailable)?;
             return Err(G0Error::Unauthorized);
         }
 
