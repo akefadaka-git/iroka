@@ -106,7 +106,7 @@ impl PostgresG0Boundary {
         reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
     ) -> Result<Self, G0Error> {
         let mut config = Config::from_str(database_url).map_err(|_| G0Error::InvalidInput)?;
-        config.ssl_mode(SslMode::VerifyFull);
+        config.ssl_mode(SslMode::Require);
 
         let dispatch = config
             .connect(make_tls_connector()?)
@@ -361,7 +361,12 @@ fn make_tls_connector() -> Result<MakeTlsConnector, G0Error> {
     builder
         .set_default_verify_paths()
         .map_err(|_| G0Error::Unavailable)?;
-    Ok(MakeTlsConnector::new(builder.build()))
+    let mut connector = MakeTlsConnector::new(builder.build());
+    connector.set_callback(|config, _domain| {
+        config.set_verify_hostname(true);
+        Ok(())
+    });
+    Ok(connector)
 }
 
 fn valid_field(value: &str) -> bool {
