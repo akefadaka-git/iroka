@@ -11,7 +11,6 @@ use crate::memory_boundary::{
 };
 use iroka_kernel::MemoryLifecycleEvent;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use serde_json;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Mutex;
@@ -253,9 +252,9 @@ impl SqliteEncryptedMemoryRepository {
         ).map_err(|_| BoundaryError::RepositoryUnavailable)
     }
 
-    /// Register a derivative before deletion so it is captured by the same
-    /// attached-database transaction that creates the tombstone and jobs.
-    pub(crate) fn register_derivative(
+    /// Register a derivative in the repository unit-test fixture.
+    #[cfg(test)]
+    fn register_derivative(
         &self,
         tenant_ref: &str,
         subject_ref: &str,
