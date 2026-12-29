@@ -1388,6 +1388,7 @@ mod production_runtime_orchestration_tests {
             cipher: Aes256GcmSivMemoryCipher::new(key_authority),
             audit_sink: TestAuditSink::default(),
             derivative_deletion: TestDerivativeDeletion,
+            clock: Arc::new(TestClock(150)),
         };
         RealFixture { runtime, reviewer, reviewer_signer, receipt }
     }
