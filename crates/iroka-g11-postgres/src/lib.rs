@@ -378,7 +378,7 @@ mod tests {
             Err(error) => error,
             Ok(_reader) => panic!("a trusted CA must not make a wrong hostname acceptable"),
         };
-        let hostname_error_text = format!("{hostname_error:#}");
+        let hostname_error_text = format!("{hostname_error:#}").to_ascii_lowercase();
         assert!(
             hostname_error_text.contains("error performing tls handshake"),
             "expected the pinned TCP connection to fail during TLS hostname verification, got: {hostname_error_text}"
