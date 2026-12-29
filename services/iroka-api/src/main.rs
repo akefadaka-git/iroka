@@ -522,4 +522,58 @@ mod tests {
         assert!(require_admin(&admin).is_ok());
         assert!(require_admin(&user).is_err());
     }
+
+    #[tokio::test]
+    async fn postgres_schema_and_conversation_owner_boundary() {
+        let Ok(database_url) = std::env::var("DATABASE_URL") else {
+            return;
+        };
+        let db = PgPoolOptions::new().max_connections(2).connect(&database_url).await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        for id in [first, second] {
+            sqlx::query("INSERT INTO users (id,email,display_name,password_hash,role,status) VALUES ($1,$2,'test','test-hash','user','active')")
+                .bind(id)
+                .bind(format!("{id}@example.invalid"))
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        let conversation = Uuid::new_v4();
+        sqlx::query("INSERT INTO conversations (id,owner_id,title) VALUES ($1,$2,'private')")
+            .bind(conversation)
+            .bind(first)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let owner_can_read: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=$1 AND owner_id=$2)",
+        )
+        .bind(conversation)
+        .bind(first)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        let other_user_can_read: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=$1 AND owner_id=$2)",
+        )
+        .bind(conversation)
+        .bind(second)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+
+        assert!(owner_can_read);
+        assert!(!other_user_can_read);
+        sqlx::query("DELETE FROM users WHERE id IN ($1,$2)")
+            .bind(first)
+            .bind(second)
+            .execute(&db)
+            .await
+            .unwrap();
+        db.close().await;
+    }
 }
