@@ -53,7 +53,7 @@
     }
   };
 
-  const route = routes[window.location.pathname.replace(/\\/$/, "") || "/"];
+  const route = routes[window.location.pathname.replace(/\/$/, "") || "/"];
   if (!route) return;
 
   document.title = route.title;
