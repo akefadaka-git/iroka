@@ -4,8 +4,8 @@
 //! invoke providers, execute tools, access memory, provision roles, or apply
 //! migrations. New databases are initialized STOPPED by migration 0001.
 //!
-//! Dispatch and stop/control traffic use separate connections so a held
-//! dispatch checkout cannot consume the control path. All database failures
+//! Dispatch and stop/control traffic use separate database identities and
+//! connections so dispatch cannot mutate stop state. All database failures
 //! fail closed.
 
 use std::{
@@ -124,7 +124,12 @@ impl PostgresG0Boundary {
         control_database_url: &str,
         reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
     ) -> Result<Self, G0Error> {
-        Self::connect_inner(dispatch_database_url, control_database_url, reconciliation_authorizer, None)
+        Self::connect_inner(
+            dispatch_database_url,
+            control_database_url,
+            reconciliation_authorizer,
+            None,
+        )
     }
 
     pub fn connect_with_authorizer_and_ca(
@@ -147,9 +152,11 @@ impl PostgresG0Boundary {
         reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
         ca_certificate: Option<&Path>,
     ) -> Result<Self, G0Error> {
-        let mut dispatch_config = Config::from_str(dispatch_database_url).map_err(|_| G0Error::InvalidInput)?;
+        let mut dispatch_config =
+            Config::from_str(dispatch_database_url).map_err(|_| G0Error::InvalidInput)?;
         dispatch_config.ssl_mode(SslMode::Require);
-        let mut control_config = Config::from_str(control_database_url).map_err(|_| G0Error::InvalidInput)?;
+        let mut control_config =
+            Config::from_str(control_database_url).map_err(|_| G0Error::InvalidInput)?;
         control_config.ssl_mode(SslMode::Require);
 
         let dispatch = dispatch_config
@@ -166,8 +173,8 @@ impl PostgresG0Boundary {
         })
     }
 
-    /// Admit a dispatch only when the durable stop flag is inactive. The stop
-    /// row is locked until the permit and its audit record are committed.
+    /// Admit a dispatch only when the durable stop flag is inactive. A shared
+    /// transaction advisory lock serializes admission against stop activation.
     pub fn admit_dispatch(
         &self,
         actor: &VerifiedPrincipal,
@@ -325,7 +332,8 @@ impl PostgresG0Boundary {
     }
 
     /// Remove only a proven-dead backend permit, after explicit authorization.
-    /// The liveness check is repeated in the guarded DELETE statement.
+    /// A permit-scoped advisory lock serializes reconcilers; the liveness check
+    /// is repeated in the guarded DELETE statement.
     pub fn reconcile_orphan(
         &self,
         actor: &VerifiedPrincipal,
