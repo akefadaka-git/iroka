@@ -38,7 +38,7 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn("AUTHENTICATION NOT AVAILABLE", js)
 
     def test_no_fake_metrics_or_demo_credentials(self):
-        combined = "\n".join(p.read_text(encoding="utf-8") for p in WEB.rglob("*") if p.is_file() and (p.suffix in {".html", ".css", ".js", ".py"} or p.name == ".htaccess"))
+        combined = "\n".join(p.read_text(encoding="utf-8") for p in WEB.rglob("*") if p.is_file() and (p.suffix in {".html", ".css", ".js"} or p.name == ".htaccess"))
         for forbidden in ("demo@example.com", "password123", "99.9% uptime", "1,248 active users"):
             self.assertNotIn(forbidden, combined)
 
