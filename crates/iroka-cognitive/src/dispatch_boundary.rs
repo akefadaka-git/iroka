@@ -7,6 +7,7 @@
 //! the duration of the supplied invocation closure.
 
 use iroka_g0::{EmergencyStopCoordinator, EmergencyStopError};
+use std::future::Future;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DispatchBoundaryError {
@@ -44,6 +45,25 @@ pub fn invoke_with_g0_permit<T>(
         .acquire_dispatch_permit()
         .map_err(DispatchBoundaryError::from)?;
     Ok(invoke())
+}
+
+/// Async counterpart for providers whose invocation returns a future. The
+/// durable permit remains held until the future resolves or is dropped.
+///
+/// The same G02/G09 authorization precondition as the synchronous adapter
+/// applies.
+pub async fn invoke_async_with_g0_permit<T, F, Fut>(
+    coordinator: &dyn EmergencyStopCoordinator,
+    invoke: F,
+) -> Result<T, DispatchBoundaryError>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = T>,
+{
+    let _permit = coordinator
+        .acquire_dispatch_permit()
+        .map_err(DispatchBoundaryError::from)?;
+    Ok(invoke().await)
 }
 
 #[cfg(test)]
@@ -113,6 +133,35 @@ mod tests {
         });
         assert_eq!(result, Ok("provider-result"));
         assert!(!coordinator.permit_held.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn async_provider_invocation_holds_g0_permit_until_future_completes() {
+        let coordinator = TestCoordinator::new(false, false);
+        let result = futures_free_block_on(invoke_async_with_g0_permit(&coordinator, || async {
+            assert!(coordinator.permit_held.load(Ordering::SeqCst));
+            "async-provider-result"
+        }));
+        assert_eq!(result, Ok("async-provider-result"));
+        assert!(!coordinator.permit_held.load(Ordering::SeqCst));
+    }
+
+    fn futures_free_block_on<F: Future>(future: F) -> F::Output {
+        use std::{
+            pin::pin,
+            task::{Context, Poll, Wake, Waker},
+        };
+        struct NoopWake;
+        impl Wake for NoopWake {
+            fn wake(self: Arc<Self>) {}
+        }
+        let waker = Waker::from(Arc::new(NoopWake));
+        let mut context = Context::from_waker(&waker);
+        let mut future = pin!(future);
+        match future.as_mut().poll(&mut context) {
+            Poll::Ready(value) => value,
+            Poll::Pending => panic!("test future unexpectedly yielded"),
+        }
     }
 
     #[test]
