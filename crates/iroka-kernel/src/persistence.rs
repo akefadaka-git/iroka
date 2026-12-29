@@ -7,7 +7,7 @@
 use crate::identity_crypto::{RevocationChecker, RevocationError};
 use crate::security_store::{
     ApprovalConsumptionError, ApprovalReceipt, AuthorityCheckpointStore, RevocationTarget,
-    SecurityStoreError, SqliteSecurityStore,
+    SecurityCommandReceipt, SecurityStoreError, SqliteSecurityStore,
 };
 
 /// Complete persistence port for the Kernel's security-critical state.
@@ -34,6 +34,15 @@ pub trait SecurityStore: RevocationChecker + AuthorityCheckpointStore + Send + S
         credential_id: &str,
         proof_id: &str,
         digest: &[u8],
+        now: u64,
+    ) -> Result<(), SecurityStoreError>;
+    fn consume_reviewer_proof_for_operation(
+        &self,
+        issuer: &str,
+        credential_id: &str,
+        proof_id: &str,
+        digest: &[u8],
+        operation_id: &str,
         now: u64,
     ) -> Result<(), SecurityStoreError>;
     fn tenant_membership(
@@ -104,6 +113,26 @@ impl SecurityStore for SqliteSecurityStore {
         )
     }
 
+    fn consume_reviewer_proof_for_operation(
+        &self,
+        issuer: &str,
+        credential_id: &str,
+        proof_id: &str,
+        digest: &[u8],
+        operation_id: &str,
+        now: u64,
+    ) -> Result<(), SecurityStoreError> {
+        SqliteSecurityStore::consume_reviewer_proof_for_operation(
+            self,
+            issuer,
+            credential_id,
+            proof_id,
+            digest,
+            operation_id,
+            now,
+        )
+    }
+
     fn tenant_membership(
         &self,
         subject: &str,
@@ -123,11 +152,14 @@ impl SecurityStore for SqliteSecurityStore {
     ) -> Result<bool, SecurityStoreError> {
         SqliteSecurityStore::apply_signed_revocation(
             self,
-            command_id,
-            owner_subject,
-            signer_key_id,
-            digest,
-            at,
+            SecurityCommandReceipt {
+                command_id,
+                owner_subject,
+                signer_issuer: "iroka:owner-authority",
+                signer_key_id,
+                digest,
+                at,
+            },
             target,
         )
     }

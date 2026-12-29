@@ -1,0 +1,135 @@
+openapi: 3.1.0
+info:
+  title: IROKA Cognitive API
+  version: 1.0.0
+  description: Governed AI assistance API. Model output is untrusted draft content and never executes tools or mutates user data.
+servers:
+  - url: https://iroka.example.invalid
+security:
+  - bearerAuth: []
+paths:
+  /v1/health:
+    get:
+      security: []
+      responses:
+        '200':
+          description: Service health
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, api_version]
+                properties:
+                  status: { const: ok }
+                  api_version: { const: v1 }
+  /v1/assist:
+    post:
+      operationId: createAssistanceDraft
+      description: Submit one bounded assistance request to the configured local provider. This HTTP v1 adapter intentionally supports local_only routing only; external-provider routing is not exposed until trusted consent verification and provider selection are implemented.
+      parameters:
+        - in: header
+          name: X-Request-Id
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - in: header
+          name: X-Correlation-Id
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - in: header
+          name: Authorization
+          required: true
+          schema: { type: string, pattern: '^Bearer .+$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [api_version, capability, resource, risk, classification, prompt, provider_preference]
+              properties:
+                api_version: { const: v1 }
+                capability: { type: string, minLength: 1, maxLength: 128, description: 'Non-blank Unicode text; UTF-8 encoded size at most 512 bytes, control characters forbidden.', x-maxUtf8Bytes: 512 }
+                resource: { type: string, minLength: 1, maxLength: 512, description: 'Non-blank Unicode text; UTF-8 encoded size at most 2048 bytes, control characters forbidden.', x-maxUtf8Bytes: 2048 }
+                risk: { type: string, enum: [low, medium, high, critical] }
+                classification: { type: string, enum: [public, internal, confidential, restricted] }
+                prompt: { type: string, minLength: 1, maxLength: 8192, description: 'Non-blank Unicode text measured in Unicode code points; UTF-8 encoded size at most 24576 bytes. Newline, carriage return and tab are allowed; other control characters are rejected. Text is not normalized.', x-maxUtf8Bytes: 24576 }
+                provider_preference: { type: string, enum: [local_only] }
+      responses:
+        '200':
+          description: Draft generated; human review is mandatory
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [api_version, request_id, correlation_id, provider_id, model_id, content, citations, origin, requires_human_review]
+                properties:
+                  api_version: { const: v1 }
+                  request_id: { type: string }
+                  correlation_id: { type: string }
+                  provider_id: { type: string }
+                  model_id: { type: string }
+                  content: { type: string }
+                  citations:
+                    type: array
+                    items:
+                      type: object
+                      required: [source_id, locator, verification]
+                      properties:
+                        source_id: { type: string }
+                        locator: { type: string }
+                        excerpt: { type: [string, 'null'] }
+                        verification: { const: unverified }
+                  origin: { const: IROKA_MODEL_DRAFT }
+                  requires_human_review: { const: true }
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Invalid or expired credential
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: Governance denial, missing approval, or classification policy denial
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '413':
+          description: Request or output exceeds configured limit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429':
+          description: Provider concurrency limit or upstream rate limit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: Provider, audit store or service unavailable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+components:
+  schemas:
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [api_version, error]
+      properties:
+        api_version: { const: v1 }
+        error:
+          type: object
+          additionalProperties: false
+          required: [code]
+          properties:
+            code:
+              type: string
+              enum: [INVALID_REQUEST, INVALID_CREDENTIAL, GOVERNANCE_DENIED, APPROVAL_REQUIRED, CONSENT_REQUIRED, CLASSIFICATION_POLICY_DENIED, REQUEST_TOO_LARGE, RATE_LIMITED, SERVICE_UNAVAILABLE]
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: IROKA-G01

@@ -64,8 +64,11 @@ CREATE TABLE IF NOT EXISTS approval_consumptions (
 CREATE TABLE IF NOT EXISTS reviewer_proof_consumptions (
     issuer TEXT NOT NULL, credential_id TEXT NOT NULL, proof_id TEXT NOT NULL,
     digest BYTEA NOT NULL CHECK (octet_length(digest) = 32), consumed_at BIGINT NOT NULL,
+    operation_id TEXT NOT NULL DEFAULT 'legacy',
     PRIMARY KEY (issuer, credential_id, proof_id)
 );
+ALTER TABLE reviewer_proof_consumptions
+    ADD COLUMN IF NOT EXISTS operation_id TEXT NOT NULL DEFAULT 'legacy';
 CREATE TABLE IF NOT EXISTS tenant_memberships (
     subject TEXT NOT NULL, tenant_id TEXT NOT NULL,
     active BOOLEAN NOT NULL, version BIGINT NOT NULL CHECK (version > 0),
@@ -595,6 +598,70 @@ impl SecurityStore for PostgresSecurityStore {
             "INSERT INTO reviewer_proof_consumptions(issuer, credential_id, proof_id, digest, consumed_at)
              VALUES($1, $2, $3, $4, $5)",
             &[&issuer, &credential_id, &proof_id, &digest, &now],
+        )
+        .map_err(|error| {
+            if error.code() == Some(&postgres::error::SqlState::UNIQUE_VIOLATION) {
+                SecurityStoreError::ConflictingVersion
+            } else {
+                SecurityStoreError::Unavailable
+            }
+        })?;
+        tx.commit().map_err(|_| SecurityStoreError::Unavailable)
+    }
+
+    fn consume_reviewer_proof_for_operation(
+        &self,
+        issuer: &str,
+        credential_id: &str,
+        proof_id: &str,
+        digest: &[u8],
+        operation_id: &str,
+        now: u64,
+    ) -> Result<(), SecurityStoreError> {
+        if issuer.trim().is_empty()
+            || credential_id.trim().is_empty()
+            || proof_id.trim().is_empty()
+            || operation_id.trim().is_empty()
+            || operation_id.len() > 128
+            || digest.len() != 32
+        {
+            return Err(SecurityStoreError::InvalidVersion);
+        }
+        let now = as_i64(now)?;
+        let mut client = self.lock_client()?;
+        let mut tx = client
+            .transaction()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        lock_writes(&mut tx).map_err(|_| SecurityStoreError::Unavailable)?;
+        let existing = tx
+            .query_opt(
+                "SELECT digest, operation_id FROM reviewer_proof_consumptions
+             WHERE issuer = $1 AND credential_id = $2 AND proof_id = $3 FOR UPDATE",
+                &[&issuer, &credential_id, &proof_id],
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        if let Some(row) = existing {
+            let stored_digest: Vec<u8> = row.get(0);
+            let stored_operation: String = row.get(1);
+            tx.commit().map_err(|_| SecurityStoreError::Unavailable)?;
+            return if stored_digest == digest && stored_operation == operation_id {
+                Ok(())
+            } else {
+                Err(SecurityStoreError::ConflictingVersion)
+            };
+        }
+        tx.execute(
+            "INSERT INTO reviewer_proof_consumptions
+             (issuer, credential_id, proof_id, digest, consumed_at, operation_id)
+             VALUES($1, $2, $3, $4, $5, $6)",
+            &[
+                &issuer,
+                &credential_id,
+                &proof_id,
+                &digest,
+                &now,
+                &operation_id,
+            ],
         )
         .map_err(|error| {
             if error.code() == Some(&postgres::error::SqlState::UNIQUE_VIOLATION) {

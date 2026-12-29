@@ -15,6 +15,8 @@ mod governance;
 mod identity;
 mod identity_crypto;
 mod igacms;
+mod memory_audit;
+mod organization_authority;
 mod owner_approval;
 mod persistence;
 mod policy;
@@ -71,6 +73,15 @@ pub use igacms::{
     verify_genesis_with_trust_roots, Attestation, Fingerprint, Genesis, HistoricalArtifact,
     IgacmsError, MarkerAssertion, MigrationEvidence, MutationClass, MutationEvidence,
     ValidatedGenome, VerifiedGenesis,
+};
+pub use memory_audit::{
+    MemoryAuditError, MemoryLifecycleAuditSink, MemoryLifecycleEvent,
+    SqliteMemoryLifecycleAuditStore, MEMORY_EVENT_SCHEMA_ID, MEMORY_EVENT_SCHEMA_VERSION,
+};
+pub use organization_authority::{
+    DelegationContext, OrganizationAuthorityAction, OrganizationAuthorityError,
+    OrganizationAuthorityPayload, OrganizationAuthorityResolver, OrganizationContext,
+    SignedOrganizationAuthorityCommand,
 };
 pub use persistence::SecurityStore;
 #[cfg(feature = "postgres-integration")]

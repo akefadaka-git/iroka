@@ -398,3 +398,52 @@ The specifications establish system, language, interoperability and measurable a
 
 **A3 remains blocked** until those decisions and dependencies are resolved, the conformance harness and reviewed oracles are available, the exact-SHA evidence is produced, and the Owner separately authorizes implementation.
 
+
+
+## 17. GitHub Actions stale/orphaned evidence handling
+
+The four historical workflow runs identified in the [GitHub Actions stale/orphaned run escalation record](assurance/GITHUB-ACTIONS-STALE-RUN-ESCALATION.md) are retained solely as immutable historical evidence for a GitHub Actions support escalation. Exclude them from routine progress summaries, readiness calculations, and current validation claims. Do not rerun, duplicate, or attempt to rehabilitate them. Their run IDs and exact SHAs remain in the escalation record, not in ordinary project status reports.
+
+A current A4 validation requires a separate, explicitly authorized run tied to the exact intended commit, with successful exact-checkout/branch-history verification and inspection of formatting, compilation, tests, OpenAPI validation, Clippy, logs, artifacts, and skipped steps. A historical successful run on a different SHA does not validate the current head; a run that fails before substantive checks is not a test result.
+
+
+## 18. PostgreSQL G0/G11 operational remediation track
+
+The active implementation is isolated to draft PR [#150](https://github.com/akefadaka-git/iroka/pull/150). The following code increments have been prepared on `feat/iroka-cognitive-runtime`:
+
+1. **Bounded connection pool:** hard maximum of eight connections in the production composition, finite checkout deadline, connection reuse, and discard on failed transaction reset. Dispatch checkouts are capped below the pool maximum so at least one connection remains available for stop/control operations. Tests cover exhaustion timeout, hard-cap enforcement, slot reuse, and reserved control capacity.
+2. **Guarded orphan reconciliation:** reconciliation is explicit and takes a verified Kernel principal. It locks the permit record, checks the exact PID plus backend-start identity, repeats the liveness predicate in the guarded DELETE, and commits the deletion with actor-attributed G0 lifecycle and G11 audit records. Tests cover successful actor-attributed reconciliation, live-backend refusal, and unknown-permit refusal.
+3. **Positive TLS verification:** a test-only CA and a server certificate with a `localhost` SAN exercise a trusted-CA and matching-hostname handshake. Existing untrusted-certificate and trusted-wrong-hostname negative tests remain in place.
+
+**Verification status: exact-SHA CI pass for this increment.** Commit `1348eb6bd3b04512520e224f264b3ef41fab9cc2` passed [GitHub Actions run #51072463059](https://github.com/akefadaka-git/iroka/actions/runs/51072463059). Exact checkout and branch-history guard, formatting, workspace compilation, production-feature check, all 59 cognitive/PostgreSQL tests, remaining workspace test suites, production API construction barriers, OpenAPI validation, and Clippy passed. The workflow completed with no skipped verification steps and produced no artifacts. The first G11 event now correctly initializes its previous hash from the zero hash when the table is empty; migration `0003_g0_orphan_reconciliation.sql` extends the lifecycle event constraint for `orphan_reconciled`. PostgreSQL-mutating tests run serially for deterministic schema and role isolation. The positive TLS probe deliberately closes after completing the TLS handshake without implementing PostgreSQL's wire protocol; its acceptance assertion is the successful TLS handshake, while the client connection is expected to fail at the subsequent PostgreSQL protocol stage. No production CA or private key is introduced; the test identity is test-only.
+
+The next implementation review should cover production pool sizing and role grants, the actor authorization policy for orphan reconciliation, and operational TLS trust configuration. The test certificate/key are test-only; the positive probe verifies the TLS handshake and intentionally closes before PostgreSQL protocol startup. The historical stale/orphaned workflow evidence remains intentionally omitted from routine reporting and is preserved only in the dedicated support-escalation record. PR #150 remains draft; no merge, release, deployment, or production migration execution is authorized.
+
+
+## 18. PostgreSQL coordinator hardening status (2026-12-22)
+
+The current cognitive-runtime branch includes the following implementation increments:
+
+- **Bounded connection pool:** fixed maximum pool size, reserved capacity for stop/control operations, bounded checkout waits, connection-attempt deadline enforcement, rollback-before-reuse, and connection-slot release on failed creation.
+- **Deterministic pool tests:** database-independent exhaustion and dispatch-reservation timeout tests exercise the condition-variable deadline and prove the configured connection count does not increase. PostgreSQL-backed integration tests additionally exercise actual connection reuse, exhaustion, and control-slot reservation when `IROKA_TEST_POSTGRES_URL` is configured.
+- **Guarded orphan reconciliation:** permit-row locking, backend PID plus backend-start identity verification, a second liveness predicate on deletion to protect against PID reuse/races, and atomic permit deletion with actor-attributed G0 lifecycle and G11 audit records. Live and unknown permits are rejected.
+- **Positive TLS verification:** a test-only trusted CA and matching `localhost` SAN must complete the TLS handshake. Existing untrusted-CA and trusted-but-wrong-hostname rejection tests remain in place.
+
+**Validation state:** the implementation code commit `6e5ad17f23522c0c5ecac9a45f777175c02b702d` passed GitHub Actions run [#51073613403](https://github.com/akefadaka-git/iroka/actions/runs/51073613403). Exact-SHA checkout/ancestry, formatting, all-target compilation, production-feature checks, the full unit/contract suite, production API construction barriers, OpenAPI conformance, and Clippy all passed. The PostgreSQL 16 service was healthy; PostgreSQL-backed integration tests ran rather than being skipped. The run reported 62/62 cognitive tests, plus successful additional crate and documentation test binaries; zero ignored tests in the reported suites. The current PR head is a documentation-only descendant of the validated code commit (the comparison contains only this strategy document). No downloadable artifacts were emitted by this workflow.
+
+This is an implementation status record, not merge authorization. PR #150 remains draft. No migration has been applied to production and no deployment has occurred.
+
+
+## 19. PostgreSQL security and audit hardening (2026-12-22)
+
+The validated PostgreSQL coordinator implementation has been preserved while closing additional security gaps:
+
+- **Backend liveness least privilege:** migration `0004_g0_backend_liveness_function.sql` adds a fixed-search-path `SECURITY DEFINER` function that checks the exact PID and backend-start identity. Runtime roles receive EXECUTE only; they do not receive broad `pg_read_all_stats` membership. A restricted-role integration test checks a live backend owned by another session and asserts the runtime role is not a member of `pg_read_all_stats`.
+- **Orphan reconciliation authorization:** the ordinary database-URL constructor installs a deny-all authorizer. The concrete `KernelOrphanReconciliationAuthorizer` evaluates the dedicated `g0.orphan.reconcile` capability through the Kernel, requires a signed Owner approval scoped to the exact actor and `g0:dispatch-permit:{permit_id}` resource, verifies the policy version and validity interval, and consumes the approval once. The deployment must inject this adapter through `from_database_url_with_reconciliation_authorizer`; authentication alone is insufficient. A test-support-only end-to-end test now verifies valid signed approval, replay rejection, wrong-permit scope rejection, and missing-approval rejection through the actual Kernel authorizer. Denied attempts are recorded as actor-attributed G0/G11 `ESCALATE` events in the same transaction.
+- **Audit failure paths:** added explicit missing-G11-store failure coverage, verified the durable request-intent/secondary-sink failure semantics, and added an end-to-end recomputation of every stored G11 event hash and previous-hash link.
+- **Unicode validation:** added direct-runtime tests for Amharic code-point boundaries and UTF-8 byte ceilings. HTTP and runtime validators both enforce OpenAPI code-point limits plus explicit byte budgets without normalizing caller text.
+- **Operational privilege contract:** [PostgreSQL G0/G11 role and migration runbook](operations/POSTGRES-G0-G11-ROLE-RUNBOOK.md) defines the separate migration owner, liveness function owner, runtime grants, verification queries, TLS and operational controls. It does not execute production changes.
+
+**Current exact-SHA validation: PASS.** Code commit `2c3c4b3ef26a95268a250e4e12e7a5e593c6e35b` passed [GitHub Actions run #51080196915](https://github.com/akefadaka-git/iroka/actions/runs/51080196915). Exact checkout/branch ancestry, formatting, all-target compilation, production-feature check, complete tests, production API construction barriers, OpenAPI conformance, and Clippy all passed. PostgreSQL 16 integration tests ran with `IROKA_TEST_POSTGRES_URL` configured; they were not skipped. The cognitive suite passed 66/66, with all additional crate and documentation test binaries passing and zero ignored tests in the reported suites. The Kernel orphan-reconciliation authorizer's signed approval/replay/scope tests, restricted-runtime liveness, G11 hash recomputation/failure paths, guarded reconciliation, and positive/negative TLS probes are included in the successful run. No workflow artifacts were emitted.
+
+Production role provisioning, migration execution, and injection of the trusted authorizer with production Owner keys/policy remain separate deployment/composition tasks. No production database or role changes were made. PR #150 remains draft.

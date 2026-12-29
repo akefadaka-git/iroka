@@ -1,0 +1,81 @@
+name: Rust G05 boundary preflight
+
+on:
+  push:
+    branches: [feat/iroka-cognitive-runtime]
+    paths:
+      - ".github/workflows/rustfmt-artifact.yml"
+      - "crates/**/*.rs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rustfmt-artifact-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  format:
+    if: ${{ !contains(github.event.head_commit.message, '[defer-g05-lifecycle]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout pushed revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install stable Rust formatter
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+          rustc --version
+          cargo --version
+      - name: Apply workspace formatting
+        run: cargo fmt --all
+      - name: Verify formatter output
+        run: cargo fmt --all -- --check
+      - name: Compile workspace targets without executing tests
+        run: cargo check --workspace --all-targets --locked --features iroka-cognitive/test-support
+      - name: Run isolated G11 memory-audit tests
+        run: cargo test -p iroka-kernel memory_audit::tests --locked
+      - name: Run focused G01 reviewer-proof operation tests
+        run: cargo test -p iroka-kernel --lib reviewer_proof::tests --locked
+      - name: Run focused G05 operation-bound registry tests
+        run: cargo test -p iroka-g05-memory --lib registry::tests --locked
+      - name: Run isolated G05 boundary contract tests
+        run: cargo test -p iroka-cognitive memory_boundary::tests --locked --features iroka-cognitive/test-support
+      - name: Run focused G05 encryption and key-lifecycle tests
+        run: cargo test -p iroka-cognitive --lib memory_crypto::tests --locked
+      - name: Run focused G05 host key-authority tests
+        run: cargo test -p iroka-cognitive --lib host_key_authority::tests --locked
+      - name: Run focused G05 SQLite repository tests
+        run: cargo test -p iroka-cognitive --lib sqlite_memory_repository::tests --locked
+      - name: Run focused G05 outbox worker tests
+        run: cargo test -p iroka-cognitive --lib memory_workers::tests --locked
+      - name: Upload formatted memory module
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iroka-g05-memory-rustfmt
+          path: |
+            crates/iroka-cognitive/src/memory.rs
+            crates/iroka-cognitive/src/memory_boundary.rs
+            crates/iroka-kernel/src/memory_audit.rs
+            crates/iroka-kernel/src/lib.rs
+            crates/iroka-kernel/src/owner_approval.rs
+            crates/iroka-kernel/src/organization_authority.rs
+            crates/iroka-kernel/src/reviewer_proof.rs
+            crates/iroka-kernel/src/security_store.rs
+            crates/iroka-kernel/src/tenant.rs
+            crates/iroka-g05-memory/src/authority.rs
+            crates/iroka-g05-memory/src/kernel_adapters.rs
+            crates/iroka-g05-memory/src/lib.rs
+            crates/iroka-g05-memory/src/registry.rs
+            crates/iroka-cognitive/src/memory_crypto.rs
+            crates/iroka-cognitive/src/host_key_authority.rs
+            crates/iroka-cognitive/src/sqlite_memory_repository.rs
+            crates/iroka-cognitive/src/memory_workers.rs
+            crates/iroka-cognitive/src/lib.rs
+            crates/iroka-g05-memory/src/lib.rs
+          if-no-files-found: error
+          retention-days: 3

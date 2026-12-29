@@ -7,9 +7,15 @@ use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::persistence::SecurityStore;
-use crate::security_store::{ApprovalConsumptionError, ApprovalReceipt, RevocationTarget};
-use crate::{AuthorizationRequest, SecurityStoreError};
+use crate::organization_authority::{
+    OrganizationAuthorityAction, SignedOrganizationAuthorityCommand,
+};
+use crate::security_store::{
+    ApprovalConsumptionError, ApprovalReceipt, OrganizationMutation, RevocationTarget,
+    SecurityCommandReceipt,
+};
+use crate::RevocationChecker;
+use crate::{AuthorizationRequest, SecurityStoreError, SqliteSecurityStore};
 
 const MAX_APPROVAL_TTL_SECS: u64 = 900;
 const CLOCK_SKEW_SECS: u64 = 30;
@@ -103,6 +109,7 @@ impl From<SecurityStoreError> for OwnerApprovalError {
     fn from(error: SecurityStoreError) -> Self {
         match error {
             SecurityStoreError::InvalidVersion => Self::Malformed,
+            SecurityStoreError::Revoked => Self::Revoked,
             _ => Self::StoreUnavailable,
         }
     }
@@ -177,13 +184,13 @@ impl SignedOwnerSecurityCommand {
 /// automatic privilege inheritance. Private keys remain in an offline signer/HSM.
 pub struct OwnerApprovalVerifier {
     keys: HashMap<String, OwnerKeyRecord>,
-    store: Arc<dyn SecurityStore>,
+    store: Arc<SqliteSecurityStore>,
 }
 
 impl OwnerApprovalVerifier {
     pub fn new(
         keys: Vec<TrustedOwnerKey>,
-        store: Arc<dyn SecurityStore>,
+        store: Arc<SqliteSecurityStore>,
     ) -> Result<Self, OwnerApprovalError> {
         if keys.is_empty() {
             return Err(OwnerApprovalError::UnknownOwnerKey);
@@ -316,7 +323,7 @@ impl OwnerApprovalVerifier {
     }
 
     /// Apply an Owner-signed, replay-protected revocation command. The command
-    /// record and revocation effect commit in one authoritative store transaction.
+    /// record and revocation effect commit in one SQLite transaction.
     pub fn apply_security_command(
         &self,
         command: &SignedOwnerSecurityCommand,
@@ -421,11 +428,12 @@ impl OwnerApprovalVerifier {
                 reason,
             } => {
                 if subject.trim().is_empty()
-                    || subject.len() > 256
                     || tenant_id.trim().is_empty()
-                    || tenant_id.len() > 256
-                    || *version == 0
                     || reason.trim().is_empty()
+                    || *version == 0
+                    || subject.len() > 256
+                    || tenant_id.len() > 256
+                    || reason.len() > 1024
                 {
                     return Err(OwnerApprovalError::Malformed);
                 }
@@ -439,13 +447,163 @@ impl OwnerApprovalVerifier {
             }
         };
         let applied = self.store.apply_signed_revocation(
-            &p.command_id,
-            &p.owner_subject,
-            &p.key_id,
-            digest.as_slice(),
-            now,
+            SecurityCommandReceipt {
+                command_id: &p.command_id,
+                owner_subject: &p.owner_subject,
+                signer_issuer: OWNER_ISSUER,
+                signer_key_id: &p.key_id,
+                digest: digest.as_slice(),
+                at: now,
+            },
             target,
         )?;
+        if applied {
+            Ok(())
+        } else {
+            Err(OwnerApprovalError::Replay)
+        }
+    }
+
+    /// Verify and atomically apply a G02-domain-separated Owner organization command.
+    #[rustfmt::skip]
+    pub fn apply_organization_command(
+        &self,
+        command: &SignedOrganizationAuthorityCommand,
+        now: u64,
+    ) -> Result<(), OwnerApprovalError> {
+        let p = &command.payload;
+        p.validate().map_err(|_| OwnerApprovalError::Malformed)?;
+        if p.issued_at > now.saturating_add(CLOCK_SKEW_SECS) {
+            return Err(OwnerApprovalError::NotYetValid);
+        }
+        if p.expires_at <= now {
+            return Err(OwnerApprovalError::Expired);
+        }
+        let owner_key = self
+            .keys
+            .get(&p.key_id)
+            .ok_or(OwnerApprovalError::UnknownOwnerKey)?;
+        if p.owner_subject != owner_key.owner_subject {
+            return Err(OwnerApprovalError::ScopeMismatch);
+        }
+        if now < owner_key.not_before
+            || now >= owner_key.not_after
+            || p.issued_at < owner_key.not_before
+            || p.issued_at >= owner_key.not_after
+        {
+            return Err(OwnerApprovalError::OwnerKeyOutsideValidity);
+        }
+        if self
+            .store
+            .key_revoked(OWNER_ISSUER, &p.key_id)
+            .map_err(|_| OwnerApprovalError::StoreUnavailable)?
+        {
+            return Err(OwnerApprovalError::Revoked);
+        }
+
+        let bytes = p
+            .signing_bytes()
+            .map_err(|_| OwnerApprovalError::Malformed)?;
+        let signature =
+            Signature::from_slice(&command.signature).map_err(|_| OwnerApprovalError::Malformed)?;
+        owner_key
+            .verifying_key
+            .verify(&bytes, &signature)
+            .map_err(|_| OwnerApprovalError::InvalidSignature)?;
+        let digest = Sha256::digest(&bytes);
+        let reason = p.reason.clone();
+        let mutation = match &p.action {
+            OrganizationAuthorityAction::CreateOrganization => {
+                OrganizationMutation::CreateOrganization {
+                    organization_id: p.organization_id.clone(),
+                    tenant_id: p.tenant_id.clone(),
+                    version: p.version,
+                    reason,
+                }
+            }
+            OrganizationAuthorityAction::SetOrganizationActive { active } => {
+                OrganizationMutation::SetOrganizationActive {
+                    organization_id: p.organization_id.clone(),
+                    tenant_id: p.tenant_id.clone(),
+                    active: *active,
+                    version: p.version,
+                    reason,
+                }
+            }
+            OrganizationAuthorityAction::SetDelegation => OrganizationMutation::SetDelegation {
+                organization_id: p.organization_id.clone(),
+                tenant_id: p.tenant_id.clone(),
+                delegation_id: p.designation_id.clone().ok_or(OwnerApprovalError::Malformed)?,
+                delegator: p.principal.clone().ok_or(OwnerApprovalError::Malformed)?,
+                delegate: p.delegate.clone().ok_or(OwnerApprovalError::Malformed)?,
+                active: true,
+                capabilities_json: serde_json::to_string(&p.capabilities).map_err(|_| OwnerApprovalError::Malformed)?,
+                version: p.version,
+                valid_until: p.delegation_expires_at.ok_or(OwnerApprovalError::Malformed)?,
+                reason: reason.clone(),
+            },
+            OrganizationAuthorityAction::RevokeDelegation => OrganizationMutation::SetDelegation {
+                organization_id: p.organization_id.clone(),
+                tenant_id: p.tenant_id.clone(),
+                delegation_id: p.designation_id.clone().ok_or(OwnerApprovalError::Malformed)?,
+                delegator: p.principal.clone().ok_or(OwnerApprovalError::Malformed)?,
+                delegate: p.delegate.clone().ok_or(OwnerApprovalError::Malformed)?,
+                active: false,
+                capabilities_json: "[]".to_owned(),
+                version: p.version,
+                valid_until: p.issued_at,
+                reason: reason.clone(),
+            },
+            OrganizationAuthorityAction::SetDesignation => OrganizationMutation::SetDesignation {
+                organization_id: p.organization_id.clone(),
+                tenant_id: p.tenant_id.clone(),
+                principal: p.principal.clone().ok_or(OwnerApprovalError::Malformed)?,
+                designation_id: p
+                    .designation_id
+                    .clone()
+                    .ok_or(OwnerApprovalError::Malformed)?,
+                active: true,
+                capabilities_json: serde_json::to_string(&p.capabilities)
+                    .map_err(|_| OwnerApprovalError::Malformed)?,
+                version: p.version,
+                reason,
+            },
+            OrganizationAuthorityAction::RevokeDesignation => {
+                OrganizationMutation::SetDesignation {
+                    organization_id: p.organization_id.clone(),
+                    tenant_id: p.tenant_id.clone(),
+                    principal: p.principal.clone().ok_or(OwnerApprovalError::Malformed)?,
+                    designation_id: p
+                        .designation_id
+                        .clone()
+                        .ok_or(OwnerApprovalError::Malformed)?,
+                    active: false,
+                    capabilities_json: "[]".to_owned(),
+                    version: p.version,
+                    reason,
+                }
+            }
+        };
+        let applied = self
+            .store
+            .apply_organization_mutation(
+                SecurityCommandReceipt {
+                    command_id: &p.command_id,
+                    owner_subject: &p.owner_subject,
+                    signer_issuer: OWNER_ISSUER,
+                    signer_key_id: &p.key_id,
+                    digest: digest.as_slice(),
+                    at: now,
+                },
+                mutation,
+            )
+            .map_err(|error| match error {
+                SecurityStoreError::Revoked => OwnerApprovalError::Revoked,
+                SecurityStoreError::InvalidVersion
+                | SecurityStoreError::Rollback
+                | SecurityStoreError::ConflictingVersion => OwnerApprovalError::Malformed,
+                _ => OwnerApprovalError::StoreUnavailable,
+            })?;
         if applied {
             Ok(())
         } else {
@@ -457,17 +615,10 @@ impl OwnerApprovalVerifier {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity_crypto::RevocationChecker;
     use crate::RiskLevel;
-    use crate::SqliteSecurityStore;
     use ed25519_dalek::{Signer, SigningKey};
 
-    fn fixture() -> (
-        SigningKey,
-        OwnerApprovalVerifier,
-        AuthorizationRequest,
-        Arc<SqliteSecurityStore>,
-    ) {
+    fn fixture() -> (SigningKey, OwnerApprovalVerifier, AuthorizationRequest) {
         let signer = SigningKey::from_bytes(&[51u8; 32]);
         let store = Arc::new(SqliteSecurityStore::open_in_memory().unwrap());
         let verifier = OwnerApprovalVerifier::new(
@@ -478,7 +629,7 @@ mod tests {
                 not_before: 900,
                 not_after: 5_000,
             }],
-            store.clone(),
+            store,
         )
         .unwrap();
         let request = AuthorizationRequest::new(
@@ -487,7 +638,7 @@ mod tests {
             "ledger:2026-001",
             RiskLevel::High,
         );
-        (signer, verifier, request, store)
+        (signer, verifier, request)
     }
 
     fn signed(signer: &SigningKey, expires_at: u64) -> SignedOwnerApproval {
@@ -511,7 +662,7 @@ mod tests {
 
     #[test]
     fn verifies_owner_signature_and_consumes_approval_once() {
-        let (signer, verifier, request, store) = fixture();
+        let (signer, verifier, request) = fixture();
         let approval = signed(&signer, 1_500);
         assert_eq!(
             verifier.verify_and_consume(&approval, &request, "policy-v1", 1_200),
@@ -521,12 +672,12 @@ mod tests {
             verifier.verify_and_consume(&approval, &request, "policy-v1", 1_201),
             Err(OwnerApprovalError::Replay)
         );
-        assert_eq!(store.approval_receipt_count(), Ok(1));
+        assert_eq!(verifier.store.approval_receipt_count(), Ok(1));
     }
 
     #[test]
     fn rejects_tampering_wrong_scope_and_unknown_key() {
-        let (signer, verifier, request, _store) = fixture();
+        let (signer, verifier, request) = fixture();
         let mut tampered = signed(&signer, 1_500);
         tampered.payload.resource = "ledger:other".into();
         assert_eq!(
@@ -551,7 +702,7 @@ mod tests {
 
     #[test]
     fn rejects_expired_and_overlong_approvals() {
-        let (signer, verifier, request, _store) = fixture();
+        let (signer, verifier, request) = fixture();
         assert_eq!(
             verifier.verify_and_consume(&signed(&signer, 1_150), &request, "policy-v1", 1_200),
             Err(OwnerApprovalError::Expired)
@@ -564,8 +715,9 @@ mod tests {
 
     #[test]
     fn rejects_revoked_owner_key_and_approval() {
-        let (signer, verifier, request, store) = fixture();
-        store
+        let (signer, verifier, request) = fixture();
+        verifier
+            .store
             .revoke_key(OWNER_ISSUER, "owner-key-01", 1_150, "key compromise")
             .unwrap();
         assert_eq!(
@@ -575,7 +727,7 @@ mod tests {
     }
     #[test]
     fn owner_signed_revocation_is_atomic_and_replay_protected() {
-        let (signer, verifier, _request, store) = fixture();
+        let (signer, verifier, _request) = fixture();
         let payload = OwnerSecurityCommandPayload {
             command_id: "command:revoke-credential-1".into(),
             owner_subject: "owner:akefa".into(),
@@ -595,13 +747,15 @@ mod tests {
         let command = SignedOwnerSecurityCommand::from_signature(payload, signature);
         assert_eq!(verifier.apply_security_command(&command, 1_200), Ok(()));
         assert_eq!(
-            store.credential_revoked("issuer:service", "credential:compromised"),
+            verifier
+                .store
+                .credential_revoked("issuer:service", "credential:compromised"),
             Ok(true)
         );
         assert_eq!(
             verifier.apply_security_command(&command, 1_201),
             Err(OwnerApprovalError::Replay)
         );
-        assert_eq!(store.security_command_count(), Ok(1));
+        assert_eq!(verifier.store.security_command_count(), Ok(1));
     }
 }
