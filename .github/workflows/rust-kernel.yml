@@ -125,8 +125,9 @@ jobs:
       - name: Run PostgreSQL security-store integration tests
         run: cargo test -p iroka-kernel --features postgres-integration --test postgres_security_store --locked
 
-      - name: Run disposable PostgreSQL G0 contract tests
-        run: cargo test -p iroka-g0-postgres --test postgres_g0_contract --locked -- --test-threads=1
+      # G0 PostgreSQL contract tests already run once in the complete workspace suite.
+      # Do not rerun them against the same disposable database: the contract test activates
+      # the stop and advances fencing_generation, while migration reapplication correctly preserves it.
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -A clippy::pedantic
