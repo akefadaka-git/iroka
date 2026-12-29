@@ -98,7 +98,10 @@ pub struct PostgresG0Boundary {
 impl PostgresG0Boundary {
     /// Connect with certificate and hostname verification. The caller must
     /// separately apply reviewed migrations and provision least-privilege roles.
-    pub fn connect(dispatch_database_url: &str, control_database_url: &str) -> Result<Self, G0Error> {
+    pub fn connect(
+        dispatch_database_url: &str,
+        control_database_url: &str,
+    ) -> Result<Self, G0Error> {
         Self::connect_with_authorizer(
             dispatch_database_url,
             control_database_url,
@@ -348,8 +351,11 @@ impl PostgresG0Boundary {
             .authorize(actor, permit_id, now);
         let mut client = self.control.try_lock().map_err(map_lock)?;
         let mut tx = client.transaction().map_err(|_| G0Error::Unavailable)?;
-        tx.query_one("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", &[&permit_id])
-            .map_err(|_| G0Error::Unavailable)?;
+        tx.query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            &[&permit_id],
+        )
+        .map_err(|_| G0Error::Unavailable)?;
         let row = tx
             .query_opt(
                 "SELECT fencing_generation, backend_pid, backend_start
