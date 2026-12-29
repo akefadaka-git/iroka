@@ -6,16 +6,16 @@ use std::{
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use ed25519_dalek::{Signer, SigningKey};
-use iroka_kernel::{
-    Ed25519CredentialVerifier, RevocationChecker, RevocationError,
-    SignedTrustBundle, SqliteSecurityStore, TrustBundlePayload, TrustRoot, TrustedKey,
-};
 use iroka_g0_postgres::{
     OrphanReconciliationAuthorizer, PostgresG0Boundary, POSTGRES_G0_MIGRATIONS,
 };
+use iroka_kernel::{
+    Ed25519CredentialVerifier, RevocationChecker, RevocationError, SignedTrustBundle,
+    SqliteSecurityStore, TrustBundlePayload, TrustRoot, TrustedKey,
+};
+use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
 use postgres::{Client, Config};
 use postgres_openssl::MakeTlsConnector;
-use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
 
 const NOW: u64 = 1_200;
 
@@ -105,9 +105,8 @@ fn principal() -> iroka_kernel::VerifiedPrincipal {
         NOW,
     )
     .expect("root-signed test trust bundle");
-    let header = URL_SAFE_NO_PAD.encode(
-        br#"{"alg":"EdDSA","typ":"IROKA-CREDENTIAL","kid":"g0-test-issuer-key"}"#,
-    );
+    let header = URL_SAFE_NO_PAD
+        .encode(br#"{"alg":"EdDSA","typ":"IROKA-CREDENTIAL","kid":"g0-test-issuer-key"}"#);
     let claims = URL_SAFE_NO_PAD.encode(
         br#"{"iss":"issuer:g0-test","sub":"principal:g0-ci","aud":"iroka-g0-contract","exp":2000,"nbf":1100,"iat":1100,"jti":"credential:g0-ci"}"#,
     );
@@ -196,7 +195,10 @@ fn disposable_postgres_g0_contracts() {
     });
     barrier.wait();
     let admission_result = admission.join().expect("admission thread joins");
-    let generation = stopper.join().expect("stop thread joins").expect("stop activates");
+    let generation = stopper
+        .join()
+        .expect("stop thread joins")
+        .expect("stop activates");
     assert_eq!(generation, 1);
     let race_admitted = admission_result.is_ok();
     assert!(matches!(
@@ -206,7 +208,10 @@ fn disposable_postgres_g0_contracts() {
     let stopped = boundary.status().expect("observe durable stop");
     assert!(stopped.active);
     assert_eq!(stopped.fencing_generation, 1);
-    assert_eq!(stopped.outstanding_permits, 1 + if race_admitted { 1 } else { 0 });
+    assert_eq!(
+        stopped.outstanding_permits,
+        1 + if race_admitted { 1 } else { 0 }
+    );
 
     // Completion is explicit and remains available after stop activation.
     boundary
@@ -237,11 +242,9 @@ fn disposable_postgres_g0_contracts() {
     // durable, then an explicit authorizer can reconcile the now-dead backend.
     drop(admission_result);
     if race_admitted {
-        let reconciler = PostgresG0Boundary::connect_with_authorizer(
-            &url,
-            Arc::new(AllowOrphanReconciliation),
-        )
-        .expect("authorized reconciliation coordinator");
+        let reconciler =
+            PostgresG0Boundary::connect_with_authorizer(&url, Arc::new(AllowOrphanReconciliation))
+                .expect("authorized reconciliation coordinator");
         reconciler
             .reconcile_orphan(&actor, "permit:race", NOW)
             .expect("dead backend permit can be explicitly reconciled");
