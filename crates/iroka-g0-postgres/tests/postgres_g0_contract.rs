@@ -206,7 +206,7 @@ fn disposable_postgres_g0_contracts() {
     let stopped = boundary.status().expect("observe durable stop");
     assert!(stopped.active);
     assert_eq!(stopped.fencing_generation, 1);
-    assert_eq!(stopped.outstanding_permits, 1 + u64::from(race_admitted));
+    assert_eq!(stopped.outstanding_permits, 1 + if race_admitted { 1 } else { 0 });
 
     // Completion is explicit and remains available after stop activation.
     boundary
