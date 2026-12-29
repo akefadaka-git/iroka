@@ -48,7 +48,7 @@ jobs:
           if [ "$merge_rc" -eq 0 ]; then
             echo "merge_result=clean" >> merge-preflight-summary.txt
             git diff --cached --stat >> merge-preflight-summary.txt
-            git merge --abort
+            git merge --abort || true
             exit 0
           fi
 
@@ -63,14 +63,14 @@ jobs:
               {
                 echo "===== PATH: $path ====="
                 echo "----- BASE (stage 1) -----"
-                git show ":1:$path" 2>&1
+                git show ":1:$path" 2>&1 || true
                 echo "----- MAIN (stage 2) -----"
-                git show ":2:$path" 2>&1
+                git show ":2:$path" 2>&1 || true
                 echo "----- FEATURE (stage 3) -----"
-                git show ":3:$path" 2>&1
+                git show ":3:$path" 2>&1 || true
               } > "conflict-$safe_path.txt"
             done < conflicted-paths.txt
-            git merge --abort
+            git merge --abort || true
             exit 0
           fi
 
