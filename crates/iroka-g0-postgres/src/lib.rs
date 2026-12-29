@@ -122,7 +122,11 @@ impl PostgresG0Boundary {
         reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
         ca_certificate: &Path,
     ) -> Result<Self, G0Error> {
-        Self::connect_inner(database_url, reconciliation_authorizer, Some(ca_certificate))
+        Self::connect_inner(
+            database_url,
+            reconciliation_authorizer,
+            Some(ca_certificate),
+        )
     }
 
     fn connect_inner(
