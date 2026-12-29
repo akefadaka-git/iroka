@@ -141,9 +141,11 @@ fn prepare_disposable_database() {
     ).expect("provision least-privilege grants in disposable CI database");
 
     // Ensure the runtime role cannot mutate or truncate the append-only audit.
-    admin.batch_execute(
-        "REVOKE UPDATE, DELETE, TRUNCATE ON iroka_g0_lifecycle_audit FROM iroka_runtime;",
-    ).expect("remove audit mutation grants");
+    admin
+        .batch_execute(
+            "REVOKE UPDATE, DELETE, TRUNCATE ON iroka_g0_lifecycle_audit FROM iroka_runtime;",
+        )
+        .expect("remove audit mutation grants");
 }
 
 #[test]
