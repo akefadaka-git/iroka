@@ -311,8 +311,14 @@ impl PostgresG0Boundary {
                  VALUES ('orphan_reconciliation_denied', $1, $2, $3)",
                 &[&actor.subject(), &permit_id, &generation],
             )
-            .map_err(|_| G0Error::Unavailable)?;
-            tx.commit().map_err(|_| G0Error::Unavailable)?;
+            .map_err(|error| {
+                eprintln!("G0 denied-reconciliation audit insert failed: {error}");
+                G0Error::Unavailable
+            })?;
+            tx.commit().map_err(|error| {
+                eprintln!("G0 denied-reconciliation audit commit failed: {error}");
+                G0Error::Unavailable
+            })?;
             return Err(G0Error::Unauthorized);
         }
 
