@@ -5,6 +5,7 @@
 //! administered trust domain. Checkpoints are integrity evidence, never authority.
 
 use sha2::{Digest, Sha256};
+#[cfg(test)]
 use std::{collections::BTreeMap, sync::Mutex};
 
 pub const CHECKPOINT_PROTOCOL_V1: &str = "IROKA-G11-CHECKPOINT-V1";
@@ -299,8 +300,7 @@ impl CheckpointAnchor for MemoryAnchor {
         let expected = u64::try_from(history.len()).ok().and_then(|v| v.checked_add(1))
             .ok_or(AnchorError::CheckpointGap)?;
         if p.checkpoint_number != expected { return Err(AnchorError::CheckpointGap); }
-        let (previous, sequence) = history.last().map(|r| (r.digest, r.payload.last_sequence))
-            .unwrap_or((ZERO, 0));
+        let (previous, sequence) = history.last().map_or((ZERO, 0), |r| (r.digest, r.payload.last_sequence));
         if p.previous_checkpoint_digest != previous { return Err(AnchorError::PreviousDigestMismatch); }
         if p.last_sequence <= sequence { return Err(AnchorError::SequenceConflict); }
         if let Some(last) = history.last() {
