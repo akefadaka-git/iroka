@@ -55,7 +55,8 @@ impl CheckpointPayload {
     pub fn validate(&self) -> Result<(), CheckpointError> {
         if self.protocol != CHECKPOINT_PROTOCOL_V1 || self.stream_id.trim().is_empty()
             || self.stream_id.len() > 256 || self.checkpoint_number == 0
-            || self.chain_format.trim().is_empty() || self.hash_algorithm != HASH_ALGORITHM_SHA256 {
+            || self.chain_format.trim().is_empty() || self.chain_format.len() > 128
+            || self.hash_algorithm != HASH_ALGORITHM_SHA256 {
             return Err(CheckpointError::InvalidPayload);
         }
         AuditHead {
@@ -463,6 +464,47 @@ mod tests {
         let empty = MemoryAnchor::default();
         assert_eq!(RecoveryVerifier::verify("stream:test", &chain(20, 18, 20, 20), &empty),
             Err(RecoveryError::AnchorHistoryEmpty));
+    }
+
+    #[test]
+    fn recovery_rejects_non_monotonic_anchor_history_even_when_records_are_well_formed() {
+        let first = record(1, 10, 9, 10, ZERO);
+        let second = record(2, 20, 8, 20, first.digest);
+        let corrupt = MemoryAnchor::default();
+        corrupt.streams.lock().unwrap().insert(
+            "stream:test".to_owned(),
+            vec![first, second],
+        );
+        assert_eq!(
+            RecoveryVerifier::verify("stream:test", &chain(20, 18, 20, 20), &corrupt),
+            Err(RecoveryError::AnchorHistoryInvalid)
+        );
+    }
+
+    struct DivergentHighWater<'a>(&'a MemoryAnchor);
+    impl CheckpointAnchor for DivergentHighWater<'_> {
+        fn append_checkpoint(&self, record: &CheckpointRecord) -> Result<AnchorAppendOutcome, AnchorError> {
+            self.0.append_checkpoint(record)
+        }
+        fn high_water(&self, stream_id: &str) -> Result<Option<AnchorHead>, AnchorError> {
+            Ok(self.0.high_water(stream_id)?.map(|mut head| {
+                head.checkpoint_digest[0] ^= 0xff;
+                head
+            }))
+        }
+        fn checkpoint_history(&self, stream_id: &str) -> Result<Vec<CheckpointRecord>, AnchorError> {
+            self.0.checkpoint_history(stream_id)
+        }
+    }
+
+    #[test]
+    fn recovery_rejects_high_water_disagreement_with_retained_history() {
+        let (anchor, _) = anchored();
+        let divergent = DivergentHighWater(&anchor);
+        assert_eq!(
+            RecoveryVerifier::verify("stream:test", &chain(20, 18, 20, 20), &divergent),
+            Err(RecoveryError::AnchorHighWaterMismatch)
+        );
     }
 
     #[test]
