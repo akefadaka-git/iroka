@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/iroka-kernel"]
+exclude = ["services/iroka-api"]
 
 [workspace.package]
 edition = "2021"
