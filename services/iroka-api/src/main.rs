@@ -77,6 +77,26 @@ fn token_digest(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
+async fn login_is_limited(db: &PgPool, email: &str) -> Result<bool, sqlx::Error> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM login_attempts WHERE email=$1 AND succeeded=false AND attempted_at > now() - interval '15 minutes'",
+    )
+    .bind(email)
+    .fetch_one(db)
+    .await?;
+    Ok(count >= 10)
+}
+
+async fn record_login_attempt(db: &PgPool, email: &str, succeeded: bool) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO login_attempts (id,email,succeeded) VALUES ($1,$2,$3)")
+        .bind(Uuid::new_v4())
+        .bind(email)
+        .bind(succeeded)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 fn new_session_token() -> String {
     let mut bytes = [0_u8; 32];
     OsRng.fill_bytes(&mut bytes);
@@ -192,6 +212,11 @@ async fn login(
         return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_credentials"));
     }
     let email = input.email.trim().to_lowercase();
+    if login_is_limited(&state.db, &email).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_store_unavailable"))?
+    {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too_many_sign_in_attempts"));
+    }
     let row = sqlx::query(
         "SELECT id, email, display_name, password_hash, role FROM users WHERE email = $1 AND status = 'active'",
     )
@@ -201,13 +226,19 @@ async fn login(
     .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_store_unavailable"))?;
 
     let Some(row) = row else {
+        record_login_attempt(&state.db, &email, false).await
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_store_unavailable"))?;
         return Err(ApiError(StatusCode::UNAUTHORIZED, "invalid_email_or_password"));
     };
     let encoded: String = row.try_get("password_hash").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?;
     let parsed = PasswordHash::new(&encoded).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?;
     if Argon2::default().verify_password(input.password.as_bytes(), &parsed).is_err() {
+        record_login_attempt(&state.db, &email, false).await
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_store_unavailable"))?;
         return Err(ApiError(StatusCode::UNAUTHORIZED, "invalid_email_or_password"));
     }
+    record_login_attempt(&state.db, &email, true).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_store_unavailable"))?;
 
     let user_id: Uuid = row.try_get("id").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?;
     let token = new_session_token();
