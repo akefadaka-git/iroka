@@ -48,7 +48,8 @@ jobs:
       IROKA_TEST_PLAINTEXT_DATABASE_URL: postgres://postgres:iroka_admin@localhost:5433/iroka_test
       IROKA_TEST_EXPIRED_DATABASE_URL: postgres://postgres:iroka_admin@localhost:5434/iroka_test
       IROKA_TEST_ROTATED_DATABASE_URL: postgres://postgres:iroka_admin@localhost:5435/iroka_test
-      SSL_CERT_FILE: ${{ github.workspace }}/.ci/postgres-tls/ca.crt
+      # Each PostgreSQL connector receives its CA explicitly. Avoid a process-wide
+      # SSL_CERT_FILE, which would also trust the test CA in the untrusted-CA negative test.
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
