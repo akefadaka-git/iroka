@@ -430,6 +430,8 @@ dependencies = [
 name = "iroka-g0-postgres"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "ed25519-dalek",
  "iroka-kernel",
  "openssl",
  "postgres",
