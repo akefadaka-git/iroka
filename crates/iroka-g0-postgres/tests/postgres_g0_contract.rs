@@ -46,9 +46,7 @@ impl OrphanReconciliationAuthorizer for AllowOrphanReconciliation {
 fn tls_connector() -> MakeTlsConnector {
     let mut builder = SslConnector::builder(SslMethod::tls()).expect("TLS builder");
     builder.set_verify(SslVerifyMode::PEER);
-    let ca = PathBuf::from(
-        std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path"),
-    );
+    let ca = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path"));
     builder.set_ca_file(ca).expect("load disposable CI CA");
     let mut connector = MakeTlsConnector::new(builder.build());
     connector.set_callback(|config, _domain| {
@@ -170,15 +168,21 @@ fn disposable_postgres_g0_contracts() {
     let control = control_url();
     let ca = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path"));
     let boundary = PostgresG0Boundary::connect_with_ca(&url, &control, &ca)
-    .expect("runtime G0 TLS connections");
+        .expect("runtime G0 TLS connections");
     // Negative privilege checks: dispatch identity cannot mutate the stop or truncate audit.
     let mut dispatch_probe = Config::from_str(&url)
         .expect("dispatch URL")
         .connect(tls_connector())
         .expect("dispatch TLS");
-    assert!(dispatch_probe.execute(
-        "UPDATE iroka_g0_emergency_stop SET active = FALSE WHERE singleton_key = TRUE", &[]
-    ).is_err(), "dispatch identity must not change emergency-stop state");
+    assert!(
+        dispatch_probe
+            .execute(
+                "UPDATE iroka_g0_emergency_stop SET active = FALSE WHERE singleton_key = TRUE",
+                &[],
+            )
+            .is_err(),
+        "dispatch identity must not change emergency-stop state"
+    );
     assert!(
         dispatch_probe
             .batch_execute("TRUNCATE iroka_g0_lifecycle_audit")
@@ -213,7 +217,7 @@ fn disposable_postgres_g0_contracts() {
 
     // A second independently connected coordinator races admission against stop.
     let contender = PostgresG0Boundary::connect_with_ca(&url, &control, &ca)
-    .expect("second runtime coordinator");
+        .expect("second runtime coordinator");
     let barrier = Arc::new(Barrier::new(3));
     let admission_barrier = Arc::clone(&barrier);
     let admission_actor = actor.clone();
@@ -227,11 +231,8 @@ fn disposable_postgres_g0_contracts() {
     let stopper = thread::spawn(move || {
         let stop = PostgresG0Boundary::connect_with_ca(
             &stop_url,
-            &std::env::var("IROKA_TEST_CONTROL_DATABASE_URL")
-                .expect("disposable control URL"),
-            &PathBuf::from(
-                std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path"),
-            ),
+            &std::env::var("IROKA_TEST_CONTROL_DATABASE_URL").expect("disposable control URL"),
+            &PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path")),
         )
         .expect("stop coordinator");
         stop_barrier.wait();
@@ -275,8 +276,12 @@ fn disposable_postgres_g0_contracts() {
     }
 
     // Audit mutation and TRUNCATE are rejected by the trigger and grants.
-    assert!(admin().batch_execute("UPDATE iroka_g0_lifecycle_audit SET event_type = event_type").is_err(),
-        "audit trigger must reject UPDATE");
+    assert!(
+        admin()
+            .batch_execute("UPDATE iroka_g0_lifecycle_audit SET event_type = event_type")
+            .is_err(),
+        "audit trigger must reject UPDATE"
+    );
     assert!(
         admin()
             .batch_execute("TRUNCATE iroka_g0_lifecycle_audit")
