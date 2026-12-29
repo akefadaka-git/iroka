@@ -370,12 +370,14 @@ mod tests {
         let wrong_host_url = url.replace("127.0.0.1", "localhost");
         let mut wrong_host = Config::from_str(&wrong_host_url).unwrap();
         wrong_host.hostaddr("127.0.0.1".parse().expect("valid loopback IP"));
-        let hostname_error = PostgresAuditChainReader::connect_verified(
+        let hostname_error = match PostgresAuditChainReader::connect_verified(
             wrong_host,
             &ca,
             "stream:tls-wrong-host",
-        )
-        .expect_err("a trusted CA must not make a wrong hostname acceptable");
+        ) {
+            Err(error) => error,
+            Ok(_reader) => panic!("a trusted CA must not make a wrong hostname acceptable"),
+        };
         let hostname_error_text = format!("{hostname_error:#}");
         assert!(
             hostname_error_text.contains("error performing tls handshake"),
