@@ -1,0 +1,492 @@
+use argon2::{
+    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
+use axum::{
+    extract::{Path, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use chrono::{Duration, Utc};
+use rand_core::RngCore;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::{postgres::PgPoolOptions, PgPool, Row};
+use std::{env, net::SocketAddr};
+use tower_http::{limit::RequestBodyLimitLayer, trace::TraceLayer};
+use uuid::Uuid;
+
+const COOKIE_NAME: &str = "iroka_session";
+const MAX_MESSAGE_CHARS: usize = 20_000;
+
+#[derive(Clone)]
+struct AppState {
+    db: PgPool,
+    public_origin: String,
+    cookie_secure: bool,
+    session_ttl_hours: i64,
+}
+
+#[derive(Debug)]
+struct ApiError(StatusCode, &'static str);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(serde_json::json!({"error": self.1}))).into_response()
+    }
+}
+
+type ApiResult<T> = Result<T, ApiError>;
+
+#[derive(Clone)]
+struct Principal {
+    id: Uuid,
+    email: String,
+    display_name: String,
+    role: String,
+}
+
+#[derive(Deserialize)]
+struct LoginInput {
+    email: String,
+    password: String,
+}
+
+#[derive(Serialize)]
+struct UserView {
+    id: Uuid,
+    email: String,
+    display_name: String,
+    role: String,
+}
+
+#[derive(Deserialize)]
+struct CreateConversation {
+    title: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CreateMessage {
+    content: String,
+}
+
+fn token_digest(token: &str) -> Vec<u8> {
+    Sha256::digest(token.as_bytes()).to_vec()
+}
+
+fn new_session_token() -> String {
+    let mut bytes = [0_u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn cookie_header(token: &str, secure: bool, max_age: i64) -> HeaderValue {
+    let secure_flag = if secure { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!(
+        "{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure_flag}"
+    ))
+    .expect("cookie header is generated from safe token characters")
+}
+
+fn require_same_origin(headers: &HeaderMap, state: &AppState) -> ApiResult<()> {
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .ok_or(ApiError(StatusCode::FORBIDDEN, "origin_required"))?;
+    if origin != state.public_origin {
+        return Err(ApiError(StatusCode::FORBIDDEN, "origin_not_allowed"));
+    }
+    Ok(())
+}
+
+fn session_token(headers: &HeaderMap) -> ApiResult<String> {
+    let cookie = headers
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .ok_or(ApiError(StatusCode::UNAUTHORIZED, "authentication_required"))?;
+    cookie
+        .split(';')
+        .filter_map(|part| {
+            let (name, value) = part.trim().split_once('=')?;
+            (name == COOKIE_NAME).then(|| value.to_owned())
+        })
+        .next()
+        .filter(|value| !value.is_empty())
+        .ok_or(ApiError(StatusCode::UNAUTHORIZED, "authentication_required"))
+}
+
+async fn principal(headers: &HeaderMap, state: &AppState) -> ApiResult<Principal> {
+    let token = session_token(headers)?;
+    let digest = token_digest(&token);
+    let row = sqlx::query(
+        r#"SELECT u.id, u.email, u.display_name, u.role
+           FROM sessions s JOIN users u ON u.id = s.user_id
+           WHERE s.token_hash = $1 AND s.revoked_at IS NULL
+             AND s.expires_at > now() AND u.status = 'active'"#,
+    )
+    .bind(digest)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_store_unavailable"))?
+    .ok_or(ApiError(StatusCode::UNAUTHORIZED, "invalid_or_expired_session"))?;
+
+    Ok(Principal {
+        id: row.try_get("id").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?,
+        email: row.try_get("email").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?,
+        display_name: row.try_get("display_name").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?,
+        role: row.try_get("role").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?,
+    })
+}
+
+fn require_admin(user: &Principal) -> ApiResult<()> {
+    if user.role == "owner" || user.role == "admin" {
+        Ok(())
+    } else {
+        Err(ApiError(StatusCode::FORBIDDEN, "administrator_permission_required"))
+    }
+}
+
+async fn audit(
+    db: &PgPool,
+    actor: Option<Uuid>,
+    action: &str,
+    target_type: &str,
+    target_id: Option<&str>,
+    outcome: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO audit_events (id, actor_id, action, target_type, target_id, outcome) VALUES ($1,$2,$3,$4,$5,$6)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(actor)
+    .bind(action)
+    .bind(target_type)
+    .bind(target_id)
+    .bind(outcome)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+async fn live() -> impl IntoResponse {
+    (StatusCode::OK, Json(serde_json::json!({"status":"live"})))
+}
+
+async fn ready(State(state): State<AppState>) -> impl IntoResponse {
+    match sqlx::query("SELECT 1").execute(&state.db).await {
+        Ok(_) => (StatusCode::OK, Json(serde_json::json!({"status":"ready"}))),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"status":"not_ready"}))),
+    }
+}
+
+async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<LoginInput>,
+) -> ApiResult<Response> {
+    require_same_origin(&headers, &state)?;
+    if input.email.len() > 254 || input.password.len() > 1024 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_credentials"));
+    }
+    let email = input.email.trim().to_lowercase();
+    let row = sqlx::query(
+        "SELECT id, email, display_name, password_hash, role FROM users WHERE email = $1 AND status = 'active'",
+    )
+    .bind(email)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_store_unavailable"))?;
+
+    let Some(row) = row else {
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "invalid_email_or_password"));
+    };
+    let encoded: String = row.try_get("password_hash").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?;
+    let parsed = PasswordHash::new(&encoded).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?;
+    if Argon2::default().verify_password(input.password.as_bytes(), &parsed).is_err() {
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "invalid_email_or_password"));
+    }
+
+    let user_id: Uuid = row.try_get("id").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?;
+    let token = new_session_token();
+    let expires_at = Utc::now() + Duration::hours(state.session_ttl_hours);
+    sqlx::query("INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES ($1,$2,$3,$4)")
+        .bind(Uuid::new_v4())
+        .bind(user_id)
+        .bind(token_digest(&token))
+        .bind(expires_at)
+        .execute(&state.db)
+        .await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "session_creation_failed"))?;
+
+    audit(&state.db, Some(user_id), "identity.login", "session", None, "allowed")
+        .await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
+
+    let mut response = Json(serde_json::json!({
+        "user": {
+            "id": user_id,
+            "email": row.try_get::<String, _>("email").unwrap_or_default(),
+            "display_name": row.try_get::<String, _>("display_name").unwrap_or_default(),
+            "role": row.try_get::<String, _>("role").unwrap_or_default()
+        }
+    })).into_response();
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        cookie_header(&token, state.cookie_secure, state.session_ttl_hours * 3600),
+    );
+    Ok(response)
+}
+
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    require_same_origin(&headers, &state)?;
+    if let Ok(token) = session_token(&headers) {
+        sqlx::query("UPDATE sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL")
+            .bind(token_digest(&token))
+            .execute(&state.db)
+            .await
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "session_revocation_failed"))?;
+    }
+    let mut response = Json(serde_json::json!({"ok":true})).into_response();
+    response.headers_mut().insert(header::SET_COOKIE, cookie_header("", state.cookie_secure, 0));
+    Ok(response)
+}
+
+async fn me(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<UserView>> {
+    let user = principal(&headers, &state).await?;
+    Ok(Json(UserView { id: user.id, email: user.email, display_name: user.display_name, role: user.role }))
+}
+
+async fn list_conversations(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user = principal(&headers, &state).await?;
+    let rows = sqlx::query(
+        "SELECT id, title, created_at, updated_at FROM conversations WHERE owner_id = $1 ORDER BY updated_at DESC LIMIT 100",
+    )
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "workspace_store_unavailable"))?;
+    let items: Vec<serde_json::Value> = rows.into_iter().map(|r| serde_json::json!({
+        "id": r.get::<Uuid, _>("id"),
+        "title": r.get::<String, _>("title"),
+        "created_at": r.get::<chrono::DateTime<Utc>, _>("created_at"),
+        "updated_at": r.get::<chrono::DateTime<Utc>, _>("updated_at")
+    })).collect();
+    Ok(Json(serde_json::json!({"items":items})))
+}
+
+async fn create_conversation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<CreateConversation>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    require_same_origin(&headers, &state)?;
+    let user = principal(&headers, &state).await?;
+    let title = input.title.unwrap_or_else(|| "New conversation".to_owned()).trim().chars().take(120).collect::<String>();
+    if title.is_empty() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "conversation_title_required"));
+    }
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO conversations (id, owner_id, title) VALUES ($1,$2,$3)")
+        .bind(id).bind(user.id).bind(&title).execute(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "workspace_store_unavailable"))?;
+    audit(&state.db, Some(user.id), "workspace.conversation.create", "conversation", Some(&id.to_string()), "allowed")
+        .await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
+    Ok((StatusCode::CREATED, Json(serde_json::json!({"id":id,"title":title}))))
+}
+
+async fn list_messages(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(conversation_id): Path<Uuid>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user = principal(&headers, &state).await?;
+    let owns = sqlx::query("SELECT 1 FROM conversations WHERE id=$1 AND owner_id=$2")
+        .bind(conversation_id).bind(user.id).fetch_optional(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "workspace_store_unavailable"))?;
+    if owns.is_none() { return Err(ApiError(StatusCode::NOT_FOUND, "conversation_not_found")); }
+    let rows = sqlx::query("SELECT id, role, content, created_at FROM messages WHERE conversation_id=$1 ORDER BY created_at ASC LIMIT 500")
+        .bind(conversation_id).fetch_all(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "workspace_store_unavailable"))?;
+    let items: Vec<serde_json::Value> = rows.into_iter().map(|r| serde_json::json!({
+        "id":r.get::<Uuid,_>("id"), "role":r.get::<String,_>("role"),
+        "content":r.get::<String,_>("content"), "created_at":r.get::<chrono::DateTime<Utc>,_>("created_at")
+    })).collect();
+    Ok(Json(serde_json::json!({"items":items})))
+}
+
+async fn create_message(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(conversation_id): Path<Uuid>,
+    Json(input): Json<CreateMessage>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    require_same_origin(&headers, &state)?;
+    let user = principal(&headers, &state).await?;
+    let content = input.content.trim();
+    if content.is_empty() || content.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "message_length_invalid"));
+    }
+    let mut tx = state.db.begin().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "workspace_store_unavailable"))?;
+    let owns = sqlx::query("SELECT 1 FROM conversations WHERE id=$1 AND owner_id=$2 FOR UPDATE")
+        .bind(conversation_id).bind(user.id).fetch_optional(&mut *tx).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "workspace_store_unavailable"))?;
+    if owns.is_none() { return Err(ApiError(StatusCode::NOT_FOUND, "conversation_not_found")); }
+    let message_id = Uuid::new_v4();
+    sqlx::query("INSERT INTO messages (id, conversation_id, sender_id, role, content) VALUES ($1,$2,$3,'user',$4)")
+        .bind(message_id).bind(conversation_id).bind(user.id).bind(content)
+        .execute(&mut *tx).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "message_persist_failed"))?;
+    sqlx::query("UPDATE conversations SET updated_at=now() WHERE id=$1")
+        .bind(conversation_id).execute(&mut *tx).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "conversation_update_failed"))?;
+    tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "workspace_commit_failed"))?;
+    Ok((StatusCode::CREATED, Json(serde_json::json!({
+        "message":{"id":message_id,"role":"user","content":content},
+        "assistant":null,
+        "assistant_status":"provider_not_configured"
+    }))))
+}
+
+async fn admin_overview(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
+    let user = principal(&headers, &state).await?;
+    require_admin(&user)?;
+    let users: i64 = sqlx::query_scalar("SELECT count(*) FROM users").fetch_one(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_query_failed"))?;
+    let active_sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions WHERE revoked_at IS NULL AND expires_at > now()").fetch_one(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_query_failed"))?;
+    let conversations: i64 = sqlx::query_scalar("SELECT count(*) FROM conversations").fetch_one(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_query_failed"))?;
+    Ok(Json(serde_json::json!({"users":users,"active_sessions":active_sessions,"conversations":conversations})))
+}
+
+async fn admin_users(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
+    let user = principal(&headers, &state).await?;
+    require_admin(&user)?;
+    let rows = sqlx::query("SELECT id,email,display_name,role,status,created_at FROM users ORDER BY created_at DESC LIMIT 200")
+        .fetch_all(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_query_failed"))?;
+    let items: Vec<serde_json::Value> = rows.into_iter().map(|r| serde_json::json!({
+        "id":r.get::<Uuid,_>("id"), "email":r.get::<String,_>("email"),
+        "display_name":r.get::<String,_>("display_name"), "role":r.get::<String,_>("role"),
+        "status":r.get::<String,_>("status"), "created_at":r.get::<chrono::DateTime<Utc>,_>("created_at")
+    })).collect();
+    audit(&state.db, Some(user.id), "admin.users.read", "users", None, "allowed").await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
+    Ok(Json(serde_json::json!({"items":items})))
+}
+
+async fn admin_audit(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
+    let user = principal(&headers, &state).await?;
+    require_admin(&user)?;
+    let rows = sqlx::query("SELECT id,actor_id,action,target_type,target_id,outcome,created_at FROM audit_events ORDER BY created_at DESC LIMIT 200")
+        .fetch_all(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_query_failed"))?;
+    let items: Vec<serde_json::Value> = rows.into_iter().map(|r| serde_json::json!({
+        "id":r.get::<Uuid,_>("id"), "actor_id":r.get::<Option<Uuid>,_>("actor_id"),
+        "action":r.get::<String,_>("action"), "target_type":r.get::<String,_>("target_type"),
+        "target_id":r.get::<Option<String>,_>("target_id"), "outcome":r.get::<String,_>("outcome"),
+        "created_at":r.get::<chrono::DateTime<Utc>,_>("created_at")
+    })).collect();
+    Ok(Json(serde_json::json!({"items":items})))
+}
+
+async fn bootstrap_owner(db: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
+    let email = env::var("IROKA_BOOTSTRAP_ADMIN_EMAIL")?.trim().to_lowercase();
+    let password = env::var("IROKA_BOOTSTRAP_ADMIN_PASSWORD")?;
+    if email.is_empty() || password.chars().count() < 14 {
+        return Err("bootstrap email required and password must be at least 14 characters".into());
+    }
+    let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role='owner'")
+        .fetch_one(db).await?;
+    if existing > 0 { return Err("an owner already exists; refusing second bootstrap".into()); }
+    let salt = SaltString::generate(&mut OsRng);
+    let hash = Argon2::default().hash_password(password.as_bytes(), &salt)?.to_string();
+    let display = email.split('@').next().unwrap_or("IROKA Owner").to_owned();
+    sqlx::query("INSERT INTO users (id,email,display_name,password_hash,role,status) VALUES ($1,$2,$3,$4,'owner','active')")
+        .bind(Uuid::new_v4()).bind(email).bind(display).bind(hash).execute(db).await?;
+    println!("IROKA owner account created. Remove bootstrap variables immediately.");
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt()
+        .with_env_filter(env::var("RUST_LOG").unwrap_or_else(|_| "iroka_api=info,tower_http=info".into()))
+        .init();
+
+    let database_url = env::var("DATABASE_URL")?;
+    let db = PgPoolOptions::new().max_connections(10).connect(&database_url).await?;
+
+    if env::args().any(|arg| arg == "--bootstrap-admin") {
+        bootstrap_owner(&db).await?;
+        return Ok(());
+    }
+
+    if env::var("IROKA_AUTO_MIGRATE").unwrap_or_default() == "true" {
+        sqlx::migrate!("./migrations").run(&db).await?;
+    }
+
+    let public_origin = env::var("PUBLIC_ORIGIN")?;
+    if !public_origin.starts_with("https://") && env::var("IROKA_ENV").unwrap_or_default() == "production" {
+        return Err("PUBLIC_ORIGIN must use HTTPS in production".into());
+    }
+    let cookie_secure = env::var("COOKIE_SECURE").map(|v| v != "false").unwrap_or(true);
+    let session_ttl_hours = env::var("SESSION_TTL_HOURS").ok().and_then(|v| v.parse().ok()).unwrap_or(12_i64).clamp(1, 24);
+    let bind: SocketAddr = env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8787".into()).parse()?;
+
+    let state = AppState { db, public_origin, cookie_secure, session_ttl_hours };
+    let app = Router::new()
+        .route("/health/live", get(live))
+        .route("/health/ready", get(ready))
+        .route("/v1/auth/login", post(login))
+        .route("/v1/auth/logout", post(logout))
+        .route("/v1/me", get(me))
+        .route("/v1/conversations", get(list_conversations).post(create_conversation))
+        .route("/v1/conversations/:id/messages", get(list_messages).post(create_message))
+        .route("/v1/admin/overview", get(admin_overview))
+        .route("/v1/admin/users", get(admin_users))
+        .route("/v1/admin/audit", get(admin_audit))
+        .layer(RequestBodyLimitLayer::new(64 * 1024))
+        .layer(TraceLayer::new_for_http())
+        .with_state(state);
+
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    tracing::info!(address = %bind, "IROKA API listening");
+    axum::serve(listener, app).with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    }).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_token_digest_is_fixed_length_and_not_plaintext() {
+        let token = "test-session-token";
+        let digest = token_digest(token);
+        assert_eq!(digest.len(), 32);
+        assert_ne!(digest, token.as_bytes());
+    }
+
+    #[test]
+    fn generated_session_tokens_are_unique_and_url_safe() {
+        let a = new_session_token();
+        let b = new_session_token();
+        assert_ne!(a, b);
+        assert!(a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    }
+
+    #[test]
+    fn admin_roles_are_explicit() {
+        let owner = Principal { id: Uuid::nil(), email: "owner".into(), display_name: "owner".into(), role: "owner".into() };
+        let admin = Principal { role: "admin".into(), ..owner.clone() };
+        let user = Principal { role: "user".into(), ..owner };
+        assert!(require_admin(&admin).is_ok());
+        assert!(require_admin(&user).is_err());
+    }
+}
