@@ -2,7 +2,7 @@ name: G11 PostgreSQL read-only chain reader acceptance
 
 on:
   push:
-    branches: [feat/g11-postgres-readonly-reader-s1]
+    branches: [feat/g11-postgres-readonly-reader-s1, feat/g11-reader-snapshot-tls-s2]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -43,6 +43,25 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: true
+
+      - name: Configure TLS-enabled PostgreSQL test service
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/iroka-pg-tls
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/iroka-pg-tls/ca.key -out /tmp/iroka-pg-tls/ca.crt -subj "/CN=IROKA test CA" -days 2
+          openssl req -newkey rsa:2048 -nodes -keyout /tmp/iroka-pg-tls/server.key -out /tmp/iroka-pg-tls/server.csr -subj "/CN=127.0.0.1"
+          printf "subjectAltName=IP:127.0.0.1\\nextendedKeyUsage=serverAuth\\n" > /tmp/iroka-pg-tls/server.ext
+          openssl x509 -req -in /tmp/iroka-pg-tls/server.csr -CA /tmp/iroka-pg-tls/ca.crt -CAkey /tmp/iroka-pg-tls/ca.key -CAcreateserial -out /tmp/iroka-pg-tls/server.crt -days 2 -extfile /tmp/iroka-pg-tls/server.ext
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/iroka-pg-tls/untrusted.key -out /tmp/iroka-pg-tls/untrusted-ca.crt -subj "/CN=IROKA untrusted test CA" -days 2
+          container_id="$(docker ps --filter "ancestor=postgres:16" --format "{{.ID}}" | head -n1)"
+          test -n "$container_id"
+          docker cp /tmp/iroka-pg-tls/server.crt "$container_id":/var/lib/postgresql/data/server.crt
+          docker cp /tmp/iroka-pg-tls/server.key "$container_id":/var/lib/postgresql/data/server.key
+          docker exec "$container_id" bash -lc "chown postgres:postgres /var/lib/postgresql/data/server.crt /var/lib/postgresql/data/server.key && chmod 600 /var/lib/postgresql/data/server.key && printf '\\nssl=on\\nssl_cert_file=server.crt\\nssl_key_file=server.key\\n' >> /var/lib/postgresql/data/postgresql.conf && su postgres -c 'pg_ctl -D /var/lib/postgresql/data -m fast -w restart'"
+          echo "IROKA_TEST_POSTGRES_CA_FILE=/tmp/iroka-pg-tls/ca.crt" >> "$GITHUB_ENV"
+          echo "IROKA_TEST_POSTGRES_UNTRUSTED_CA_FILE=/tmp/iroka-pg-tls/untrusted-ca.crt" >> "$GITHUB_ENV"
+          pg_isready -h 127.0.0.1 -p 5432 -U postgres -d iroka_test
 
       - name: Install stable Rust toolchain
         run: |
