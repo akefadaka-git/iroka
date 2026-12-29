@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/iroka-kernel", "crates/iroka-g0", "crates/iroka-cognitive", "crates/iroka-g11"]
+members = ["crates/iroka-kernel", "crates/iroka-g0", "crates/iroka-cognitive", "crates/iroka-g11", "crates/iroka-g11-postgres"]
 
 [workspace.package]
 edition = "2021"
