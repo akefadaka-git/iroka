@@ -9,6 +9,7 @@
 //! fail closed.
 
 use std::{
+    path::Path,
     str::FromStr,
     sync::{Arc, Mutex, TryLockError},
 };
@@ -101,18 +102,42 @@ impl PostgresG0Boundary {
         Self::connect_with_authorizer(database_url, Arc::new(DenyOrphanReconciliation))
     }
 
+    pub fn connect_with_ca(database_url: &str, ca_certificate: &Path) -> Result<Self, G0Error> {
+        Self::connect_with_authorizer_and_ca(
+            database_url,
+            Arc::new(DenyOrphanReconciliation),
+            ca_certificate,
+        )
+    }
+
     pub fn connect_with_authorizer(
         database_url: &str,
         reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
+    ) -> Result<Self, G0Error> {
+        Self::connect_inner(database_url, reconciliation_authorizer, None)
+    }
+
+    pub fn connect_with_authorizer_and_ca(
+        database_url: &str,
+        reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
+        ca_certificate: &Path,
+    ) -> Result<Self, G0Error> {
+        Self::connect_inner(database_url, reconciliation_authorizer, Some(ca_certificate))
+    }
+
+    fn connect_inner(
+        database_url: &str,
+        reconciliation_authorizer: Arc<dyn OrphanReconciliationAuthorizer>,
+        ca_certificate: Option<&Path>,
     ) -> Result<Self, G0Error> {
         let mut config = Config::from_str(database_url).map_err(|_| G0Error::InvalidInput)?;
         config.ssl_mode(SslMode::Require);
 
         let dispatch = config
-            .connect(make_tls_connector()?)
+            .connect(make_tls_connector(ca_certificate)?)
             .map_err(|_| G0Error::Unavailable)?;
         let control = config
-            .connect(make_tls_connector()?)
+            .connect(make_tls_connector(ca_certificate)?)
             .map_err(|_| G0Error::Unavailable)?;
 
         Ok(Self {
@@ -355,12 +380,18 @@ fn map_lock<T>(error: TryLockError<T>) -> G0Error {
     }
 }
 
-fn make_tls_connector() -> Result<MakeTlsConnector, G0Error> {
+fn make_tls_connector(ca_certificate: Option<&Path>) -> Result<MakeTlsConnector, G0Error> {
     let mut builder = SslConnector::builder(SslMethod::tls()).map_err(|_| G0Error::Unavailable)?;
     builder.set_verify(SslVerifyMode::PEER);
-    builder
-        .set_default_verify_paths()
-        .map_err(|_| G0Error::Unavailable)?;
+    if let Some(ca_certificate) = ca_certificate {
+        builder
+            .set_ca_file(ca_certificate)
+            .map_err(|_| G0Error::Unavailable)?;
+    } else {
+        builder
+            .set_default_verify_paths()
+            .map_err(|_| G0Error::Unavailable)?;
+    }
     let mut connector = MakeTlsConnector::new(builder.build());
     connector.set_callback(|config, _domain| {
         config.set_verify_hostname(true);
