@@ -254,7 +254,7 @@ impl SqliteEncryptedMemoryRepository {
 
     /// Register a derivative in the repository unit-test fixture.
     #[cfg(test)]
-    fn register_derivative(
+    pub(crate) fn register_derivative(
         &self,
         tenant_ref: &str,
         subject_ref: &str,
