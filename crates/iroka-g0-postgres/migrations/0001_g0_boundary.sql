@@ -51,4 +51,10 @@ CREATE TRIGGER iroka_g0_lifecycle_audit_immutable
     BEFORE UPDATE OR DELETE ON iroka_g0_lifecycle_audit
     FOR EACH ROW EXECUTE FUNCTION iroka_g0_reject_lifecycle_audit_mutation();
 
+-- Row triggers do not fire for TRUNCATE; protect the append-only log explicitly.
+DROP TRIGGER IF EXISTS iroka_g0_lifecycle_audit_no_truncate ON iroka_g0_lifecycle_audit;
+CREATE TRIGGER iroka_g0_lifecycle_audit_no_truncate
+    BEFORE TRUNCATE ON iroka_g0_lifecycle_audit
+    FOR EACH STATEMENT EXECUTE FUNCTION iroka_g0_reject_lifecycle_audit_mutation();
+
 REVOKE UPDATE, DELETE, TRUNCATE ON iroka_g0_lifecycle_audit FROM PUBLIC;
