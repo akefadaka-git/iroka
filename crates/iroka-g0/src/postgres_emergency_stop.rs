@@ -1513,8 +1513,28 @@ mod tests {
             !authorizer.authorize(&actor, "permit:three", None, 1_200),
             "missing Owner approval must fail closed"
         );
+        let expired_payload = OwnerApprovalPayload::new(
+            "approval:expired",
+            "owner:iroka",
+            "owner-reconciliation-key",
+            actor.subject(),
+            "g0.orphan.reconcile",
+            "g0:dispatch-permit:permit:expired",
+            "policy-orphan-reconcile-v1",
+            900,
+            1_199,
+        );
+        let expired_signature = owner_signer
+            .sign(&expired_payload.signing_bytes().unwrap())
+            .to_bytes()
+            .to_vec();
+        let expired_approval = SignedOwnerApproval::from_signature(expired_payload, expired_signature);
+        assert!(
+            !authorizer.authorize(&actor, "permit:expired", Some(&expired_approval), 1_200),
+            "expired Owner approval must fail closed"
+        );
         assert_eq!(audit_sink.verify_integrity(), Ok(()));
-        assert_eq!(audit_sink.head().unwrap().0, 4);
+        assert_eq!(audit_sink.head().unwrap().0, 5);
     }
 
     #[test]
@@ -2292,6 +2312,107 @@ mod tests {
             1
         );
         drop(permit);
+    }
+
+    #[test]
+    fn stale_backend_start_is_not_mistaken_for_a_reused_live_pid() {
+        let Some((coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        deactivate_for_test(&config);
+        let mut admin = config.connect(NoTls).unwrap();
+        let backend_pid: i32 = admin
+            .query_one("SELECT pg_backend_pid()", &[])
+            .unwrap()
+            .get(0);
+        let permit_id = "stale-backend-identity";
+        admin
+            .execute(
+                "INSERT INTO iroka_g0_dispatch_permits
+                    (permit_id, fencing_generation, admitted_at, backend_pid, backend_start)
+                 VALUES ($1, 0, clock_timestamp(), $2, $3)",
+                &[&permit_id, &backend_pid, &"1900-01-01 00:00:00+00"],
+            )
+            .unwrap();
+
+        let mut coordinator_client = coordinator.connect().unwrap();
+        assert!(
+            coordinator.has_orphaned_permits(&mut coordinator_client).unwrap(),
+            "PID reuse with a different backend_start must be treated as an orphan"
+        );
+        drop(coordinator_client);
+        assert_eq!(
+            coordinator.reconcile_orphaned_permit_for_test("verified-operator", permit_id),
+            Ok(())
+        );
+        let remaining: i64 = admin
+            .query_one(
+                "SELECT COUNT(*) FROM iroka_g0_dispatch_permits WHERE permit_id = $1",
+                &[&permit_id],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(remaining, 0);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn unauthorized_orphan_reconciliation_is_denied_and_audited_without_deleting_permit() {
+        let Some((coordinator, config)) = test_coordinator() else {
+            eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL acceptance test skipped");
+            return;
+        };
+        let actor = VerifiedPrincipal::test_support_from_verified_credential(
+            "operator:unauthorized",
+            "issuer:test",
+            "credential:unauthorized",
+        );
+        let permit_id = "unauthorized-orphan-permit";
+        let mut admin = config.connect(NoTls).unwrap();
+        admin
+            .execute(
+                "INSERT INTO iroka_g0_dispatch_permits
+                    (permit_id, fencing_generation, admitted_at, backend_pid, backend_start)
+                 VALUES ($1, 0, clock_timestamp(), -1, $2)",
+                &[&permit_id, &"terminated-backend"],
+            )
+            .unwrap();
+
+        assert_eq!(
+            coordinator.reconcile_orphaned_permit(&actor, permit_id, None),
+            Err(EmergencyStopError::Unavailable),
+            "the default authorizer must deny reconciliation"
+        );
+        let remaining: i64 = admin
+            .query_one(
+                "SELECT COUNT(*) FROM iroka_g0_dispatch_permits WHERE permit_id = $1",
+                &[&permit_id],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(remaining, 1);
+        let denied: i64 = admin
+            .query_one(
+                "SELECT COUNT(*) FROM iroka_g0_lifecycle_audit
+                 WHERE event_type = 'orphan_reconciliation_denied'
+                   AND actor_subject = $1",
+                &[&"operator:unauthorized"],
+            )
+            .unwrap()
+            .get(0);
+        let g11_denied: i64 = admin
+            .query_one(
+                "SELECT COUNT(*) FROM iroka_g11_audit_events
+                 WHERE capability = 'g0.stop.orphan_reconciliation_denied'
+                   AND decision = 'ESCALATE'",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(denied, 1);
+        assert_eq!(g11_denied, 1);
+        assert_postgres_g11_chain_is_valid(&mut admin);
     }
 
     #[test]
