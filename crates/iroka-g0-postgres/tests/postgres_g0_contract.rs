@@ -360,7 +360,8 @@ fn disposable_postgres_g0_contracts() {
 
         // Correct actor but wrong permit scope must also be denied and audited.
         let permit_scoped = PostgresG0Boundary::connect_with_authorizer_and_ca(
-            &url, &control,
+            &url,
+            &control,
             Arc::new(ScopedOrphanReconciliation {
                 actor_subject: actor.subject().to_owned(),
                 permit_id: "permit:another".into(),
