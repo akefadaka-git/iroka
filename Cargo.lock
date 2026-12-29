@@ -480,7 +480,9 @@ name = "iroka-g11-postgres"
 version = "0.1.0"
 dependencies = [
  "iroka-g11",
+ "openssl",
  "postgres",
+ "postgres-openssl",
  "sha2 0.10.9",
 ]
 

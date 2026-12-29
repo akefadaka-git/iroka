@@ -13,8 +13,8 @@ use iroka_g11::{
     G0_G11_CHAIN_FORMAT_V1,
 };
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
-use postgres::{Client, Config, IsolationLevel};
 use postgres::config::SslMode;
+use postgres::{Client, Config, IsolationLevel};
 use postgres_openssl::MakeTlsConnector;
 use sha2::{Digest, Sha256};
 
@@ -55,7 +55,10 @@ impl PostgresAuditChainReader {
     }
 
     #[cfg(test)]
-    fn from_test_client(client: Client, stream_id: impl Into<String>) -> Result<Self, ChainReadError> {
+    fn from_test_client(
+        client: Client,
+        stream_id: impl Into<String>,
+    ) -> Result<Self, ChainReadError> {
         let stream_id = stream_id.into();
         if !valid_stream_id(&stream_id) {
             return Err(ChainReadError::IntegrityFailure);
@@ -98,21 +101,43 @@ impl PostgresAuditChainReader {
                 break;
             }
             for row in rows {
-                let seq_i64: i64 = row.try_get(0).map_err(|_| ChainReadError::IntegrityFailure)?;
+                let seq_i64: i64 = row
+                    .try_get(0)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
                 let seq = u64::try_from(seq_i64).map_err(|_| ChainReadError::IntegrityFailure)?;
                 if seq == 0 || seq <= last {
                     return Err(ChainReadError::IntegrityFailure);
                 }
-                let event_id: String = row.try_get(1).map_err(|_| ChainReadError::IntegrityFailure)?;
-                let correlation_id: String = row.try_get(2).map_err(|_| ChainReadError::IntegrityFailure)?;
-                let subject: String = row.try_get(3).map_err(|_| ChainReadError::IntegrityFailure)?;
-                let capability: String = row.try_get(4).map_err(|_| ChainReadError::IntegrityFailure)?;
-                let resource: String = row.try_get(5).map_err(|_| ChainReadError::IntegrityFailure)?;
-                let policy_version: String = row.try_get(6).map_err(|_| ChainReadError::IntegrityFailure)?;
-                let decision: String = row.try_get(7).map_err(|_| ChainReadError::IntegrityFailure)?;
-                let occurred_at: i64 = row.try_get(8).map_err(|_| ChainReadError::IntegrityFailure)?;
-                let previous_hash: Vec<u8> = row.try_get(9).map_err(|_| ChainReadError::IntegrityFailure)?;
-                let event_hash: Vec<u8> = row.try_get(10).map_err(|_| ChainReadError::IntegrityFailure)?;
+                let event_id: String = row
+                    .try_get(1)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let correlation_id: String = row
+                    .try_get(2)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let subject: String = row
+                    .try_get(3)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let capability: String = row
+                    .try_get(4)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let resource: String = row
+                    .try_get(5)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let policy_version: String = row
+                    .try_get(6)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let decision: String = row
+                    .try_get(7)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let occurred_at: i64 = row
+                    .try_get(8)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let previous_hash: Vec<u8> = row
+                    .try_get(9)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let event_hash: Vec<u8> = row
+                    .try_get(10)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
 
                 if occurred_at < 0
                     || !valid_field(&event_id)
@@ -132,15 +157,24 @@ impl PostgresAuditChainReader {
                     return Err(ChainReadError::IntegrityFailure);
                 }
                 let expected = g11_hash(
-                    &previous, &event_id, &correlation_id, &subject, &capability,
-                    &resource, &policy_version, &decision, occurred_at,
+                    &previous,
+                    &event_id,
+                    &correlation_id,
+                    &subject,
+                    &capability,
+                    &resource,
+                    &policy_version,
+                    &decision,
+                    occurred_at,
                 );
                 if event_hash.as_slice() != expected.as_slice() {
                     return Err(ChainReadError::IntegrityFailure);
                 }
                 first.get_or_insert(seq);
                 last = seq;
-                count = count.checked_add(1).ok_or(ChainReadError::IntegrityFailure)?;
+                count = count
+                    .checked_add(1)
+                    .ok_or(ChainReadError::IntegrityFailure)?;
                 previous = expected;
             }
         }
@@ -150,13 +184,18 @@ impl PostgresAuditChainReader {
         // Same REPEATABLE READ transaction and snapshot as the full chain scan.
         let prefix_matches = if let Some((sequence, expected_hash)) = prefix {
             let sequence = i64::try_from(sequence).map_err(|_| ChainReadError::IntegrityFailure)?;
-            match tx.query_opt(
-                "SELECT event_hash FROM iroka_g11_audit_events WHERE sequence = $1",
-                &[&sequence],
-            ).map_err(|_| ChainReadError::Unavailable)? {
+            match tx
+                .query_opt(
+                    "SELECT event_hash FROM iroka_g11_audit_events WHERE sequence = $1",
+                    &[&sequence],
+                )
+                .map_err(|_| ChainReadError::Unavailable)?
+            {
                 None => false,
                 Some(row) => {
-                    let hash: Vec<u8> = row.try_get(0).map_err(|_| ChainReadError::IntegrityFailure)?;
+                    let hash: Vec<u8> = row
+                        .try_get(0)
+                        .map_err(|_| ChainReadError::IntegrityFailure)?;
                     hash.len() == 32 && hash.as_slice() == expected_hash.as_slice()
                 }
             }
@@ -195,7 +234,9 @@ impl AuditChainReader for PostgresAuditChainReader {
         sequence: u64,
         expected_hash: &[u8; 32],
     ) -> Result<bool, ChainReadError> {
-        Ok(self.read_snapshot(Some((sequence, expected_hash)))?.prefix_matches)
+        Ok(self
+            .read_snapshot(Some((sequence, expected_hash)))?
+            .prefix_matches)
     }
 
     fn verify_chain_and_prefix(
@@ -321,25 +362,27 @@ mod tests {
             return;
         };
         let trusted = Config::from_str(&url).unwrap();
-        let reader = PostgresAuditChainReader::connect_verified(
-            trusted, &ca, "stream:tls-verified",
-        ).expect("trusted CA and matching hostname must connect");
+        let reader =
+            PostgresAuditChainReader::connect_verified(trusted, &ca, "stream:tls-verified")
+                .expect("trusted CA and matching hostname must connect");
         drop(reader);
 
         let wrong_host_url = url.replace("127.0.0.1", "localhost");
         let wrong_host = Config::from_str(&wrong_host_url).unwrap();
         assert!(
-            PostgresAuditChainReader::connect_verified(
-                wrong_host, &ca, "stream:tls-wrong-host",
-            ).is_err(),
+            PostgresAuditChainReader::connect_verified(wrong_host, &ca, "stream:tls-wrong-host",)
+                .is_err(),
             "a trusted CA must not make a wrong hostname acceptable"
         );
 
         let wrong_ca = Config::from_str(&url).unwrap();
         assert!(
             PostgresAuditChainReader::connect_verified(
-                wrong_ca, untrusted_ca, "stream:tls-untrusted-ca",
-            ).is_err(),
+                wrong_ca,
+                untrusted_ca,
+                "stream:tls-untrusted-ca",
+            )
+            .is_err(),
             "an untrusted CA must fail closed"
         );
     }
@@ -361,7 +404,8 @@ mod tests {
         );
         let one = insert(&mut admin, 1, &ZERO);
         let three = insert(&mut admin, 3, &one);
-        let reader = PostgresAuditChainReader::from_test_client(reader_client, "stream:iroka-test").unwrap();
+        let reader =
+            PostgresAuditChainReader::from_test_client(reader_client, "stream:iroka-test").unwrap();
         let verified = reader.verify_chain_from_genesis().unwrap().unwrap();
         assert_eq!(
             (
@@ -403,20 +447,26 @@ mod tests {
             eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL reader test skipped");
             return;
         };
-        let reader = PostgresAuditChainReader::from_test_client(reader_client, "stream:iroka-test").unwrap();
+        let reader =
+            PostgresAuditChainReader::from_test_client(reader_client, "stream:iroka-test").unwrap();
         let mut client = reader.lock_client().unwrap();
-        let mut tx = client.build_transaction()
+        let mut tx = client
+            .build_transaction()
             .isolation_level(IsolationLevel::RepeatableRead)
             .read_only(true)
-            .start().unwrap();
+            .start()
+            .unwrap();
         assert!(
-            tx.execute("UPDATE iroka_g11_audit_events SET decision='DENY'", &[]).is_err(),
+            tx.execute("UPDATE iroka_g11_audit_events SET decision='DENY'", &[])
+                .is_err(),
             "PostgreSQL must reject DML in the reader's READ ONLY transaction"
         );
         tx.rollback().unwrap();
         drop(client);
         drop(reader);
-        admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).unwrap();
+        admin
+            .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+            .unwrap();
     }
 
     #[test]
@@ -427,7 +477,8 @@ mod tests {
         };
         insert(&mut admin, 1, &ZERO);
         insert(&mut admin, 3, &[8_u8; 32]);
-        let reader = PostgresAuditChainReader::from_test_client(reader_client, "stream:iroka-test").unwrap();
+        let reader =
+            PostgresAuditChainReader::from_test_client(reader_client, "stream:iroka-test").unwrap();
         assert_eq!(
             reader.verify_chain_from_genesis(),
             Err(ChainReadError::IntegrityFailure)
