@@ -1,0 +1,10 @@
+[package]
+name = "iroka-cognitive"
+version = "0.1.0"
+description = "Bounded cognitive task-state foundation for IROKA"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
