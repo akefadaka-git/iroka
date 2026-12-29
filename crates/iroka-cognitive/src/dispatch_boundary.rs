@@ -178,10 +178,7 @@ mod tests {
         let coordinator = TestCoordinator::new(false, true);
         let mut invoked = false;
         let result = invoke_with_g0_permit(&coordinator, || invoked = true);
-        assert_eq!(
-            result,
-            Err(DispatchBoundaryError::EmergencyStopUnavailable)
-        );
+        assert_eq!(result, Err(DispatchBoundaryError::EmergencyStopUnavailable));
         assert!(!invoked);
     }
 }
