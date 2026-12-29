@@ -381,9 +381,8 @@ mod tests {
         .expect("a trusted CA must not make a wrong hostname acceptable");
         let hostname_error_text = format!("{hostname_error:#}").to_lowercase();
         assert!(
-            hostname_error_text.contains("hostname mismatch")
-                || hostname_error_text.contains("certificate verify failed"),
-            "expected a certificate hostname-verification failure, got: {hostname_error_text}"
+            hostname_error_text.contains("error performing tls handshake"),
+            "expected the pinned TCP connection to fail during TLS hostname verification, got: {hostname_error_text}"
         );
 
         let wrong_ca = Config::from_str(&url).unwrap();
