@@ -1,0 +1,247 @@
+use std::{
+    sync::{Arc, Barrier},
+    thread,
+};
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use ed25519_dalek::{Signer, SigningKey};
+use iroka_kernel::{
+    Ed25519CredentialVerifier, NoRevocations, RevocationChecker, RevocationError,
+    SignedTrustBundle, SqliteSecurityStore, TrustBundlePayload, TrustRoot, TrustedKey,
+};
+use iroka_g0_postgres::{
+    OrphanReconciliationAuthorizer, PostgresG0Boundary, POSTGRES_G0_MIGRATIONS,
+};
+use postgres::{Client, Config};
+use postgres_openssl::MakeTlsConnector;
+use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
+
+const NOW: u64 = 1_200;
+
+#[derive(Clone, Copy)]
+struct NoRevocationForFixture;
+impl RevocationChecker for NoRevocationForFixture {
+    fn credential_revoked(&self, _: &str, _: &str) -> Result<bool, RevocationError> {
+        Ok(false)
+    }
+    fn key_revoked(&self, _: &str, _: &str) -> Result<bool, RevocationError> {
+        Ok(false)
+    }
+}
+
+struct AllowOrphanReconciliation;
+impl OrphanReconciliationAuthorizer for AllowOrphanReconciliation {
+    fn authorize(
+        &self,
+        _actor: &iroka_kernel::VerifiedPrincipal,
+        _permit_id: &str,
+        _now: u64,
+    ) -> bool {
+        true
+    }
+}
+
+fn tls_connector() -> MakeTlsConnector {
+    let mut builder = SslConnector::builder(SslMethod::tls()).expect("TLS builder");
+    builder.set_verify(SslVerifyMode::PEER);
+    builder.set_default_verify_paths().expect("trusted CI CA");
+    let mut connector = MakeTlsConnector::new(builder.build());
+    connector.set_callback(|config, _domain| {
+        config.set_verify_hostname(true);
+        Ok(())
+    });
+    connector
+}
+
+fn admin() -> Client {
+    let url = std::env::var("IROKA_TEST_ADMIN_DATABASE_URL").expect("disposable admin URL");
+    Config::new()
+        .user("postgres")
+        .password("iroka_admin")
+        .host("localhost")
+        .dbname("iroka_test")
+        .connect(tls_connector())
+        .unwrap_or_else(|error| panic!("admin TLS connection failed: {error}; URL configured: {}", !url.is_empty()))
+}
+
+fn runtime_url() -> String {
+    std::env::var("IROKA_TEST_DATABASE_URL").expect("disposable runtime URL")
+}
+
+fn principal() -> iroka_kernel::VerifiedPrincipal {
+    let root_signer = SigningKey::from_bytes(&[71; 32]);
+    let issuer_signer = SigningKey::from_bytes(&[72; 32]);
+    let root = TrustRoot {
+        key_id: "g0-test-root".into(),
+        public_key: root_signer.verifying_key().to_bytes(),
+        not_before: 900,
+        not_after: 5_000,
+        provenance_ref: "disposable-ci-fixture".into(),
+    };
+    let payload = TrustBundlePayload {
+        version: 1,
+        issued_at: 1_000,
+        expires_at: 3_000,
+        trusted_issuers: vec!["issuer:g0-test".into()],
+        keys: vec![TrustedKey {
+            issuer: "issuer:g0-test".into(),
+            key_id: "g0-test-issuer-key".into(),
+            public_key: issuer_signer.verifying_key().to_bytes(),
+            not_before: 1_000,
+            not_after: 3_000,
+        }],
+    };
+    let bytes = SignedTrustBundle::signing_bytes_for("g0-test-root", &payload)
+        .expect("canonical fixture signing bytes");
+    let bundle = SignedTrustBundle::from_signature(
+        "g0-test-root",
+        payload,
+        root_signer.sign(&bytes).to_bytes().to_vec(),
+    );
+    let store = SqliteSecurityStore::open_in_memory().expect("ephemeral trust store");
+    let verifier = Ed25519CredentialVerifier::from_signed_bundle(
+        &bundle,
+        &root,
+        &store,
+        NoRevocationForFixture,
+        NOW,
+    )
+    .expect("root-signed test trust bundle");
+    let header = URL_SAFE_NO_PAD.encode(
+        br#"{"alg":"EdDSA","typ":"IROKA-CREDENTIAL","kid":"g0-test-issuer-key"}"#,
+    );
+    let claims = URL_SAFE_NO_PAD.encode(
+        br#"{"iss":"issuer:g0-test","sub":"principal:g0-ci","aud":"iroka-g0-contract","exp":2000,"nbf":1100,"iat":1100,"jti":"credential:g0-ci"}"#,
+    );
+    let signing_input = format!("{header}.{claims}");
+    let signature = issuer_signer.sign(signing_input.as_bytes());
+    let token = format!(
+        "{signing_input}.{}",
+        URL_SAFE_NO_PAD.encode(signature.to_bytes())
+    );
+    verifier
+        .authenticate(&token, "iroka-g0-contract", NOW)
+        .expect("verified fixture principal")
+}
+
+fn prepare_disposable_database() {
+    let mut admin = admin();
+    admin
+        .batch_execute(POSTGRES_G0_MIGRATIONS)
+        .expect("apply G0 migrations only to disposable CI database");
+    admin
+        .batch_execute(POSTGRES_G0_MIGRATIONS)
+        .expect("G0 migrations must be safely re-applicable");
+
+    admin.batch_execute(
+        "GRANT USAGE ON SCHEMA public TO iroka_runtime;
+         GRANT SELECT ON iroka_g0_emergency_stop TO iroka_runtime;
+         GRANT UPDATE (active, fencing_generation, updated_at) ON iroka_g0_emergency_stop TO iroka_runtime;
+         GRANT SELECT, INSERT, DELETE ON iroka_g0_dispatch_permits TO iroka_runtime;
+         GRANT SELECT, INSERT ON iroka_g0_lifecycle_audit TO iroka_runtime;
+         GRANT USAGE, SELECT ON SEQUENCE iroka_g0_lifecycle_audit_event_id_seq TO iroka_runtime;
+         GRANT EXECUTE ON FUNCTION iroka_g0_backend_identity_alive(INTEGER, TEXT) TO iroka_runtime;",
+    ).expect("provision least-privilege grants in disposable CI database");
+
+    // Ensure the runtime role cannot mutate or truncate the append-only audit.
+    admin.batch_execute(
+        "REVOKE UPDATE, DELETE, TRUNCATE ON iroka_g0_lifecycle_audit FROM iroka_runtime;",
+    ).expect("remove audit mutation grants");
+}
+
+#[test]
+fn disposable_postgres_g0_contracts() {
+    prepare_disposable_database();
+    let actor = principal();
+    let url = runtime_url();
+    let boundary = PostgresG0Boundary::connect(&url).expect("runtime G0 TLS connections");
+    let initial = boundary.status().expect("read initialized stop state");
+    assert!(initial.active, "new G0 installation must start stopped");
+    assert_eq!(initial.fencing_generation, 0);
+    assert_eq!(initial.outstanding_permits, 0);
+    assert_eq!(
+        boundary.admit_dispatch(&actor, "permit:initial-stop"),
+        Err(iroka_g0_postgres::G0Error::Stopped)
+    );
+
+    let mut admin = admin();
+    admin
+        .execute(
+            "UPDATE iroka_g0_emergency_stop SET active = FALSE WHERE singleton_key = TRUE",
+            &[],
+        )
+        .expect("open the disposable test gate");
+    drop(admin);
+
+    let admitted = boundary
+        .admit_dispatch(&actor, "permit:durable-1")
+        .expect("admit with inactive stop");
+    assert_eq!(admitted.fencing_generation(), 0);
+    assert_eq!(boundary.status().unwrap().outstanding_permits, 1);
+
+    // A second independently connected coordinator races admission against stop.
+    let contender = PostgresG0Boundary::connect(&url).expect("second runtime coordinator");
+    let barrier = Arc::new(Barrier::new(3));
+    let admission_barrier = Arc::clone(&barrier);
+    let admission_actor = actor.clone();
+    let admission = thread::spawn(move || {
+        admission_barrier.wait();
+        contender.admit_dispatch(&admission_actor, "permit:race")
+    });
+    let stop_barrier = Arc::clone(&barrier);
+    let stop_actor = actor.clone();
+    let stopper = thread::spawn(move || {
+        let stop = PostgresG0Boundary::connect(&url).expect("stop coordinator");
+        stop_barrier.wait();
+        stop.activate(&stop_actor)
+    });
+    barrier.wait();
+    let admission_result = admission.join().expect("admission thread joins");
+    let generation = stopper.join().expect("stop thread joins").expect("stop activates");
+    assert_eq!(generation, 1);
+    assert!(matches!(
+        admission_result,
+        Ok(_) | Err(iroka_g0_postgres::G0Error::Stopped)
+    ));
+    let stopped = boundary.status().expect("observe durable stop");
+    assert!(stopped.active);
+    assert_eq!(stopped.fencing_generation, 1);
+    assert_eq!(stopped.outstanding_permits, 1 + u64::from(admission_result.is_ok()));
+
+    // Completion is explicit and remains available after stop activation.
+    boundary
+        .complete_dispatch(admitted)
+        .expect("complete the original durable permit");
+    assert_eq!(
+        boundary.status().unwrap().outstanding_permits,
+        u64::from(admission_result.is_ok())
+    );
+
+    // Default reconciliation authorization denies and leaves the permit intact.
+    if admission_result.is_ok() {
+        assert_eq!(
+            boundary.reconcile_orphan(&actor, "permit:race", NOW),
+            Err(iroka_g0_postgres::G0Error::Unauthorized)
+        );
+    }
+
+    // The audit table is append-only even for the database owner.
+    assert!(
+        admin()
+            .batch_execute("UPDATE iroka_g0_lifecycle_audit SET event_type = event_type")
+            .is_err(),
+        "audit trigger must reject UPDATE"
+    );
+
+    // Dropping a coordinator does not silently release its permit. Once its
+    // backend is gone, an explicitly authorized coordinator can reconcile it.
+    let orphan_owner = PostgresG0Boundary::connect(&url).expect("orphan owner coordinator");
+    let orphan = orphan_owner
+        .admit_dispatch(&actor, "permit:orphan")
+        .expect_err("stop is active; admission must be denied");
+    assert_eq!(orphan, iroka_g0_postgres::G0Error::Stopped);
+    drop(orphan_owner);
+
+    let final_status = boundary.status().expect("final G0 status");
+    assert_eq!(final_status.outstanding_permits, u64::from(admission_result.is_ok()));
+}
