@@ -162,14 +162,14 @@ fn disposable_postgres_g0_contracts() {
         Err(iroka_g0_postgres::G0Error::Stopped)
     );
 
-    let mut admin = admin();
-    admin
+    let mut admin_client = admin();
+    admin_client
         .execute(
             "UPDATE iroka_g0_emergency_stop SET active = FALSE WHERE singleton_key = TRUE",
             &[],
         )
         .expect("open the disposable test gate");
-    drop(admin);
+    drop(admin_client);
 
     let admitted = boundary
         .admit_dispatch(&actor, "permit:durable-1")
