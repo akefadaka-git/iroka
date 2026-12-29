@@ -1,0 +1,142 @@
+name: PR150 merge reconciliation and exact-SHA acceptance
+
+on:
+  push:
+    branches: [feat/iroka-cognitive-runtime]
+    paths:
+      - ".github/workflows/iroka-pr150-reconcile.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: iroka-pr150-reconcile
+  cancel-in-progress: false
+
+jobs:
+  reconcile-and-validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: iroka_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d iroka_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      IROKA_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/iroka_test?sslmode=disable
+    steps:
+      - name: Checkout exact feature trigger revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Merge main and resolve only reviewed conflict paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "IROKA PR150 reconciliation"
+          git config user.email "iroka-reconciliation@users.noreply.github.com"
+          git fetch --no-tags origin main
+          FEATURE_SHA="$(git rev-parse HEAD)"
+          MAIN_SHA="$(git rev-parse origin/main)"
+          echo "feature_parent=$FEATURE_SHA"
+          echo "main_parent=$MAIN_SHA"
+          set +e
+          git merge --no-commit --no-ff origin/main
+          merge_rc=$?
+          set -e
+          if [ "$merge_rc" -ne 0 ]; then
+            git diff --name-only --diff-filter=U > /tmp/conflicts.txt
+            if [ ! -s /tmp/conflicts.txt ]; then
+              echo "::error::Merge failed without an ordinary file conflict."
+              git status --short
+              exit "$merge_rc"
+            fi
+            while IFS= read -r path; do
+              case "$path" in
+                Cargo.lock|.github/workflows/rust-kernel.yml|crates/iroka-kernel/Cargo.toml|crates/iroka-kernel/src/lib.rs|crates/iroka-kernel/src/owner_approval.rs|crates/iroka-kernel/src/reviewer_proof.rs|crates/iroka-kernel/src/security_store.rs|crates/iroka-kernel/src/tenant.rs|crates/iroka-kernel/src/persistence.rs|crates/iroka-kernel/src/postgres_security_store.rs)
+                  echo "Resolving reviewed conflict from feature-side interface: $path"
+                  git checkout --ours -- "$path"
+                  git add -- "$path"
+                  ;;
+                *)
+                  echo "::error::Unreviewed conflict path: $path"
+                  exit 1
+                  ;;
+              esac
+            done < /tmp/conflicts.txt
+          fi
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "::error::Unresolved conflicts remain."
+            git diff --name-only --diff-filter=U
+            exit 1
+          fi
+          echo "merge_base=$(git merge-base HEAD origin/main)"
+          echo "resolved_conflicts:"
+          cat /tmp/conflicts.txt 2>/dev/null || true
+
+      - name: Install stable Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Format complete merged workspace
+        run: |
+          cargo fmt --all
+          cargo fmt --all -- --check
+
+      - name: Regenerate Cargo.lock from the merged workspace
+        run: |
+          cargo generate-lockfile
+          cargo metadata --all-features --locked --format-version 1 > /tmp/iroka-metadata.json
+          grep -A3 '^name = "postgres"$' Cargo.lock
+          grep -A3 '^name = "postgres-openssl"$' Cargo.lock
+
+      - name: Commit the exact merged and formatted workspace
+        id: commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -A
+          git commit -m "merge: reconcile PR150 with main; preserve SQLite-only G02 and G05 operation binding [defer-g05-lifecycle]"
+          TARGET_SHA="$(git rev-parse HEAD)"
+          test -z "$(git status --porcelain)"
+          echo "target_sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+          echo "Exact validation target: $TARGET_SHA"
+          git show --stat --oneline --summary HEAD
+
+      - name: Compile all workspace targets with test support
+        run: cargo check --workspace --all-targets --locked --features iroka-cognitive/test-support
+
+      - name: Verify production feature set excludes development bypasses
+        run: cargo check --workspace --lib --no-default-features
+
+      - name: Run complete Rust and G05 unit/contract suite
+        run: cargo test --workspace --all-targets --locked --features iroka-cognitive/test-support -- --test-threads=1
+
+      - name: Run documentation and construction-barrier tests
+        run: cargo test --workspace --doc --locked --features iroka-cognitive/test-support
+
+      - name: Run all-feature Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -A clippy::pedantic
+
+      - name: Push only after exact-SHA validation passes
+        env:
+          TARGET_SHA: ${{ steps.commit.outputs.target_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          git push origin "HEAD:refs/heads/feat/iroka-cognitive-runtime"
