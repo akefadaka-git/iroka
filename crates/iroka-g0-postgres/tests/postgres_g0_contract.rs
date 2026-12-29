@@ -261,7 +261,7 @@ fn disposable_postgres_g0_contracts() {
         "live-backend refusal must preserve the durable permit"
     );
     boundary
-        .complete_dispatch(admitted)
+        .complete_dispatch(admitted.clone())
         .expect("explicitly complete live-backend test permit");
 
     // A second independently connected coordinator races admission against stop.
@@ -322,7 +322,7 @@ fn disposable_postgres_g0_contracts() {
             boundary.reconcile_orphan(&actor, "permit:race", NOW),
             Err(iroka_g0_postgres::G0Error::Unauthorized)
         );
-        let denied = admin_client_for_audit();
+        let mut denied = admin_client_for_audit();
         let row = denied
             .query_one(
                 "SELECT actor_subject, permit_id, fencing_generation
