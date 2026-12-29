@@ -1,0 +1,40 @@
+# G0 standalone PostgreSQL safety boundary — v1
+
+## Baseline and isolation
+
+This boundary is implemented as the independent `iroka-g0-postgres` workspace crate. It is based on current `main` commit `f065a9dc68ceee193e541e8f3f411293ecd07a79` and does not depend on draft PR #165 or PR #150.
+
+The crate depends on the trusted `iroka-kernel` only for an opaque `VerifiedPrincipal`. It does not add an authentication path or manufacture principals.
+
+## Safety contract
+
+- A new schema row is initialized with the emergency stop engaged (`active = TRUE`). Reapplying the schema does not reset an existing state or delete permits.
+- Dispatch admission locks the singleton state row, checks the schema version and stop flag, captures the PostgreSQL backend PID/start identity, and commits a durable permit plus lifecycle audit event in one transaction.
+- Stop activation uses a separate control connection, atomically engages the stop and increments the fencing generation. Outstanding permits remain visible; activation does not pretend that work has drained.
+- Dispatch completion is explicit. Dropping the in-memory permit value does not delete its durable record.
+- The default orphan-reconciliation authorizer denies. A custom trusted adapter must authorize the exact verified actor and permit before reconciliation.
+- Reconciliation locks the permit row, checks backend liveness, and repeats the exact PID/backend-start check in the guarded delete. A live backend cannot be reconciled.
+- Dispatch and control operations use distinct connections. A busy dispatch connection cannot consume the stop/control connection.
+- TLS uses `VerifyFull`, peer certificate verification and the configured system trust paths. Connection, lock, schema, and query failures fail closed.
+
+## Migration boundary
+
+The SQL files are reviewable artifacts exposed through `POSTGRES_G0_MIGRATIONS`; the crate does not execute them and contains no automatic migration runner.
+
+Migration 0002 defines a narrow `SECURITY DEFINER` liveness function with a fixed `pg_catalog` search path. Before runtime use, infrastructure owners must provision a dedicated non-login function owner, transfer function ownership to that role, grant it only the required catalog visibility, and grant the runtime role EXECUTE on the function. The runtime role must not receive `pg_read_all_stats`, schema ownership, DDL, or broad table privileges.
+
+The schema is not a complete production role-grant script. Role provisioning, grants, migration execution, backup/residency controls, monitoring, recovery, and operational pool sizing require separate review and authorization.
+
+## Explicit exclusions
+
+- No production migration execution or database mutation.
+- No production credentials, key material, Vault, MinIO, or external secret integration.
+- No provider invocation, tool execution, memory access, HTTP server, model integration, or autonomous side effect.
+- No production activation, release, deployment, or PR merge.
+- G11 hash-chain integration is a separate assurance integration; this slice provides append-only G0 lifecycle evidence only.
+
+## Validation boundary
+
+The crate's unit tests validate migration invariants and input bounds. PostgreSQL integration, least-privilege role verification, TLS trust/hostname tests, concurrent admission/activation races, connection-loss recovery, and full orphan-authorization conformance remain required before operational acceptance.
+
+CI validation is not production acceptance. Independent evidence is still required for Ethiopia data/backup residency, non-exportable key custody, workload identity and least privilege, key recovery/rotation, legal retention/disposition, and full infrastructure acceptance.
