@@ -42,6 +42,7 @@ jobs:
     env:
       # Disposable CI-only database. Never use production credentials here.
       IROKA_TEST_DATABASE_URL: postgres://iroka_runtime:iroka_runtime@localhost:5432/iroka_test
+      IROKA_TEST_CONTROL_DATABASE_URL: postgres://iroka_control:iroka_control@localhost:5432/iroka_test
       IROKA_TEST_ADMIN_DATABASE_URL: postgres://postgres:iroka_admin@localhost:5432/iroka_test
       IROKA_TEST_CA_CERT: ${{ github.workspace }}/.ci/postgres-tls/ca.crt
       IROKA_TEST_UNTRUSTED_CA_CERT: ${{ github.workspace }}/.ci/postgres-tls/untrusted-ca.crt
@@ -97,7 +98,8 @@ jobs:
             done
           done
           docker exec iroka-postgres psql -v ON_ERROR_STOP=1 -U postgres -d iroka_test -c "CREATE ROLE iroka_runtime LOGIN PASSWORD 'iroka_runtime';"
-          docker exec iroka-postgres psql -v ON_ERROR_STOP=1 -U postgres -d iroka_test -c "REVOKE TEMP ON DATABASE iroka_test FROM PUBLIC; GRANT CONNECT ON DATABASE iroka_test TO iroka_runtime;"
+          docker exec iroka-postgres psql -v ON_ERROR_STOP=1 -U postgres -d iroka_test -c "CREATE ROLE iroka_control LOGIN PASSWORD 'iroka_control';"
+          docker exec iroka-postgres psql -v ON_ERROR_STOP=1 -U postgres -d iroka_test -c "REVOKE TEMP ON DATABASE iroka_test FROM PUBLIC; GRANT CONNECT ON DATABASE iroka_test TO iroka_runtime, iroka_control;"
 
       - name: Install stable Rust toolchain
         run: |
