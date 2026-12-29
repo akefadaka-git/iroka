@@ -13,10 +13,10 @@ use std::{
     sync::{Arc, Mutex, TryLockError},
 };
 
+use iroka_kernel::VerifiedPrincipal;
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
 use postgres::{config::SslMode, Client, Config};
 use postgres_openssl::MakeTlsConnector;
-use iroka_kernel::VerifiedPrincipal;
 
 /// SQL is exposed for independent review. This crate never executes it.
 pub const POSTGRES_G0_MIGRATIONS: &str = concat!(
@@ -145,7 +145,11 @@ impl PostgresG0Boundary {
         let schema_version: i32 = state.get(1);
         let generation: i64 = state.get(2);
         if active || schema_version != 1 || generation < 0 {
-            return Err(if active { G0Error::Stopped } else { G0Error::Unavailable });
+            return Err(if active {
+                G0Error::Stopped
+            } else {
+                G0Error::Unavailable
+            });
         }
         let backend = tx
             .query_one(
@@ -160,7 +164,13 @@ impl PostgresG0Boundary {
             "INSERT INTO iroka_g0_dispatch_permits
              (permit_id, actor_subject, fencing_generation, backend_pid, backend_start)
              VALUES ($1, $2, $3, $4, $5)",
-            &[&permit_id, &actor.subject(), &generation, &backend_pid, &backend_start],
+            &[
+                &permit_id,
+                &actor.subject(),
+                &generation,
+                &backend_pid,
+                &backend_start,
+            ],
         )
         .map_err(|_| G0Error::Unavailable)?;
         tx.execute(
@@ -186,7 +196,11 @@ impl PostgresG0Boundary {
             .execute(
                 "DELETE FROM iroka_g0_dispatch_permits
                  WHERE permit_id = $1 AND actor_subject = $2 AND fencing_generation = $3",
-                &[&permit.permit_id, &permit.actor_subject, &permit.fencing_generation],
+                &[
+                    &permit.permit_id,
+                    &permit.actor_subject,
+                    &permit.fencing_generation,
+                ],
             )
             .map_err(|_| G0Error::Unavailable)?;
         if deleted != 1 {
@@ -196,7 +210,11 @@ impl PostgresG0Boundary {
             "INSERT INTO iroka_g0_lifecycle_audit
              (event_type, actor_subject, permit_id, fencing_generation)
              VALUES ('dispatch_completed', $1, $2, $3)",
-            &[&permit.actor_subject, &permit.permit_id, &permit.fencing_generation],
+            &[
+                &permit.actor_subject,
+                &permit.permit_id,
+                &permit.fencing_generation,
+            ],
         )
         .map_err(|_| G0Error::Unavailable)?;
         tx.commit().map_err(|_| G0Error::Unavailable)
@@ -269,7 +287,9 @@ impl PostgresG0Boundary {
         if !valid_field(actor.subject()) || !valid_id(permit_id) {
             return Err(G0Error::InvalidInput);
         }
-        let authorized = self.reconciliation_authorizer.authorize(actor, permit_id, now);
+        let authorized = self
+            .reconciliation_authorizer
+            .authorize(actor, permit_id, now);
         let mut client = self.control.try_lock().map_err(map_lock)?;
         let mut tx = client.transaction().map_err(|_| G0Error::Unavailable)?;
         let row = tx
@@ -338,7 +358,9 @@ fn map_lock<T>(error: TryLockError<T>) -> G0Error {
 fn make_tls_connector() -> Result<MakeTlsConnector, G0Error> {
     let mut builder = SslConnector::builder(SslMethod::tls()).map_err(|_| G0Error::Unavailable)?;
     builder.set_verify(SslVerifyMode::PEER);
-    builder.set_default_verify_paths().map_err(|_| G0Error::Unavailable)?;
+    builder
+        .set_default_verify_paths()
+        .map_err(|_| G0Error::Unavailable)?;
     Ok(MakeTlsConnector::new(builder.build()))
 }
 
@@ -377,6 +399,4 @@ mod tests {
         assert!(!valid_field("principal\nforged"));
         assert!(!valid_field(&"x".repeat(513)));
     }
-
-
 }
