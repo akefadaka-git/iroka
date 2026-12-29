@@ -254,9 +254,11 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<
     Ok(response)
 }
 
-async fn me(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<UserView>> {
+async fn me(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
     let user = principal(&headers, &state).await?;
-    Ok(Json(UserView { id: user.id, email: user.email, display_name: user.display_name, role: user.role }))
+    Ok(Json(serde_json::json!({"user": UserView {
+        id: user.id, email: user.email, display_name: user.display_name, role: user.role
+    }})))
 }
 
 async fn list_conversations(
