@@ -255,7 +255,6 @@ fn valid_text(value: &str, max_bytes: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,10 +381,7 @@ mod tests {
             Err(TaskError::DeadlineExceeded)
         );
         assert_eq!(task.stage(), TaskStage::DeadlineExceeded);
-        assert_eq!(
-            task.enforce_deadline(1_001),
-            Err(TaskError::TerminalState)
-        );
+        assert_eq!(task.enforce_deadline(1_001), Err(TaskError::TerminalState));
         assert_eq!(task.transitions().len(), 1);
     }
 
