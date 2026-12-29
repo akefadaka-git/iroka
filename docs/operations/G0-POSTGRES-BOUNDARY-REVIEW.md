@@ -6,10 +6,14 @@ This document is a code-review and infrastructure handoff checklist. It does not
 - [ ] Verify first-install state is emergency-stop engaged and repeated migration leaves state and permits unchanged.
 - [ ] Create a dedicated non-login owner for `iroka_g0_backend_identity_alive`; transfer function ownership after migration.
 - [ ] Grant the function owner only the catalog visibility required for PID/backend-start liveness checks.
-- [ ] Grant runtime role EXECUTE on the liveness function and only the required G0 table operations.
-- [ ] Confirm runtime has no DDL, table ownership, TRUNCATE, or `pg_read_all_stats` membership.
+- [ ] Provision distinct dispatch and control database identities and validate their independent connection URLs.
+- [ ] Grant dispatch SELECT on stop state without UPDATE; grant control the narrowly scoped stop-state UPDATE privilege.
+- [ ] Grant each identity only its required permit/audit operations and EXECUTE on the liveness function.
+- [ ] Confirm dispatch and control identities have no DDL, table ownership, TRUNCATE, or `pg_read_all_stats` membership; confirm neither owns the audit table.
+- [ ] Verify dispatch UPDATE on stop state and TRUNCATE on audit are rejected; verify audit UPDATE/DELETE/TRUNCATE triggers reject mutation.
 - [ ] Verify mandatory TLS with trusted CA and matching hostname; reject untrusted CA and hostname mismatch.
-- [ ] Test admission versus activation races using independent connections.
+- [ ] Test admission versus activation races using independent identities and shared/exclusive transaction advisory locks.
+- [ ] Test simultaneous orphan reconciliation of the same permit; exactly one caller may remove it.
 - [ ] Test permit durability after client/session loss and explicit completion semantics.
 - [ ] Test denied reconciliation audit, wrong actor/permit scope, live-backend refusal, and repeated liveness check in DELETE.
 - [ ] Validate backup residency, recovery, key custody, rotation, retention, and operational monitoring independently.
