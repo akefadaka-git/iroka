@@ -98,10 +98,6 @@ jobs:
           done
           docker exec iroka-postgres psql -v ON_ERROR_STOP=1 -U postgres -d iroka_test -c "CREATE ROLE iroka_runtime LOGIN PASSWORD 'iroka_runtime';"
           docker exec iroka-postgres psql -v ON_ERROR_STOP=1 -U postgres -d iroka_test -c "REVOKE TEMP ON DATABASE iroka_test FROM PUBLIC; GRANT CONNECT ON DATABASE iroka_test TO iroka_runtime;"
-          # Install only the disposable CI CA into this ephemeral runner's system trust store.
-          # This supports all G0 tests without process-wide SSL_CERT_FILE overrides.
-          sudo install -m 0644 .ci/postgres-tls/ca.crt /usr/local/share/ca-certificates/iroka-ci-postgres.crt
-          sudo update-ca-certificates
 
       - name: Install stable Rust toolchain
         run: |
