@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use crate::{SecurityStoreError, SqliteSecurityStore, VerifiedPrincipal};
+use crate::{SecurityStore, SecurityStoreError, VerifiedPrincipal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TenantResolutionError {
@@ -51,14 +51,14 @@ impl TenantContext {
 }
 
 /// Resolves a tenant selector against the Kernel-owned membership authority.
-/// This SQLite adapter is single-node only; a multi-node deployment requires
-/// a shared transactional adapter with equivalent consistency guarantees.
+/// The supplied SecurityStore selects the persistence profile: SQLite is
+/// single-node/test only; PostgreSQL provides the shared multi-node authority.
 pub struct TenantMembershipResolver {
-    store: Arc<SqliteSecurityStore>,
+    store: Arc<dyn SecurityStore>,
 }
 
 impl TenantMembershipResolver {
-    pub fn new(store: Arc<SqliteSecurityStore>) -> Self {
+    pub fn new(store: Arc<dyn SecurityStore>) -> Self {
         Self { store }
     }
 

@@ -920,6 +920,19 @@ impl SqliteSecurityStore {
         ))).transpose()
     }
 
+    pub(crate) fn consume_reviewer_proof(
+        &self,
+        issuer: &str,
+        credential_id: &str,
+        proof_id: &str,
+        digest: &[u8],
+        now: u64,
+    ) -> Result<(), SecurityStoreError> {
+        self.consume_reviewer_proof_for_operation(
+            issuer, credential_id, proof_id, digest, "legacy", now,
+        )
+    }
+
     /// Consume a G01 proof for one trusted activation operation. An exact retry
     /// is idempotent; a changed proof digest or operation remains a replay.
     #[rustfmt::skip]

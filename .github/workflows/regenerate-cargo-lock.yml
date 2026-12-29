@@ -1,4 +1,5 @@
 name: Regenerate and commit current-branch Cargo.lock
+# PR150 reconciliation: regenerate before exact-SHA acceptance.
 
 # This workflow is bootstrapped only by changes to this file. Its Cargo.lock
 # commit does not match this path filter, so it cannot loop or duplicate itself.

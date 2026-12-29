@@ -10,7 +10,7 @@ use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{SecurityStoreError, SqliteSecurityStore, VerifiedPrincipal};
+use crate::{SecurityStore, SecurityStoreError, SqliteSecurityStore, VerifiedPrincipal};
 
 const DOMAIN: &[u8] = b"IROKA:G01:REVIEWER_PROOF:V1\0";
 const MAX_PROOF_TTL_SECS: u64 = 300;
@@ -189,7 +189,7 @@ pub struct ReviewerKeyBinding {
 
 pub struct ReviewerProofVerifier<R> {
     bindings: R,
-    store: std::sync::Arc<SqliteSecurityStore>,
+    store: std::sync::Arc<dyn SecurityStore>,
 }
 
 #[rustfmt::skip]
