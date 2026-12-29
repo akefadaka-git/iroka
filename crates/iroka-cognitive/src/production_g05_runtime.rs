@@ -31,6 +31,27 @@ use crate::{
 
 /// Fully wired, fail-closed G05 runtime. The runtime owns the repository and
 /// cipher so the worker path cannot accidentally use a different key authority.
+/// Production G05 runtime. The concrete persistence adapter is deliberately
+/// private to this crate; callers must use the authorization-enforcing methods
+/// on this runtime rather than reaching the SQLite repository directly.
+///
+/// External API regression checks:
+///
+/// The concrete SQLite adapter cannot be imported:
+///
+/// ```compile_fail
+/// use iroka_cognitive::sqlite_memory_repository::SqliteEncryptedMemoryRepository;
+/// ```
+///
+/// The runtime does not expose its repository:
+///
+/// ```compile_fail
+/// use iroka_cognitive::production_g05_runtime::ProductionG05Runtime;
+///
+/// fn bypass(runtime: &ProductionG05Runtime<(), (), (), (), (), ()>) {
+///     let _ = runtime.repository();
+/// }
+/// ```
 pub struct ProductionG05Runtime<T, G, C, R, A, D> {
     tenant_authority: T,
     g02: G,
@@ -473,10 +494,6 @@ where
     /// Must complete successfully before request traffic is admitted.
     pub fn recover_and_reconcile(&self) -> Result<(), BoundaryError> {
         self.repository.recover_and_reconcile()
-    }
-
-    pub fn repository(&self) -> &SqliteEncryptedMemoryRepository {
-        &self.repository
     }
 
     pub fn tenant_authority(&self) -> &T {
