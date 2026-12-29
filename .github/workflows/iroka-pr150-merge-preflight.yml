@@ -29,13 +29,10 @@ jobs:
         id: merge
         shell: bash
         run: |
-          set +e
+          set -euo pipefail
+          git config user.name "IROKA merge preflight"
+          git config user.email "iroka-merge-preflight@users.noreply.github.com"
           git fetch --no-tags origin main
-          fetch_rc=$?
-          if [ "$fetch_rc" -ne 0 ]; then
-            echo "Fetch of origin/main failed" | tee merge-preflight-summary.txt
-            exit "$fetch_rc"
-          fi
 
           echo "feature_sha=$(git rev-parse HEAD)" > merge-preflight-summary.txt
           echo "main_sha=$(git rev-parse origin/main)" >> merge-preflight-summary.txt
@@ -43,8 +40,11 @@ jobs:
           echo "feature_only_commits=$(git rev-list --count origin/main..HEAD)" >> merge-preflight-summary.txt
           echo "main_only_commits=$(git rev-list --count HEAD..origin/main)" >> merge-preflight-summary.txt
 
+          set +e
           git merge --no-commit --no-ff origin/main
           merge_rc=$?
+          set -e
+
           if [ "$merge_rc" -eq 0 ]; then
             echo "merge_result=clean" >> merge-preflight-summary.txt
             git diff --cached --stat >> merge-preflight-summary.txt
@@ -52,24 +52,33 @@ jobs:
             exit 0
           fi
 
-          echo "merge_result=conflicted" >> merge-preflight-summary.txt
-          git status --short >> merge-preflight-summary.txt
           git diff --name-only --diff-filter=U > conflicted-paths.txt
-          while IFS= read -r path; do
-            [ -n "$path" ] || continue
-            safe_path="$(printf '%s' "$path" | tr '/ ' '__')"
-            {
-              echo "===== PATH: $path ====="
-              echo "----- BASE (stage 1) -----"
-              git show ":1:$path" 2>&1
-              echo "----- MAIN (stage 2) -----"
-              git show ":2:$path" 2>&1
-              echo "----- FEATURE (stage 3) -----"
-              git show ":3:$path" 2>&1
-            } > "conflict-$safe_path.txt"
-          done < conflicted-paths.txt
-          git merge --abort
-          exit 0
+          if [ -s conflicted-paths.txt ]; then
+            echo "merge_result=conflicted" >> merge-preflight-summary.txt
+            echo "merge_exit_code=$merge_rc" >> merge-preflight-summary.txt
+            git status --short >> merge-preflight-summary.txt
+            while IFS= read -r path; do
+              [ -n "$path" ] || continue
+              safe_path="$(printf '%s' "$path" | tr '/ ' '__')"
+              {
+                echo "===== PATH: $path ====="
+                echo "----- BASE (stage 1) -----"
+                git show ":1:$path" 2>&1
+                echo "----- MAIN (stage 2) -----"
+                git show ":2:$path" 2>&1
+                echo "----- FEATURE (stage 3) -----"
+                git show ":3:$path" 2>&1
+              } > "conflict-$safe_path.txt"
+            done < conflicted-paths.txt
+            git merge --abort
+            exit 0
+          fi
+
+          echo "merge_result=error" >> merge-preflight-summary.txt
+          echo "merge_exit_code=$merge_rc" >> merge-preflight-summary.txt
+          git status --short >> merge-preflight-summary.txt
+          git merge --abort || true
+          exit "$merge_rc"
 
       - name: Upload merge preflight evidence
         if: always()
@@ -88,7 +97,7 @@ jobs:
         run: |
           set -euo pipefail
           grep -q '^merge_result=clean$' merge-preflight-summary.txt || {
-            echo "::error::Three-way merge has conflicts; inspect uploaded stage 1/2/3 evidence before authoring resolutions."
+            echo "::error::Merge preflight did not produce a clean result; inspect the uploaded evidence."
             cat merge-preflight-summary.txt
             cat conflicted-paths.txt 2>/dev/null || true
             exit 1
