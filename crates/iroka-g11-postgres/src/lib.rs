@@ -6,7 +6,7 @@
 //! PostgreSQL client using a least-privilege SELECT-only role. Every operation
 //! uses a READ ONLY, REPEATABLE READ transaction. This crate issues no DDL/DML.
 
-use std::{str::FromStr, sync::Mutex};
+use std::sync::Mutex;
 
 use iroka_g11::{AuditChainReader, AuditHead, ChainReadError, VerifiedAuditHead, G0_G11_CHAIN_FORMAT_V1};
 use postgres::{Client, IsolationLevel};
@@ -30,13 +30,6 @@ impl PostgresAuditChainReader {
             return Err(ChainReadError::IntegrityFailure);
         }
         Ok(Self { client: Mutex::new(client), stream_id })
-    }
-
-    /// Convenience constructor. Config must already require verified TLS
-    /// (for example SslMode::Require) and identify a read-only database role.
-    pub fn connect(config: &postgres::Config, stream_id: impl Into<String>) -> Result<Self, ChainReadError> {
-        let client = config.connect(postgres::NoTls).map_err(|_| ChainReadError::Unavailable)?;
-        Self::new(client, stream_id)
     }
 
     fn lock_client(&self) -> Result<std::sync::MutexGuard<'_, Client>, ChainReadError> {
@@ -157,7 +150,7 @@ fn g11_hash(previous: &[u8; 32], event_id: &str, correlation_id: &str, subject: 
 mod tests {
     use super::*;
     use postgres::{Config, NoTls};
-    use std::{env, sync::atomic::{AtomicU64, Ordering}};
+    use std::{env, str::FromStr, sync::atomic::{AtomicU64, Ordering}};
     static NEXT: AtomicU64 = AtomicU64::new(1);
 
     fn fixture() -> Option<(Client, Client, String)> {
