@@ -20,9 +20,8 @@ use std::collections::BTreeSet;
 #[rustfmt::skip]
 mod registry;
 pub use registry::{
-    G01ReviewerProofAuthority, KernelG01ReviewerProofAuthority,
-    durable_activation_operation_id, RegistryDesignatedReviewerAuthority, ReviewerDesignation,
-    SqliteG05AuthorityRegistry,
+    durable_activation_operation_id, G01ReviewerProofAuthority, KernelG01ReviewerProofAuthority,
+    RegistryDesignatedReviewerAuthority, ReviewerDesignation, SqliteG05AuthorityRegistry,
 };
 
 #[rustfmt::skip]
@@ -30,13 +29,13 @@ mod authority;
 
 #[rustfmt::skip]
 mod kernel_adapters;
-pub use kernel_adapters::{
-    compose_trusted_governance_adapter, KernelG01ReviewerProofAdapter,
-    KernelG02AuthorizationAdapter, ReviewerDesignationKeyResolver,
-};
 pub use authority::{
     DesignatedReviewerAuthority, EpisodicConsentAuthority, G02AuthorizationAuthority,
     G11MemoryAuditAuthority, KernelG11MemoryAuditAdapter, TrustedGovernanceAdapter,
+};
+pub use kernel_adapters::{
+    compose_trusted_governance_adapter, KernelG01ReviewerProofAdapter,
+    KernelG02AuthorizationAdapter, ReviewerDesignationKeyResolver,
 };
 
 pub const CONTRACT_ID: &str = "IROKA-G05-MEM-001";

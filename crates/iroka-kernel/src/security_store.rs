@@ -1023,18 +1023,26 @@ impl SqliteSecurityStore {
             return Err(SecurityStoreError::InvalidVersion);
         }
         let now_i = i64::try_from(now).map_err(|_| SecurityStoreError::InvalidVersion)?;
-        let connection = self.connection.lock().map_err(|_| SecurityStoreError::Unavailable)?;
-        let mut statement = connection.prepare(
-            "SELECT delegation_id FROM organization_delegations
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        let mut statement = connection
+            .prepare(
+                "SELECT delegation_id FROM organization_delegations
              WHERE tenant_id=?1 AND organization_id=?2 AND delegate=?3
                AND active=1 AND valid_until>?4
-             ORDER BY version DESC, delegation_id ASC"
-        ).map_err(|_| SecurityStoreError::Unavailable)?;
-        let rows = statement.query_map(
-            params![tenant_id, organization_id, delegate, now_i],
-            |row| row.get::<_, String>(0)
-        ).map_err(|_| SecurityStoreError::Unavailable)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(|_| SecurityStoreError::Unavailable)
+             ORDER BY version DESC, delegation_id ASC",
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        let rows = statement
+            .query_map(
+                params![tenant_id, organization_id, delegate, now_i],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|_| SecurityStoreError::Unavailable)
     }
 
     #[rustfmt::skip]
@@ -1063,7 +1071,12 @@ impl SqliteSecurityStore {
         now: u64,
     ) -> Result<(), SecurityStoreError> {
         self.consume_reviewer_proof_for_operation(
-            issuer, credential_id, proof_id, digest, "legacy", now,
+            issuer,
+            credential_id,
+            proof_id,
+            digest,
+            "legacy",
+            now,
         )
     }
 
@@ -1712,14 +1725,16 @@ mod tests {
     #[test]
     fn legacy_reviewer_proof_consumption_schema_is_upgraded_without_losing_rows() {
         let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch(
-            "CREATE TABLE reviewer_proof_consumptions(
+        connection
+            .execute_batch(
+                "CREATE TABLE reviewer_proof_consumptions(
                issuer TEXT NOT NULL, credential_id TEXT NOT NULL, proof_id TEXT NOT NULL,
                digest BLOB NOT NULL, consumed_at INTEGER NOT NULL,
                PRIMARY KEY(issuer,credential_id,proof_id));
              INSERT INTO reviewer_proof_consumptions VALUES
-               ('issuer:legacy','credential:legacy','proof:legacy',zeroblob(32),100);"
-        ).unwrap();
+               ('issuer:legacy','credential:legacy','proof:legacy',zeroblob(32),100);",
+            )
+            .unwrap();
         let store = SqliteSecurityStore::from_connection(connection).unwrap();
         let connection = store.connection.lock().unwrap();
         let legacy: (String, Vec<u8>) = connection.query_row(
@@ -1728,8 +1743,6 @@ mod tests {
             [], |row| Ok((row.get(0)?,row.get(1)?)),
         ).unwrap();
         assert_eq!(legacy.0, "legacy");
-        assert_eq!(legacy.1, vec![0u8;32]);
+        assert_eq!(legacy.1, vec![0u8; 32]);
     }
-
-
 }

@@ -114,11 +114,22 @@ impl SecurityStore for SqliteSecurityStore {
     }
 
     fn consume_reviewer_proof_for_operation(
-        &self, issuer: &str, credential_id: &str, proof_id: &str,
-        digest: &[u8], operation_id: &str, now: u64,
+        &self,
+        issuer: &str,
+        credential_id: &str,
+        proof_id: &str,
+        digest: &[u8],
+        operation_id: &str,
+        now: u64,
     ) -> Result<(), SecurityStoreError> {
         SqliteSecurityStore::consume_reviewer_proof_for_operation(
-            self, issuer, credential_id, proof_id, digest, operation_id, now,
+            self,
+            issuer,
+            credential_id,
+            proof_id,
+            digest,
+            operation_id,
+            now,
         )
     }
 

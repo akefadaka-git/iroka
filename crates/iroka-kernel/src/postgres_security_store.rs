@@ -618,20 +618,28 @@ impl SecurityStore for PostgresSecurityStore {
         operation_id: &str,
         now: u64,
     ) -> Result<(), SecurityStoreError> {
-        if issuer.trim().is_empty() || credential_id.trim().is_empty()
-            || proof_id.trim().is_empty() || operation_id.trim().is_empty()
-            || operation_id.len() > 128 || digest.len() != 32 {
+        if issuer.trim().is_empty()
+            || credential_id.trim().is_empty()
+            || proof_id.trim().is_empty()
+            || operation_id.trim().is_empty()
+            || operation_id.len() > 128
+            || digest.len() != 32
+        {
             return Err(SecurityStoreError::InvalidVersion);
         }
         let now = as_i64(now)?;
         let mut client = self.lock_client()?;
-        let mut tx = client.transaction().map_err(|_| SecurityStoreError::Unavailable)?;
+        let mut tx = client
+            .transaction()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         lock_writes(&mut tx).map_err(|_| SecurityStoreError::Unavailable)?;
-        let existing = tx.query_opt(
-            "SELECT digest, operation_id FROM reviewer_proof_consumptions
+        let existing = tx
+            .query_opt(
+                "SELECT digest, operation_id FROM reviewer_proof_consumptions
              WHERE issuer = $1 AND credential_id = $2 AND proof_id = $3 FOR UPDATE",
-            &[&issuer, &credential_id, &proof_id],
-        ).map_err(|_| SecurityStoreError::Unavailable)?;
+                &[&issuer, &credential_id, &proof_id],
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?;
         if let Some(row) = existing {
             let stored_digest: Vec<u8> = row.get(0);
             let stored_operation: String = row.get(1);
@@ -646,8 +654,16 @@ impl SecurityStore for PostgresSecurityStore {
             "INSERT INTO reviewer_proof_consumptions
              (issuer, credential_id, proof_id, digest, consumed_at, operation_id)
              VALUES($1, $2, $3, $4, $5, $6)",
-            &[&issuer, &credential_id, &proof_id, &digest, &now, &operation_id],
-        ).map_err(|error| {
+            &[
+                &issuer,
+                &credential_id,
+                &proof_id,
+                &digest,
+                &now,
+                &operation_id,
+            ],
+        )
+        .map_err(|error| {
             if error.code() == Some(&postgres::error::SqlState::UNIQUE_VIOLATION) {
                 SecurityStoreError::ConflictingVersion
             } else {

@@ -14,15 +14,17 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use sha2::{Digest, Sha256};
 
-use iroka_kernel::{MemoryLifecycleAuditSink, MemoryLifecycleEvent, SignedReviewerProof, VerifiedPrincipal};
+use iroka_kernel::{
+    MemoryLifecycleAuditSink, MemoryLifecycleEvent, SignedReviewerProof, VerifiedPrincipal,
+};
 
 use crate::{
     host_key_authority::SystemdCredentialKeyAuthority,
     memory_boundary::{
         BoundaryError, EncryptedMemoryRepository, G02MemoryAuthorization,
-        G05DesignatedReviewerAuthority, G05EpisodicConsentAuthority,
-        MemoryAssociatedData, MemoryContentCipher, MemoryLifecycleState, MemoryRecordMetadata,
-        Operation, ResolvedTenantContext, TenantAuthority,
+        G05DesignatedReviewerAuthority, G05EpisodicConsentAuthority, MemoryAssociatedData,
+        MemoryContentCipher, MemoryLifecycleState, MemoryRecordMetadata, Operation,
+        ResolvedTenantContext, TenantAuthority,
     },
     memory_crypto::{Aes256GcmSivMemoryCipher, EnvelopeKeyLifecycle},
     memory_workers::{drain_derivative_deletion_outbox, drain_g11_audit_outbox},
@@ -99,10 +101,7 @@ where
             credential_names,
             revocation_db_path,
         )?;
-        let repository = SqliteEncryptedMemoryRepository::open(
-            content_db_path,
-            tombstone_db_path,
-        )?;
+        let repository = SqliteEncryptedMemoryRepository::open(content_db_path, tombstone_db_path)?;
         // Reconcile persistent tombstones before any read path can be called.
         repository.recover_and_reconcile()?;
 
@@ -180,10 +179,11 @@ where
             || metadata.purpose != request.purpose
             || metadata.classification != request.classification
             || metadata.record_version != 1
-            || metadata.lifecycle_state != match metadata.memory_class {
-                MemoryClass::Durable => MemoryLifecycleState::PendingReview,
-                MemoryClass::Working | MemoryClass::Episodic => MemoryLifecycleState::Active,
-            }
+            || metadata.lifecycle_state
+                != match metadata.memory_class {
+                    MemoryClass::Durable => MemoryLifecycleState::PendingReview,
+                    MemoryClass::Working | MemoryClass::Episodic => MemoryLifecycleState::Active,
+                }
             || metadata.expires_at.is_some_and(|expires| now >= expires)
             || (metadata.memory_class != MemoryClass::Durable && metadata.expires_at.is_none())
             || (metadata.memory_class == MemoryClass::Working
@@ -196,7 +196,9 @@ where
 
         self.authorize_and_resolve(principal, request, now)?;
         if metadata.memory_class == MemoryClass::Episodic {
-            let consent = metadata.episodic_consent_ref.as_deref()
+            let consent = metadata
+                .episodic_consent_ref
+                .as_deref()
                 .ok_or(BoundaryError::ConsentRequired)?;
             self.episodic_consent.verify_active_opt_in(
                 &crate::memory_boundary::EpisodicConsentRef(consent.to_owned()),
@@ -214,7 +216,11 @@ where
         let payload = self.cipher.seal(plaintext, &associated_data(metadata))?;
         let purpose = purpose_key(metadata.purpose);
         let event = MemoryLifecycleEvent::new(
-            memory_created_event_id(&metadata.tenant_ref, &metadata.memory_id, metadata.record_version),
+            memory_created_event_id(
+                &metadata.tenant_ref,
+                &metadata.memory_id,
+                metadata.record_version,
+            ),
             "memory.created",
             metadata.memory_id.clone(),
             metadata.tenant_ref.clone(),
@@ -225,7 +231,8 @@ where
             request.correlation_ref.clone(),
             now,
         );
-        self.repository.insert_with_audit_outbox(metadata, &payload, &event)
+        self.repository
+            .insert_with_audit_outbox(metadata, &payload, &event)
     }
 
     /// Read metadata only after tenant resolution and G02 authorization.
@@ -239,12 +246,14 @@ where
             return Err(BoundaryError::UnsupportedOperation);
         }
         self.authorize_and_resolve(principal, request, now)?;
-        let memory_id = request.memory_id.as_deref().ok_or(BoundaryError::InvalidRequest)?;
-        let metadata = self.repository.read_metadata(
-            &request.tenant_ref,
-            &request.subject_ref,
-            memory_id,
-        )?.ok_or(BoundaryError::RecordNotFound)?;
+        let memory_id = request
+            .memory_id
+            .as_deref()
+            .ok_or(BoundaryError::InvalidRequest)?;
+        let metadata = self
+            .repository
+            .read_metadata(&request.tenant_ref, &request.subject_ref, memory_id)?
+            .ok_or(BoundaryError::RecordNotFound)?;
         validate_metadata_scope(&metadata, request)?;
         Ok(metadata)
     }
@@ -256,18 +265,26 @@ where
         &self,
         principal: &VerifiedPrincipal,
         request: &crate::memory_boundary::AuthorizationRequest,
-    ) -> Result<(MemoryRecordMetadata, crate::memory_boundary::EncryptedPayload), BoundaryError> {
+    ) -> Result<
+        (
+            MemoryRecordMetadata,
+            crate::memory_boundary::EncryptedPayload,
+        ),
+        BoundaryError,
+    > {
         let now = self.clock.unix_seconds()?;
         if request.operation != Operation::Retrieve {
             return Err(BoundaryError::UnsupportedOperation);
         }
         self.authorize_and_resolve(principal, request, now)?;
-        let memory_id = request.memory_id.as_deref().ok_or(BoundaryError::InvalidRequest)?;
-        let metadata = self.repository.read_metadata(
-            &request.tenant_ref,
-            &request.subject_ref,
-            memory_id,
-        )?.ok_or(BoundaryError::RecordNotFound)?;
+        let memory_id = request
+            .memory_id
+            .as_deref()
+            .ok_or(BoundaryError::InvalidRequest)?;
+        let metadata = self
+            .repository
+            .read_metadata(&request.tenant_ref, &request.subject_ref, memory_id)?
+            .ok_or(BoundaryError::RecordNotFound)?;
         validate_metadata_scope(&metadata, request)?;
         if metadata.lifecycle_state != MemoryLifecycleState::Active
             || metadata.expires_at.is_some_and(|expires| now >= expires)
@@ -275,7 +292,9 @@ where
             return Err(BoundaryError::RecordNotFound);
         }
         if metadata.memory_class == crate::memory_boundary::MemoryClass::Episodic {
-            let consent = metadata.episodic_consent_ref.as_deref()
+            let consent = metadata
+                .episodic_consent_ref
+                .as_deref()
                 .ok_or(BoundaryError::ConsentRequired)?;
             self.episodic_consent.verify_active_opt_in(
                 &crate::memory_boundary::EpisodicConsentRef(consent.to_owned()),
@@ -304,11 +323,7 @@ where
         request: &crate::memory_boundary::AuthorizationRequest,
     ) -> Result<iroka_g05_memory::MemoryRecord, BoundaryError> {
         let (metadata, payload) = self.read_payload_authorized(principal, request)?;
-        crate::canonical_g05_record::open_canonical_record(
-            &self.cipher,
-            &metadata,
-            &payload,
-        )
+        crate::canonical_g05_record::open_canonical_record(&self.cipher, &metadata, &payload)
     }
 
     /// Authorized plaintext retrieval. Callers must not log, cache, audit, or
@@ -344,7 +359,9 @@ where
             return Err(BoundaryError::TenantScopeMismatch);
         }
         let tenant = self.tenant_authority.resolve(
-            reviewer, Some(&request.tenant_ref), &request.application_ref,
+            reviewer,
+            Some(&request.tenant_ref),
+            &request.application_ref,
         )?;
         if tenant.tenant_ref() != request.tenant_ref
             || tenant.application_ref() != request.application_ref
@@ -353,7 +370,11 @@ where
         }
         self.g02.authorize(reviewer, &tenant, request, now)?;
         self.g02.authorize_organization_scope(
-            reviewer, &tenant, &request.subject_ref, request, now,
+            reviewer,
+            &tenant,
+            &request.subject_ref,
+            request,
+            now,
         )?;
         if receipt.tenant_ref != tenant.tenant_ref()
             || receipt.reviewer_ref != reviewer.subject()
@@ -390,20 +411,27 @@ where
             proof_ref: signed.payload.proof_id.clone(),
         };
         let receipt_digest = durable_activation_receipt_digest(receipt)?;
-        let memory_id = request.memory_id.as_deref().ok_or(BoundaryError::InvalidRequest)?;
+        let memory_id = request
+            .memory_id
+            .as_deref()
+            .ok_or(BoundaryError::InvalidRequest)?;
 
         // If the atomic repository transaction already committed before a
         // process interruption, the exact receipt is sufficient to recover
         // success after fresh G02 authorization; no authority is re-consumed.
         if self.repository.durable_activation_committed(
-            &receipt_digest, &request.tenant_ref, &request.subject_ref, memory_id,
+            &receipt_digest,
+            &request.tenant_ref,
+            &request.subject_ref,
+            memory_id,
         )? {
             return Ok(());
         }
 
-        let metadata = self.repository.read_metadata(
-            &request.tenant_ref, &request.subject_ref, memory_id,
-        )?.ok_or(BoundaryError::RecordNotFound)?;
+        let metadata = self
+            .repository
+            .read_metadata(&request.tenant_ref, &request.subject_ref, memory_id)?
+            .ok_or(BoundaryError::RecordNotFound)?;
         validate_metadata_scope(&metadata, request)?;
         if metadata.memory_class != crate::memory_boundary::MemoryClass::Durable
             || metadata.lifecycle_state != MemoryLifecycleState::PendingReview
@@ -413,12 +441,13 @@ where
             return Err(BoundaryError::IntegrityFailure);
         }
         let payload = self.repository.read_payload(
-            &metadata.tenant_ref, &metadata.subject_ref, &metadata.memory_id,
+            &metadata.tenant_ref,
+            &metadata.subject_ref,
+            &metadata.memory_id,
             metadata.record_version,
         )?;
-        let record = crate::canonical_g05_record::open_canonical_record(
-            &self.cipher, &metadata, &payload,
-        )?;
+        let record =
+            crate::canonical_g05_record::open_canonical_record(&self.cipher, &metadata, &payload)?;
         if record.candidate.memory_class != iroka_g05_memory::MemoryClass::Durable
             || record.lifecycle_state != iroka_g05_memory::LifecycleState::PendingReview
             || record.candidate.record_version != receipt.record_version
@@ -432,22 +461,32 @@ where
         // This is the same trusted, domain-separated operation ID used inside
         // G01 and G05. It is never accepted from the caller.
         let operation_id = iroka_g05_memory::durable_activation_operation_id(
-            &canonical_receipt, &record, &signed.payload.proof_id,
-            &signed.payload.designation_id, signed.payload.designation_version,
+            &canonical_receipt,
+            &record,
+            &signed.payload.proof_id,
+            &signed.payload.designation_id,
+            signed.payload.designation_version,
         );
         let event_id = format!("g05:durable-activated:{operation_id}");
         self.repository.begin_durable_activation(
-            &operation_id, &receipt_digest, &metadata, &event_id,
+            &operation_id,
+            &receipt_digest,
+            &metadata,
+            &event_id,
         )?;
 
         // If a crash happened after G01 consumption, its operation-bound retry
         // revalidates the signed proof and returns a fresh opaque verification
         // token. G05 independently resumes its exact receipt/operation consume.
-        self.reviewers.verify_and_consume(receipt, reviewer, &tenant, &record, now)?;
+        self.reviewers
+            .verify_and_consume(receipt, reviewer, &tenant, &record, now)?;
 
         let mut activated = record;
-        activated.candidate.record_version = activated.candidate.record_version
-            .checked_add(1).ok_or(BoundaryError::VersionConflict)?;
+        activated.candidate.record_version = activated
+            .candidate
+            .record_version
+            .checked_add(1)
+            .ok_or(BoundaryError::VersionConflict)?;
         activated.lifecycle_state = iroka_g05_memory::LifecycleState::Active;
         activated.approval_ref = Some(receipt.approval_ref.clone());
         activated.approved_by_ref = Some(reviewer.subject().to_owned());
@@ -459,17 +498,29 @@ where
         activated_metadata.record_version = activated.candidate.record_version;
         activated_metadata.approval_ref = Some(receipt.approval_ref.clone());
         let activated_payload = crate::canonical_g05_record::seal_canonical_record(
-            &self.cipher, &activated_metadata, &activated,
+            &self.cipher,
+            &activated_metadata,
+            &activated,
         )?;
         let event = MemoryLifecycleEvent::new(
-            event_id, "memory.durable.activated", activated.candidate.memory_id.clone(),
-            activated.candidate.tenant_ref.clone(), reviewer.subject().to_owned(),
-            purpose_key(request.purpose), activated.candidate.record_version,
-            "accepted", request.correlation_ref.clone(), now,
+            event_id,
+            "memory.durable.activated",
+            activated.candidate.memory_id.clone(),
+            activated.candidate.tenant_ref.clone(),
+            reviewer.subject().to_owned(),
+            purpose_key(request.purpose),
+            activated.candidate.record_version,
+            "accepted",
+            request.correlation_ref.clone(),
+            now,
         );
         self.repository.commit_durable_activation(
-            &operation_id, &receipt_digest, &activated_metadata, &activated_payload,
-            receipt.record_version, &event,
+            &operation_id,
+            &receipt_digest,
+            &activated_metadata,
+            &activated_payload,
+            receipt.record_version,
+            &event,
         )
     }
 
@@ -512,21 +563,41 @@ where
 
 fn canonical_purpose(value: crate::memory_boundary::Purpose) -> iroka_g05_memory::Purpose {
     match value {
-        crate::memory_boundary::Purpose::TaskContinuity => iroka_g05_memory::Purpose::TaskContinuity,
-        crate::memory_boundary::Purpose::UserPreference => iroka_g05_memory::Purpose::UserPreference,
-        crate::memory_boundary::Purpose::ProjectContext => iroka_g05_memory::Purpose::ProjectContext,
-        crate::memory_boundary::Purpose::OrganizationalContext => iroka_g05_memory::Purpose::OrganizationalContext,
-        crate::memory_boundary::Purpose::OperationalHistory => iroka_g05_memory::Purpose::OperationalHistory,
-        crate::memory_boundary::Purpose::AuthorizedSystemAssurance => iroka_g05_memory::Purpose::AuthorizedSystemAssurance,
+        crate::memory_boundary::Purpose::TaskContinuity => {
+            iroka_g05_memory::Purpose::TaskContinuity
+        }
+        crate::memory_boundary::Purpose::UserPreference => {
+            iroka_g05_memory::Purpose::UserPreference
+        }
+        crate::memory_boundary::Purpose::ProjectContext => {
+            iroka_g05_memory::Purpose::ProjectContext
+        }
+        crate::memory_boundary::Purpose::OrganizationalContext => {
+            iroka_g05_memory::Purpose::OrganizationalContext
+        }
+        crate::memory_boundary::Purpose::OperationalHistory => {
+            iroka_g05_memory::Purpose::OperationalHistory
+        }
+        crate::memory_boundary::Purpose::AuthorizedSystemAssurance => {
+            iroka_g05_memory::Purpose::AuthorizedSystemAssurance
+        }
     }
 }
 
-fn canonical_classification(value: crate::memory_boundary::Classification) -> iroka_g05_memory::Classification {
+fn canonical_classification(
+    value: crate::memory_boundary::Classification,
+) -> iroka_g05_memory::Classification {
     match value {
         crate::memory_boundary::Classification::Public => iroka_g05_memory::Classification::Public,
-        crate::memory_boundary::Classification::Internal => iroka_g05_memory::Classification::Internal,
-        crate::memory_boundary::Classification::Confidential => iroka_g05_memory::Classification::Confidential,
-        crate::memory_boundary::Classification::Restricted => iroka_g05_memory::Classification::Restricted,
+        crate::memory_boundary::Classification::Internal => {
+            iroka_g05_memory::Classification::Internal
+        }
+        crate::memory_boundary::Classification::Confidential => {
+            iroka_g05_memory::Classification::Confidential
+        }
+        crate::memory_boundary::Classification::Restricted => {
+            iroka_g05_memory::Classification::Restricted
+        }
     }
 }
 
@@ -592,7 +663,8 @@ fn durable_activation_receipt_digest(
         &receipt.policy_version,
         receipt.issued_at,
         receipt.expires_at,
-    )).map_err(|_| BoundaryError::IntegrityFailure)?;
+    ))
+    .map_err(|_| BoundaryError::IntegrityFailure)?;
 
     let mut digest = Sha256::new();
     digest.update(b"IROKA:G05:DURABLE_ACTIVATION:RECEIPT_DIGEST:V1\0");
@@ -656,41 +728,56 @@ mod durable_receipt_digest_tests {
         let mut changed_proof = original.clone();
         let last = changed_proof.proof.len() - 2;
         changed_proof.proof[last] ^= 1;
-        assert_ne!(digest, durable_activation_receipt_digest(&changed_proof).unwrap());
+        assert_ne!(
+            digest,
+            durable_activation_receipt_digest(&changed_proof).unwrap()
+        );
 
         let mut changed_version = original.clone();
         changed_version.record_version += 1;
-        assert_ne!(digest, durable_activation_receipt_digest(&changed_version).unwrap());
+        assert_ne!(
+            digest,
+            durable_activation_receipt_digest(&changed_version).unwrap()
+        );
 
         let mut changed_purpose = original.clone();
         changed_purpose.purpose = Purpose::ProjectContext;
-        assert_ne!(digest, durable_activation_receipt_digest(&changed_purpose).unwrap());
+        assert_ne!(
+            digest,
+            durable_activation_receipt_digest(&changed_purpose).unwrap()
+        );
 
         let mut changed_designation = original.clone();
         changed_designation.designation_version += 1;
-        assert_ne!(digest, durable_activation_receipt_digest(&changed_designation).unwrap());
+        assert_ne!(
+            digest,
+            durable_activation_receipt_digest(&changed_designation).unwrap()
+        );
     }
 }
-
 
 #[cfg(all(test, feature = "test-support"))]
 mod production_runtime_orchestration_tests {
     use super::*;
-    use ed25519_dalek::Signer;
+    use crate::host_key_authority::SystemdCredentialKeyAuthority;
     use crate::memory_boundary::{
         AuthorizationRequest, BoundaryError, Classification, DurableApprovalReceipt,
-        EncryptedMemoryRepository, G02MemoryAuthorization, G05DesignatedReviewerAuthority,
-        G05EpisodicConsentAuthority, EpisodicConsentRef, MemoryClass, MemoryLifecycleState,
-        MemoryRecordMetadata, Operation, Purpose, ResolvedTenantContext, TenantAuthority,
+        EncryptedMemoryRepository, EpisodicConsentRef, G02MemoryAuthorization,
+        G05DesignatedReviewerAuthority, G05EpisodicConsentAuthority, MemoryClass,
+        MemoryLifecycleState, MemoryRecordMetadata, Operation, Purpose, ResolvedTenantContext,
+        TenantAuthority,
     };
-    use crate::host_key_authority::SystemdCredentialKeyAuthority;
+    use ed25519_dalek::Signer;
     use iroka_kernel::{
-        MemoryAuditError, MemoryLifecycleAuditSink, MemoryLifecycleEvent,
-        ReviewerProofPayload, SignedReviewerProof, VerifiedPrincipal,
+        MemoryAuditError, MemoryLifecycleAuditSink, MemoryLifecycleEvent, ReviewerProofPayload,
+        SignedReviewerProof, VerifiedPrincipal,
     };
     use std::{
         collections::BTreeMap,
-        sync::{atomic::{AtomicUsize, Ordering}, Mutex},
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Mutex,
+        },
     };
 
     const TENANT: &str = "tenant:orchestration";
@@ -702,16 +789,24 @@ mod production_runtime_orchestration_tests {
 
     struct TestTenantContext;
     impl ResolvedTenantContext for TestTenantContext {
-        fn tenant_ref(&self) -> &str { TENANT }
-        fn application_ref(&self) -> &str { APPLICATION }
-        fn organization_ref(&self) -> Option<&str> { Some(ORGANIZATION) }
+        fn tenant_ref(&self) -> &str {
+            TENANT
+        }
+        fn application_ref(&self) -> &str {
+            APPLICATION
+        }
+        fn organization_ref(&self) -> Option<&str> {
+            Some(ORGANIZATION)
+        }
     }
 
     struct TestTenantAuthority;
     impl TenantAuthority for TestTenantAuthority {
         type Context = TestTenantContext;
         fn resolve(
-            &self, _principal: &VerifiedPrincipal, tenant_selector: Option<&str>,
+            &self,
+            _principal: &VerifiedPrincipal,
+            tenant_selector: Option<&str>,
             application_ref: &str,
         ) -> Result<Self::Context, BoundaryError> {
             if tenant_selector != Some(TENANT) || application_ref != APPLICATION {
@@ -728,19 +823,31 @@ mod production_runtime_orchestration_tests {
     }
     impl G02MemoryAuthorization for TestG02 {
         fn authorize(
-            &self, principal: &VerifiedPrincipal, tenant: &dyn ResolvedTenantContext,
-            request: &AuthorizationRequest, _now: u64,
+            &self,
+            principal: &VerifiedPrincipal,
+            tenant: &dyn ResolvedTenantContext,
+            request: &AuthorizationRequest,
+            _now: u64,
         ) -> Result<(), BoundaryError> {
-            if principal.subject() != REVIEWER || tenant.tenant_ref() != TENANT
-                || !matches!(request.operation, Operation::ActivateDurable | Operation::Retrieve) {
+            if principal.subject() != REVIEWER
+                || tenant.tenant_ref() != TENANT
+                || !matches!(
+                    request.operation,
+                    Operation::ActivateDurable | Operation::Retrieve
+                )
+            {
                 return Err(BoundaryError::AuthorizationDenied);
             }
             self.authorizations.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
         fn authorize_organization_scope(
-            &self, principal: &VerifiedPrincipal, _tenant: &dyn ResolvedTenantContext,
-            organization_ref: &str, _request: &AuthorizationRequest, _now: u64,
+            &self,
+            principal: &VerifiedPrincipal,
+            _tenant: &dyn ResolvedTenantContext,
+            organization_ref: &str,
+            _request: &AuthorizationRequest,
+            _now: u64,
         ) -> Result<(), BoundaryError> {
             if principal.subject() != REVIEWER || organization_ref != ORGANIZATION {
                 return Err(BoundaryError::ReviewerNotAuthorized);
@@ -753,25 +860,47 @@ mod production_runtime_orchestration_tests {
     struct TestConsent;
     impl G05EpisodicConsentAuthority for TestConsent {
         fn verify_active_opt_in(
-            &self, _consent: &EpisodicConsentRef, _tenant_ref: &str,
-            _subject_ref: &str, _purpose: Purpose, _now: u64,
-        ) -> Result<(), BoundaryError> { Err(BoundaryError::ConsentRequired) }
+            &self,
+            _consent: &EpisodicConsentRef,
+            _tenant_ref: &str,
+            _subject_ref: &str,
+            _purpose: Purpose,
+            _now: u64,
+        ) -> Result<(), BoundaryError> {
+            Err(BoundaryError::ConsentRequired)
+        }
         fn grant_opt_in(
-            &self, _principal: &VerifiedPrincipal, _tenant: &dyn ResolvedTenantContext,
-            _purpose: Purpose, _expires_at: u64, _now: u64,
-        ) -> Result<EpisodicConsentRef, BoundaryError> { Err(BoundaryError::UnsupportedOperation) }
+            &self,
+            _principal: &VerifiedPrincipal,
+            _tenant: &dyn ResolvedTenantContext,
+            _purpose: Purpose,
+            _expires_at: u64,
+            _now: u64,
+        ) -> Result<EpisodicConsentRef, BoundaryError> {
+            Err(BoundaryError::UnsupportedOperation)
+        }
         fn withdraw_opt_in(
-            &self, _principal: &VerifiedPrincipal, _tenant: &dyn ResolvedTenantContext,
-            _consent: &EpisodicConsentRef, _now: u64,
-        ) -> Result<(), BoundaryError> { Err(BoundaryError::UnsupportedOperation) }
+            &self,
+            _principal: &VerifiedPrincipal,
+            _tenant: &dyn ResolvedTenantContext,
+            _consent: &EpisodicConsentRef,
+            _now: u64,
+        ) -> Result<(), BoundaryError> {
+            Err(BoundaryError::UnsupportedOperation)
+        }
     }
 
     #[derive(Default)]
-    struct TestReviewerAuthority { consumes: AtomicUsize }
+    struct TestReviewerAuthority {
+        consumes: AtomicUsize,
+    }
     impl G05DesignatedReviewerAuthority for TestReviewerAuthority {
         fn verify_and_consume(
-            &self, receipt: &DurableApprovalReceipt, reviewer: &VerifiedPrincipal,
-            tenant: &dyn ResolvedTenantContext, record: &iroka_g05_memory::MemoryRecord,
+            &self,
+            receipt: &DurableApprovalReceipt,
+            reviewer: &VerifiedPrincipal,
+            tenant: &dyn ResolvedTenantContext,
+            record: &iroka_g05_memory::MemoryRecord,
             now: u64,
         ) -> Result<(), BoundaryError> {
             if receipt.expires_at <= now {
@@ -779,12 +908,15 @@ mod production_runtime_orchestration_tests {
             }
             let signed: SignedReviewerProof = serde_json::from_slice(&receipt.proof)
                 .map_err(|_| BoundaryError::ReviewerNotAuthorized)?;
-            if reviewer.subject() != REVIEWER || tenant.tenant_ref() != TENANT
-                || receipt.reviewer_ref != REVIEWER || receipt.memory_id != MEMORY
+            if reviewer.subject() != REVIEWER
+                || tenant.tenant_ref() != TENANT
+                || receipt.reviewer_ref != REVIEWER
+                || receipt.memory_id != MEMORY
                 || record.candidate.memory_id != MEMORY
                 || record.candidate.record_version != receipt.record_version
                 || record.lifecycle_state != iroka_g05_memory::LifecycleState::PendingReview
-                || signed.payload.proof_id != "proof:orchestration" {
+                || signed.payload.proof_id != "proof:orchestration"
+            {
                 return Err(BoundaryError::ReviewerNotAuthorized);
             }
             self.consumes.fetch_add(1, Ordering::SeqCst);
@@ -798,11 +930,17 @@ mod production_runtime_orchestration_tests {
         fail: std::sync::atomic::AtomicBool,
     }
     impl MemoryLifecycleAuditSink for TestAuditSink {
-        fn append_memory_event(&self, event: &MemoryLifecycleEvent) -> Result<(), MemoryAuditError> {
+        fn append_memory_event(
+            &self,
+            event: &MemoryLifecycleEvent,
+        ) -> Result<(), MemoryAuditError> {
             if self.fail.load(Ordering::SeqCst) {
                 return Err(MemoryAuditError::Unavailable);
             }
-            self.events.lock().map_err(|_| MemoryAuditError::Unavailable)?.push(event.clone());
+            self.events
+                .lock()
+                .map_err(|_| MemoryAuditError::Unavailable)?
+                .push(event.clone());
             Ok(())
         }
     }
@@ -810,18 +948,29 @@ mod production_runtime_orchestration_tests {
     struct TestDerivativeDeletion;
     impl crate::memory_boundary::MemoryDerivativeDeletionAuthority for TestDerivativeDeletion {
         fn delete_derivative(
-            &self, _target: &str, _artifact_ref: &str, _idempotency_key: &str,
-        ) -> Result<(), BoundaryError> { Ok(()) }
+            &self,
+            _target: &str,
+            _artifact_ref: &str,
+            _idempotency_key: &str,
+        ) -> Result<(), BoundaryError> {
+            Ok(())
+        }
     }
 
     type TestRuntime = ProductionG05Runtime<
-        TestTenantAuthority, TestG02, TestConsent, TestReviewerAuthority,
-        TestAuditSink, TestDerivativeDeletion,
+        TestTenantAuthority,
+        TestG02,
+        TestConsent,
+        TestReviewerAuthority,
+        TestAuditSink,
+        TestDerivativeDeletion,
     >;
 
     struct TestClock(u64);
     impl crate::canonical_g05_adapters::TrustedG05Clock for TestClock {
-        fn unix_seconds(&self) -> Result<u64, BoundaryError> { Ok(self.0) }
+        fn unix_seconds(&self) -> Result<u64, BoundaryError> {
+            Ok(self.0)
+        }
     }
 
     fn runtime_at(now: u64) -> TestRuntime {
@@ -840,13 +989,17 @@ mod production_runtime_orchestration_tests {
         }
     }
 
-    fn runtime() -> TestRuntime { runtime_at(NOW) }
+    fn runtime() -> TestRuntime {
+        runtime_at(NOW)
+    }
 
     #[test]
     fn expired_record_read_uses_runtime_clock() {
         let runtime = runtime_at(NOW);
         let principal = VerifiedPrincipal::test_support_from_verified_credential(
-            REVIEWER, "issuer:orchestration", "credential:reviewer",
+            REVIEWER,
+            "issuer:orchestration",
+            "credential:reviewer",
         );
         let metadata = MemoryRecordMetadata {
             memory_id: MEMORY.into(),
@@ -865,15 +1018,26 @@ mod production_runtime_orchestration_tests {
             approval_ref: None,
             episodic_consent_ref: None,
         };
-        let payload = runtime.cipher.seal(
-            b"expired working memory",
-            &associated_data(&metadata),
-        ).unwrap();
+        let payload = runtime
+            .cipher
+            .seal(b"expired working memory", &associated_data(&metadata))
+            .unwrap();
         let event = MemoryLifecycleEvent::new(
-            "g05:expired-record-created", "memory.created", MEMORY, TENANT,
-            REVIEWER, "TASK_CONTINUITY", 1, "accepted", "trace:expired-record", NOW - 10,
+            "g05:expired-record-created",
+            "memory.created",
+            MEMORY,
+            TENANT,
+            REVIEWER,
+            "TASK_CONTINUITY",
+            1,
+            "accepted",
+            "trace:expired-record",
+            NOW - 10,
         );
-        runtime.repository.insert_with_audit_outbox(&metadata, &payload, &event).unwrap();
+        runtime
+            .repository
+            .insert_with_audit_outbox(&metadata, &payload, &event)
+            .unwrap();
         let request = AuthorizationRequest {
             operation: Operation::Retrieve,
             subject_ref: REVIEWER.into(),
@@ -905,15 +1069,22 @@ mod production_runtime_orchestration_tests {
             Err(BoundaryError::ReviewerNotAuthorized),
         );
         assert_eq!(runtime.reviewers.consumes.load(Ordering::SeqCst), 0);
-        assert!(!runtime.repository.durable_activation_committed(
-            &durable_activation_receipt_digest(&receipt).unwrap(),
-            TENANT, ORGANIZATION, MEMORY,
-        ).unwrap());
+        assert!(!runtime
+            .repository
+            .durable_activation_committed(
+                &durable_activation_receipt_digest(&receipt).unwrap(),
+                TENANT,
+                ORGANIZATION,
+                MEMORY,
+            )
+            .unwrap());
     }
 
     fn principal() -> VerifiedPrincipal {
         VerifiedPrincipal::test_support_from_verified_credential(
-            REVIEWER, "issuer:orchestration", "credential:reviewer",
+            REVIEWER,
+            "issuer:orchestration",
+            "credential:reviewer",
         )
     }
 
@@ -968,81 +1139,135 @@ mod production_runtime_orchestration_tests {
             record_version: 1,
         };
         let record = MemoryRecord {
-            candidate, lifecycle_state: LifecycleState::PendingReview,
-            approval_ref: None, approved_by_ref: None, approved_at: None, updated_at: 100,
+            candidate,
+            lifecycle_state: LifecycleState::PendingReview,
+            approval_ref: None,
+            approved_by_ref: None,
+            approved_at: None,
+            updated_at: 100,
         };
         let metadata = MemoryRecordMetadata {
-            memory_id: MEMORY.into(), tenant_ref: TENANT.into(),
-            subject_ref: ORGANIZATION.into(), application_ref: APPLICATION.into(),
-            memory_class: MemoryClass::Durable, purpose: Purpose::OrganizationalContext,
+            memory_id: MEMORY.into(),
+            tenant_ref: TENANT.into(),
+            subject_ref: ORGANIZATION.into(),
+            application_ref: APPLICATION.into(),
+            memory_class: MemoryClass::Durable,
+            purpose: Purpose::OrganizationalContext,
             classification: Classification::Confidential,
             lifecycle_state: MemoryLifecycleState::PendingReview,
             content_sha256: content_sha256.clone(),
             provenance_sha256: encode_hex(&Sha256::digest(&provenance_bytes)),
-            record_version: 1, expires_at: None,
+            record_version: 1,
+            expires_at: None,
             retention_policy_ref: "retention:durable-v1".into(),
-            approval_ref: None, episodic_consent_ref: None,
+            approval_ref: None,
+            episodic_consent_ref: None,
         };
-        let payload = crate::canonical_g05_record::seal_canonical_record(
-            &runtime.cipher, &metadata, &record,
-        ).unwrap();
+        let payload =
+            crate::canonical_g05_record::seal_canonical_record(&runtime.cipher, &metadata, &record)
+                .unwrap();
         let created = MemoryLifecycleEvent::new(
-            "g05:created:orchestration", "memory.created", MEMORY, TENANT,
-            "principal:author", "ORGANIZATIONAL_CONTEXT", 1, "accepted",
-            "trace:orchestration", 100,
+            "g05:created:orchestration",
+            "memory.created",
+            MEMORY,
+            TENANT,
+            "principal:author",
+            "ORGANIZATIONAL_CONTEXT",
+            1,
+            "accepted",
+            "trace:orchestration",
+            100,
         );
-        runtime.repository.insert_with_audit_outbox(&metadata, &payload, &created).unwrap();
+        runtime
+            .repository
+            .insert_with_audit_outbox(&metadata, &payload, &created)
+            .unwrap();
         content_sha256
     }
 
     fn receipt(content_sha256: &str, reviewer: &VerifiedPrincipal) -> DurableApprovalReceipt {
         let payload = ReviewerProofPayload {
             proof_id: "proof:orchestration".into(),
-            issuer: reviewer.issuer().into(), subject: reviewer.subject().into(),
-            credential_id: reviewer.credential_id().into(), reviewer_id: REVIEWER.into(),
-            designation_id: "designation:orchestration".into(), designation_version: 7,
+            issuer: reviewer.issuer().into(),
+            subject: reviewer.subject().into(),
+            credential_id: reviewer.credential_id().into(),
+            reviewer_id: REVIEWER.into(),
+            designation_id: "designation:orchestration".into(),
+            designation_version: 7,
             key_id: "reviewer-key:orchestration".into(),
-            approval_id: "approval:orchestration".into(), tenant_id: TENANT.into(),
-            organization_id: ORGANIZATION.into(), memory_id: MEMORY.into(),
-            record_version: 1, content_sha256: content_sha256.into(),
-            purpose: "ORGANIZATIONAL_CONTEXT".into(), classification: "CONFIDENTIAL".into(),
-            capability: "g05.memory.activate_durable".into(), resource: MEMORY.into(),
+            approval_id: "approval:orchestration".into(),
+            tenant_id: TENANT.into(),
+            organization_id: ORGANIZATION.into(),
+            memory_id: MEMORY.into(),
+            record_version: 1,
+            content_sha256: content_sha256.into(),
+            purpose: "ORGANIZATIONAL_CONTEXT".into(),
+            classification: "CONFIDENTIAL".into(),
+            capability: "g05.memory.activate_durable".into(),
+            resource: MEMORY.into(),
             policy_version: iroka_g05_memory::CONTRACT_VERSION.into(),
-            issued_at: 110, expires_at: 180,
+            issued_at: 110,
+            expires_at: 180,
         };
         let signed = SignedReviewerProof::from_signature(payload, vec![0; 64]);
         DurableApprovalReceipt {
             approval_ref: "approval:orchestration".into(),
-            designation_ref: "designation:orchestration".into(), designation_version: 7,
-            memory_id: MEMORY.into(), tenant_ref: TENANT.into(),
-            organization_ref: ORGANIZATION.into(), subject_ref: ORGANIZATION.into(),
-            record_version: 1, content_sha256: content_sha256.into(),
-            purpose: Purpose::OrganizationalContext, classification: Classification::Confidential,
-            reviewer_ref: REVIEWER.into(), policy_version: iroka_g05_memory::CONTRACT_VERSION.into(),
-            issued_at: 110, expires_at: 180, proof: serde_json::to_vec(&signed).unwrap(),
+            designation_ref: "designation:orchestration".into(),
+            designation_version: 7,
+            memory_id: MEMORY.into(),
+            tenant_ref: TENANT.into(),
+            organization_ref: ORGANIZATION.into(),
+            subject_ref: ORGANIZATION.into(),
+            record_version: 1,
+            content_sha256: content_sha256.into(),
+            purpose: Purpose::OrganizationalContext,
+            classification: Classification::Confidential,
+            reviewer_ref: REVIEWER.into(),
+            policy_version: iroka_g05_memory::CONTRACT_VERSION.into(),
+            issued_at: 110,
+            expires_at: 180,
+            proof: serde_json::to_vec(&signed).unwrap(),
         }
     }
 
     #[test]
-    fn production_runtime_composes_authorization_record_reconstruction_authority_and_atomic_activation() {
+    fn production_runtime_composes_authorization_record_reconstruction_authority_and_atomic_activation(
+    ) {
         let runtime = runtime();
         let content_sha256 = insert_pending_record(&runtime);
         let reviewer = principal();
         let request = request();
         let receipt = receipt(&content_sha256, &reviewer);
 
-        runtime.verify_durable_approval(&request, &receipt, &reviewer).unwrap();
+        runtime
+            .verify_durable_approval(&request, &receipt, &reviewer)
+            .unwrap();
 
-        let metadata = runtime.repository.read_metadata(TENANT, ORGANIZATION, MEMORY)
-            .unwrap().unwrap();
+        let metadata = runtime
+            .repository
+            .read_metadata(TENANT, ORGANIZATION, MEMORY)
+            .unwrap()
+            .unwrap();
         assert_eq!(metadata.lifecycle_state, MemoryLifecycleState::Active);
         assert_eq!(metadata.record_version, 2);
-        assert_eq!(metadata.approval_ref.as_deref(), Some("approval:orchestration"));
-        let payload = runtime.repository.read_payload(TENANT, ORGANIZATION, MEMORY, 2).unwrap();
+        assert_eq!(
+            metadata.approval_ref.as_deref(),
+            Some("approval:orchestration")
+        );
+        let payload = runtime
+            .repository
+            .read_payload(TENANT, ORGANIZATION, MEMORY, 2)
+            .unwrap();
         let activated = crate::canonical_g05_record::open_canonical_record(
-            &runtime.cipher, &metadata, &payload,
-        ).unwrap();
-        assert_eq!(activated.lifecycle_state, iroka_g05_memory::LifecycleState::Active);
+            &runtime.cipher,
+            &metadata,
+            &payload,
+        )
+        .unwrap();
+        assert_eq!(
+            activated.lifecycle_state,
+            iroka_g05_memory::LifecycleState::Active
+        );
         assert_eq!(activated.approved_by_ref.as_deref(), Some(REVIEWER));
         assert_eq!(activated.approved_at, Some(NOW));
         assert_eq!(activated.candidate.record_version, 2);
@@ -1052,11 +1277,26 @@ mod production_runtime_orchestration_tests {
         assert_eq!(runtime.g02.organization_checks.load(Ordering::SeqCst), 1);
         assert_eq!(runtime.drain_audit_outbox(10).unwrap(), 2);
         let events = runtime.audit_sink.events.lock().unwrap();
-        assert_eq!(events.iter().filter(|event| event.event_type == "memory.durable.activated").count(), 1);
-        assert_eq!(events.iter().find(|event| event.event_type == "memory.durable.activated").unwrap().record_version, 2);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_type == "memory.durable.activated")
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .find(|event| event.event_type == "memory.durable.activated")
+                .unwrap()
+                .record_version,
+            2
+        );
         drop(events);
 
-        runtime.verify_durable_approval(&request, &receipt, &reviewer).unwrap();
+        runtime
+            .verify_durable_approval(&request, &receipt, &reviewer)
+            .unwrap();
         assert_eq!(runtime.reviewers.consumes.load(Ordering::SeqCst), 1);
         assert_eq!(runtime.g02.authorizations.load(Ordering::SeqCst), 2);
         assert_eq!(runtime.drain_audit_outbox(10).unwrap(), 0);
@@ -1077,9 +1317,14 @@ mod production_runtime_orchestration_tests {
     struct ReviewerBindings([u8; 32]);
     impl iroka_kernel::ReviewerKeyBindingResolver for ReviewerBindings {
         fn resolve_current_binding(
-            &self, _issuer: &str, _subject: &str, _credential_id: &str,
-            _key_id: &str, now: u64,
-        ) -> Result<Option<iroka_kernel::ReviewerKeyBinding>, iroka_kernel::ReviewerProofError> {
+            &self,
+            _issuer: &str,
+            _subject: &str,
+            _credential_id: &str,
+            _key_id: &str,
+            now: u64,
+        ) -> Result<Option<iroka_kernel::ReviewerKeyBinding>, iroka_kernel::ReviewerProofError>
+        {
             Ok(Some(iroka_kernel::ReviewerKeyBinding {
                 public_key: self.0,
                 not_before: 100,
@@ -1094,7 +1339,10 @@ mod production_runtime_orchestration_tests {
     struct AllowDesignationKey;
     impl iroka_g05_memory::ReviewerDesignationKeyResolver for AllowDesignationKey {
         fn validate_reviewer_key_binding(
-            &self, reviewer: &str, key_ref: &str, _now: u64,
+            &self,
+            reviewer: &str,
+            key_ref: &str,
+            _now: u64,
         ) -> Result<(), iroka_g05_memory::G05Error> {
             if reviewer == REVIEWER && key_ref == "reviewer-key:orchestration" {
                 Ok(())
@@ -1107,31 +1355,42 @@ mod production_runtime_orchestration_tests {
     struct AllowRegistryG02;
     impl iroka_g05_memory::G02AuthorizationAuthority for AllowRegistryG02 {
         fn authorize_g05(
-            &self, _request: &iroka_g05_memory::AuthorizationRequest,
-        ) -> Result<(), iroka_g05_memory::G05Error> { Ok(()) }
+            &self,
+            _request: &iroka_g05_memory::AuthorizationRequest,
+        ) -> Result<(), iroka_g05_memory::G05Error> {
+            Ok(())
+        }
         fn authorize_organization_scope(
-            &self, _request: &iroka_g05_memory::AuthorizationRequest,
+            &self,
+            _request: &iroka_g05_memory::AuthorizationRequest,
             _organization_ref: &str,
-        ) -> Result<(), iroka_g05_memory::G05Error> { Ok(()) }
+        ) -> Result<(), iroka_g05_memory::G05Error> {
+            Ok(())
+        }
     }
 
     #[derive(Clone, Copy)]
-    enum InterruptAfter { G01, G05 }
+    enum InterruptAfter {
+        G01,
+        G05,
+    }
 
     struct RealReviewerAuthority {
         canonical: crate::canonical_g05_adapters::CanonicalG05ReviewerAuthority<
-            ReviewerBindings, AllowDesignationKey,
+            ReviewerBindings,
+            AllowDesignationKey,
         >,
-        g01: iroka_g05_memory::KernelG01ReviewerProofAdapter<
-            ReviewerBindings, AllowDesignationKey,
-        >,
+        g01: iroka_g05_memory::KernelG01ReviewerProofAdapter<ReviewerBindings, AllowDesignationKey>,
         interrupt_once: std::sync::atomic::AtomicUsize,
     }
 
     impl G05DesignatedReviewerAuthority for RealReviewerAuthority {
         fn verify_and_consume(
-            &self, receipt: &DurableApprovalReceipt, reviewer: &VerifiedPrincipal,
-            tenant: &dyn ResolvedTenantContext, record: &iroka_g05_memory::MemoryRecord,
+            &self,
+            receipt: &DurableApprovalReceipt,
+            reviewer: &VerifiedPrincipal,
+            tenant: &dyn ResolvedTenantContext,
+            record: &iroka_g05_memory::MemoryRecord,
             now: u64,
         ) -> Result<(), BoundaryError> {
             let stage = self.interrupt_once.swap(0, Ordering::SeqCst);
@@ -1152,12 +1411,13 @@ mod production_runtime_orchestration_tests {
                 // Exercise the actual G01 signature/binding/scope verifier and
                 // durable proof-consumption store, then simulate process loss
                 // before the G05 registry is entered.
-                self.g01.verify_signed_approval(
-                    &signed, reviewer, &canonical_receipt, record, now,
-                ).map_err(|_| BoundaryError::ReviewerNotAuthorized)?;
+                self.g01
+                    .verify_signed_approval(&signed, reviewer, &canonical_receipt, record, now)
+                    .map_err(|_| BoundaryError::ReviewerNotAuthorized)?;
                 return Err(BoundaryError::ApprovalUnavailable);
             }
-            self.canonical.verify_and_consume(receipt, reviewer, tenant, record, now)?;
+            self.canonical
+                .verify_and_consume(receipt, reviewer, tenant, record, now)?;
             if stage == 2 {
                 // Both real authorities have consumed their operation-bound
                 // evidence; simulate loss before the encrypted record CAS.
@@ -1168,8 +1428,12 @@ mod production_runtime_orchestration_tests {
     }
 
     type RealRuntime = ProductionG05Runtime<
-        TestTenantAuthority, TestG02, TestConsent, RealReviewerAuthority,
-        TestAuditSink, TestDerivativeDeletion,
+        TestTenantAuthority,
+        TestG02,
+        TestConsent,
+        RealReviewerAuthority,
+        TestAuditSink,
+        TestDerivativeDeletion,
     >;
 
     struct RealFixture {
@@ -1251,9 +1515,12 @@ mod production_runtime_orchestration_tests {
                 not_after: 300,
             }],
             security_store.clone(),
-        ).unwrap();
+        )
+        .unwrap();
         let owner = VerifiedPrincipal::test_support_from_verified_credential(
-            "owner:orchestration", "issuer:owner", "credential:owner",
+            "owner:orchestration",
+            "issuer:owner",
+            "credential:owner",
         );
         let membership_payload = OwnerSecurityCommandPayload {
             command_id: "membership:orchestration".into(),
@@ -1269,20 +1536,28 @@ mod production_runtime_orchestration_tests {
                 reason: "real G05 orchestration fixture".into(),
             },
         };
-        let membership_signature = owner_signer.sign(
-            &membership_payload.signing_bytes().unwrap(),
-        ).to_bytes().to_vec();
+        let membership_signature = owner_signer
+            .sign(&membership_payload.signing_bytes().unwrap())
+            .to_bytes()
+            .to_vec();
         if initialize_authorities {
-            owner_verifier.apply_security_command(
-                &SignedOwnerSecurityCommand::from_signature(membership_payload, membership_signature),
-                110,
-            ).unwrap();
+            owner_verifier
+                .apply_security_command(
+                    &SignedOwnerSecurityCommand::from_signature(
+                        membership_payload,
+                        membership_signature,
+                    ),
+                    110,
+                )
+                .unwrap();
         }
         let tenant_resolver = TenantMembershipResolver::new(security_store.clone());
         let owner_tenant = tenant_resolver.resolve(&owner, TENANT, 110, 60).unwrap();
 
         let reviewer = VerifiedPrincipal::test_support_from_verified_credential(
-            REVIEWER, "issuer:orchestration", "credential:reviewer",
+            REVIEWER,
+            "issuer:orchestration",
+            "credential:reviewer",
         );
         let g01 = iroka_g05_memory::KernelG01ReviewerProofAdapter::new(
             ReviewerProofVerifier::new(
@@ -1292,15 +1567,28 @@ mod production_runtime_orchestration_tests {
             AllowDesignationKey,
         );
         let registry = match paths {
-            Some(paths) => iroka_g05_memory::SqliteG05AuthorityRegistry::open(&paths.registry).unwrap(),
+            Some(paths) => {
+                iroka_g05_memory::SqliteG05AuthorityRegistry::open(&paths.registry).unwrap()
+            }
             None => iroka_g05_memory::SqliteG05AuthorityRegistry::open_in_memory().unwrap(),
         };
         if initialize_authorities {
-            registry.designate_reviewer(
-            &owner, &owner_tenant, ORGANIZATION, REVIEWER,
-            "reviewer-key:orchestration", "designation:orchestration", 7,
-                100, 200, 110, &AllowRegistryG02, &g01,
-            ).unwrap();
+            registry
+                .designate_reviewer(
+                    &owner,
+                    &owner_tenant,
+                    ORGANIZATION,
+                    REVIEWER,
+                    "reviewer-key:orchestration",
+                    "designation:orchestration",
+                    7,
+                    100,
+                    200,
+                    110,
+                    &AllowRegistryG02,
+                    &g01,
+                )
+                .unwrap();
         }
 
         let content_sha256 = encode_hex(&Sha256::digest(REAL_AUTHORITY_CONTENT.as_bytes()));
@@ -1329,9 +1617,10 @@ mod production_runtime_orchestration_tests {
             issued_at: 110,
             expires_at: 180,
         };
-        let proof_signature = reviewer_signer.sign(
-            &proof_payload.signing_bytes().unwrap(),
-        ).to_bytes().to_vec();
+        let proof_signature = reviewer_signer
+            .sign(&proof_payload.signing_bytes().unwrap())
+            .to_bytes()
+            .to_vec();
         let signed = SignedReviewerProof::from_signature(proof_payload, proof_signature);
         let receipt = DurableApprovalReceipt {
             approval_ref: "approval:real-orchestration".into(),
@@ -1360,7 +1649,8 @@ mod production_runtime_orchestration_tests {
             AllowDesignationKey,
         );
         let canonical = crate::canonical_g05_adapters::CanonicalG05ReviewerAuthority::new(
-            registry, canonical_g01,
+            registry,
+            canonical_g01,
         );
         let fail_stage = match interrupt {
             Some(InterruptAfter::G01) => 1,
@@ -1375,7 +1665,9 @@ mod production_runtime_orchestration_tests {
         let keys = BTreeMap::from([("test-kek".to_owned(), [0x5a; 32])]);
         let key_authority = SystemdCredentialKeyAuthority::for_test(keys, "test-kek");
         let repository = match paths {
-            Some(paths) => SqliteEncryptedMemoryRepository::open(&paths.content, &paths.tombstone).unwrap(),
+            Some(paths) => {
+                SqliteEncryptedMemoryRepository::open(&paths.content, &paths.tombstone).unwrap()
+            }
             None => SqliteEncryptedMemoryRepository::open_in_memory().unwrap(),
         };
         repository.recover_and_reconcile().unwrap();
@@ -1390,7 +1682,12 @@ mod production_runtime_orchestration_tests {
             derivative_deletion: TestDerivativeDeletion,
             clock: Arc::new(TestClock(150)),
         };
-        RealFixture { runtime, reviewer, reviewer_signer, receipt }
+        RealFixture {
+            runtime,
+            reviewer,
+            reviewer_signer,
+            receipt,
+        }
     }
 
     fn insert_real_pending_record(runtime: &RealRuntime, digest: &str) {
@@ -1435,26 +1732,41 @@ mod production_runtime_orchestration_tests {
             updated_at: 100,
         };
         let metadata = MemoryRecordMetadata {
-            memory_id: MEMORY.into(), tenant_ref: TENANT.into(),
-            subject_ref: ORGANIZATION.into(), application_ref: APPLICATION.into(),
-            memory_class: MemoryClass::Durable, purpose: Purpose::OrganizationalContext,
+            memory_id: MEMORY.into(),
+            tenant_ref: TENANT.into(),
+            subject_ref: ORGANIZATION.into(),
+            application_ref: APPLICATION.into(),
+            memory_class: MemoryClass::Durable,
+            purpose: Purpose::OrganizationalContext,
             classification: Classification::Confidential,
             lifecycle_state: MemoryLifecycleState::PendingReview,
             content_sha256: digest.into(),
             provenance_sha256: encode_hex(&Sha256::digest(&provenance_bytes)),
-            record_version: 1, expires_at: None,
+            record_version: 1,
+            expires_at: None,
             retention_policy_ref: "retention:durable-v1".into(),
-            approval_ref: None, episodic_consent_ref: None,
+            approval_ref: None,
+            episodic_consent_ref: None,
         };
-        let payload = crate::canonical_g05_record::seal_canonical_record(
-            &runtime.cipher, &metadata, &record,
-        ).unwrap();
+        let payload =
+            crate::canonical_g05_record::seal_canonical_record(&runtime.cipher, &metadata, &record)
+                .unwrap();
         let created = MemoryLifecycleEvent::new(
-            "g05:created:real-orchestration", "memory.created", MEMORY, TENANT,
-            "principal:author", "ORGANIZATIONAL_CONTEXT", 1, "accepted",
-            "trace:real-orchestration", 100,
+            "g05:created:real-orchestration",
+            "memory.created",
+            MEMORY,
+            TENANT,
+            "principal:author",
+            "ORGANIZATIONAL_CONTEXT",
+            1,
+            "accepted",
+            "trace:real-orchestration",
+            100,
         );
-        runtime.repository.insert_with_audit_outbox(&metadata, &payload, &created).unwrap();
+        runtime
+            .repository
+            .insert_with_audit_outbox(&metadata, &payload, &created)
+            .unwrap();
     }
 
     #[test]
@@ -1463,18 +1775,33 @@ mod production_runtime_orchestration_tests {
         insert_real_pending_record(&fixture.runtime, &fixture.receipt.content_sha256);
         let req = request();
         assert_eq!(
-            fixture.runtime.verify_durable_approval(&req, &fixture.receipt, &fixture.reviewer),
+            fixture
+                .runtime
+                .verify_durable_approval(&req, &fixture.receipt, &fixture.reviewer),
             Err(BoundaryError::ApprovalUnavailable),
         );
-        let still_pending = fixture.runtime.repository.read_metadata(TENANT, ORGANIZATION, MEMORY)
-            .unwrap().unwrap();
+        let still_pending = fixture
+            .runtime
+            .repository
+            .read_metadata(TENANT, ORGANIZATION, MEMORY)
+            .unwrap()
+            .unwrap();
         assert_eq!(still_pending.record_version, 1);
-        assert_eq!(still_pending.lifecycle_state, MemoryLifecycleState::PendingReview);
+        assert_eq!(
+            still_pending.lifecycle_state,
+            MemoryLifecycleState::PendingReview
+        );
 
-        fixture.runtime.verify_durable_approval(
-            &req, &fixture.receipt, &fixture.reviewer).unwrap();
-        let active = fixture.runtime.repository.read_metadata(TENANT, ORGANIZATION, MEMORY)
-            .unwrap().unwrap();
+        fixture
+            .runtime
+            .verify_durable_approval(&req, &fixture.receipt, &fixture.reviewer)
+            .unwrap();
+        let active = fixture
+            .runtime
+            .repository
+            .read_metadata(TENANT, ORGANIZATION, MEMORY)
+            .unwrap()
+            .unwrap();
         assert_eq!(active.record_version, 2);
         assert_eq!(active.lifecycle_state, MemoryLifecycleState::Active);
     }
@@ -1485,7 +1812,9 @@ mod production_runtime_orchestration_tests {
         insert_real_pending_record(&fixture.runtime, &fixture.receipt.content_sha256);
         let req = request();
         assert_eq!(
-            fixture.runtime.verify_durable_approval(&req, &fixture.receipt, &fixture.reviewer),
+            fixture
+                .runtime
+                .verify_durable_approval(&req, &fixture.receipt, &fixture.reviewer),
             Err(BoundaryError::ApprovalUnavailable),
         );
         // A fresh G01 proof ID cannot reuse the already-consumed G05 approval
@@ -1495,26 +1824,33 @@ mod production_runtime_orchestration_tests {
         let mut signed: iroka_kernel::SignedReviewerProof =
             serde_json::from_slice(&replay.proof).unwrap();
         signed.payload.proof_id = "proof:real-orchestration-replay".into();
-        let signature = fixture.reviewer_signer
+        let signature = fixture
+            .reviewer_signer
             .sign(&signed.payload.signing_bytes().unwrap())
             .to_bytes()
             .to_vec();
-        let replay_signed = iroka_kernel::SignedReviewerProof::from_signature(
-            signed.payload, signature,
-        );
+        let replay_signed =
+            iroka_kernel::SignedReviewerProof::from_signature(signed.payload, signature);
         replay.proof = serde_json::to_vec(&replay_signed).unwrap();
         assert_eq!(
-            fixture.runtime.verify_durable_approval(
-                &req, &replay, &fixture.reviewer),
+            fixture
+                .runtime
+                .verify_durable_approval(&req, &replay, &fixture.reviewer),
             Err(BoundaryError::ApprovalReplay),
         );
 
         // The original exact proof/operation remains recoverable after the
         // rejected fresh-proof attempt.
-        fixture.runtime.verify_durable_approval(
-            &req, &fixture.receipt, &fixture.reviewer).unwrap();
-        let active = fixture.runtime.repository.read_metadata(TENANT, ORGANIZATION, MEMORY)
-            .unwrap().unwrap();
+        fixture
+            .runtime
+            .verify_durable_approval(&req, &fixture.receipt, &fixture.reviewer)
+            .unwrap();
+        let active = fixture
+            .runtime
+            .repository
+            .read_metadata(TENANT, ORGANIZATION, MEMORY)
+            .unwrap()
+            .unwrap();
         assert_eq!(active.record_version, 2);
     }
 
@@ -1522,15 +1858,31 @@ mod production_runtime_orchestration_tests {
     fn real_authority_activation_keeps_one_g11_event_when_delivery_fails_and_retries() {
         let fixture = real_fixture(None);
         insert_real_pending_record(&fixture.runtime, &fixture.receipt.content_sha256);
-        fixture.runtime.verify_durable_approval(
-            &request(), &fixture.receipt, &fixture.reviewer).unwrap();
-        fixture.runtime.audit_sink.fail.store(true, Ordering::SeqCst);
+        fixture
+            .runtime
+            .verify_durable_approval(&request(), &fixture.receipt, &fixture.reviewer)
+            .unwrap();
+        fixture
+            .runtime
+            .audit_sink
+            .fail
+            .store(true, Ordering::SeqCst);
         assert!(fixture.runtime.drain_audit_outbox(10).is_err());
-        fixture.runtime.audit_sink.fail.store(false, Ordering::SeqCst);
+        fixture
+            .runtime
+            .audit_sink
+            .fail
+            .store(false, Ordering::SeqCst);
         assert_eq!(fixture.runtime.drain_audit_outbox(10).unwrap(), 2);
         assert_eq!(fixture.runtime.drain_audit_outbox(10).unwrap(), 0);
         let events = fixture.runtime.audit_sink.events.lock().unwrap();
-        assert_eq!(events.iter().filter(|e| e.event_type == "memory.durable.activated").count(), 1);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.event_type == "memory.durable.activated")
+                .count(),
+            1
+        );
     }
 
     #[test]
@@ -1538,19 +1890,28 @@ mod production_runtime_orchestration_tests {
         let fixture = real_fixture(None);
         insert_real_pending_record(&fixture.runtime, &fixture.receipt.content_sha256);
         let req = request();
-        fixture.runtime.verify_durable_approval(
-            &req, &fixture.receipt, &fixture.reviewer).unwrap();
-        fixture.runtime.verify_durable_approval(
-            &req, &fixture.receipt, &fixture.reviewer).unwrap();
+        fixture
+            .runtime
+            .verify_durable_approval(&req, &fixture.receipt, &fixture.reviewer)
+            .unwrap();
+        fixture
+            .runtime
+            .verify_durable_approval(&req, &fixture.receipt, &fixture.reviewer)
+            .unwrap();
         let mut altered = fixture.receipt.clone();
         altered.proof.push(b' ');
         assert_eq!(
-            fixture.runtime.verify_durable_approval(
-                &req, &altered, &fixture.reviewer),
+            fixture
+                .runtime
+                .verify_durable_approval(&req, &altered, &fixture.reviewer),
             Err(BoundaryError::IntegrityFailure),
         );
-        let active = fixture.runtime.repository.read_metadata(TENANT, ORGANIZATION, MEMORY)
-            .unwrap().unwrap();
+        let active = fixture
+            .runtime
+            .repository
+            .read_metadata(TENANT, ORGANIZATION, MEMORY)
+            .unwrap()
+            .unwrap();
         assert_eq!(active.record_version, 2);
     }
 
@@ -1564,11 +1925,17 @@ mod production_runtime_orchestration_tests {
         insert_real_pending_record(&first.runtime, &first.receipt.content_sha256);
         let req = request();
         assert_eq!(
-            first.runtime.verify_durable_approval(&req, &first.receipt, &first.reviewer),
+            first
+                .runtime
+                .verify_durable_approval(&req, &first.receipt, &first.reviewer),
             Err(BoundaryError::ApprovalUnavailable),
         );
-        let pending = first.runtime.repository.read_metadata(TENANT, ORGANIZATION, MEMORY)
-            .unwrap().unwrap();
+        let pending = first
+            .runtime
+            .repository
+            .read_metadata(TENANT, ORGANIZATION, MEMORY)
+            .unwrap()
+            .unwrap();
         assert_eq!(pending.lifecycle_state, MemoryLifecycleState::PendingReview);
         assert_eq!(pending.record_version, 1);
         drop(first);
@@ -1577,21 +1944,38 @@ mod production_runtime_orchestration_tests {
         // No bootstrap command or reviewer designation is replayed.
         let recovered = real_fixture_with_paths(None, Some(&paths), false);
         let recovered_request = request();
-        recovered.runtime.verify_durable_approval(
-            &recovered_request, &recovered.receipt, &recovered.reviewer).unwrap();
-        recovered.runtime.verify_durable_approval(
-            &recovered_request, &recovered.receipt, &recovered.reviewer).unwrap();
+        recovered
+            .runtime
+            .verify_durable_approval(&recovered_request, &recovered.receipt, &recovered.reviewer)
+            .unwrap();
+        recovered
+            .runtime
+            .verify_durable_approval(&recovered_request, &recovered.receipt, &recovered.reviewer)
+            .unwrap();
 
-        let active = recovered.runtime.repository.read_metadata(TENANT, ORGANIZATION, MEMORY)
-            .unwrap().unwrap();
+        let active = recovered
+            .runtime
+            .repository
+            .read_metadata(TENANT, ORGANIZATION, MEMORY)
+            .unwrap()
+            .unwrap();
         assert_eq!(active.lifecycle_state, MemoryLifecycleState::Active);
         assert_eq!(active.record_version, 2);
-        let payload = recovered.runtime.repository.read_payload(TENANT, ORGANIZATION, MEMORY, 2)
+        let payload = recovered
+            .runtime
+            .repository
+            .read_payload(TENANT, ORGANIZATION, MEMORY, 2)
             .unwrap();
         let canonical = crate::canonical_g05_record::open_canonical_record(
-            &recovered.runtime.cipher, &active, &payload,
-        ).unwrap();
-        assert_eq!(canonical.lifecycle_state, iroka_g05_memory::LifecycleState::Active);
+            &recovered.runtime.cipher,
+            &active,
+            &payload,
+        )
+        .unwrap();
+        assert_eq!(
+            canonical.lifecycle_state,
+            iroka_g05_memory::LifecycleState::Active
+        );
         assert_eq!(canonical.candidate.record_version, 2);
         assert_eq!(canonical.approved_by_ref.as_deref(), Some(REVIEWER));
 
@@ -1600,57 +1984,80 @@ mod production_runtime_orchestration_tests {
         conflict.record_version = 2;
         assert_eq!(
             recovered.runtime.verify_durable_approval(
-                &recovered_request, &conflict, &recovered.reviewer),
+                &recovered_request,
+                &conflict,
+                &recovered.reviewer
+            ),
             Err(BoundaryError::IntegrityFailure),
         );
-        let still_active = recovered.runtime.repository.read_metadata(TENANT, ORGANIZATION, MEMORY)
-            .unwrap().unwrap();
+        let still_active = recovered
+            .runtime
+            .repository
+            .read_metadata(TENANT, ORGANIZATION, MEMORY)
+            .unwrap()
+            .unwrap();
         assert_eq!(still_active.record_version, 2);
         assert_eq!(still_active.lifecycle_state, MemoryLifecycleState::Active);
 
         // Confirm that G01 and G05 consumption survived reopen and was not
         // duplicated by the recovery retry.
         let security = rusqlite::Connection::open(&paths.security).unwrap();
-        let g01_count: i64 = security.query_row(
-            "SELECT COUNT(*) FROM reviewer_proof_consumptions WHERE proof_id=?1",
-            ["proof:real-orchestration"], |row| row.get(0),
-        ).unwrap();
+        let g01_count: i64 = security
+            .query_row(
+                "SELECT COUNT(*) FROM reviewer_proof_consumptions WHERE proof_id=?1",
+                ["proof:real-orchestration"],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(g01_count, 1);
 
         let g05 = rusqlite::Connection::open(&paths.registry).unwrap();
-        let g05_count: i64 = g05.query_row(
-            "SELECT COUNT(*) FROM g05_consumed_reviewer_approvals WHERE approval_ref=?1",
-            ["approval:real-orchestration"], |row| row.get(0),
-        ).unwrap();
+        let g05_count: i64 = g05
+            .query_row(
+                "SELECT COUNT(*) FROM g05_consumed_reviewer_approvals WHERE approval_ref=?1",
+                ["approval:real-orchestration"],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(g05_count, 1);
-        let g05_event_count: i64 = g05.query_row(
-            "SELECT COUNT(*) FROM g05_authority_outbox
+        let g05_event_count: i64 = g05
+            .query_row(
+                "SELECT COUNT(*) FROM g05_authority_outbox
              WHERE event_type='memory.reviewer.approval_consumed'",
-            [], |row| row.get(0),
-        ).unwrap();
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(g05_event_count, 1);
 
         let content = rusqlite::Connection::open(&paths.content).unwrap();
-        let (state, result_version): (String, Option<i64>) = content.query_row(
-            "SELECT state,result_version FROM g05_durable_activation_journal",
-            [], |row| Ok((row.get(0)?, row.get(1)?)),
-        ).unwrap();
+        let (state, result_version): (String, Option<i64>) = content
+            .query_row(
+                "SELECT state,result_version FROM g05_durable_activation_journal",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
         assert_eq!(state, "committed");
         assert_eq!(result_version, Some(2));
-        let activation_count: i64 = content.query_row(
-            "SELECT COUNT(*) FROM g05_memory_audit_outbox
+        let activation_count: i64 = content
+            .query_row(
+                "SELECT COUNT(*) FROM g05_memory_audit_outbox
              WHERE event_json LIKE '%memory.durable.activated%'",
-            [], |row| row.get(0),
-        ).unwrap();
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(activation_count, 1);
 
         assert_eq!(recovered.runtime.drain_audit_outbox(10).unwrap(), 2);
         let delivered = recovered.runtime.audit_sink.events.lock().unwrap();
         assert_eq!(
-            delivered.iter().filter(|event| event.event_type == "memory.durable.activated").count(),
+            delivered
+                .iter()
+                .filter(|event| event.event_type == "memory.durable.activated")
+                .count(),
             1,
         );
     }
-
-
 }

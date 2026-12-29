@@ -5,24 +5,24 @@
 //! Network transports are supplied by deployment adapters implementing ModelProvider.
 
 pub mod brain;
+pub mod canonical_g05_record;
 pub mod consent;
 pub mod consent_ledger;
+pub mod host_key_authority;
 pub mod http;
 pub mod http_adapter;
 pub mod memory_boundary;
-pub mod canonical_g05_record;
 pub mod memory_crypto;
-pub mod host_key_authority;
-mod sqlite_memory_repository;
 pub mod memory_workers;
+mod sqlite_memory_repository;
 // The legacy SQLite G05 prototype is test-only until the trusted G01/tenant/G02/G05/G11
 // authority chain and encrypted repository are integrated. It must not ship in production.
+pub mod canonical_g05_adapters;
 #[cfg(test)]
 mod memory;
 pub mod postgres_emergency_stop;
-pub mod production_runtime;
 pub mod production_g05_runtime;
-pub mod canonical_g05_adapters;
+pub mod production_runtime;
 pub mod provider_registry;
 
 use sha2::{Digest, Sha256};

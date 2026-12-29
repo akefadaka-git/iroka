@@ -5,26 +5,25 @@
 //! are delegated to the Kernel/G05 owners. Durable reviewer proofs are decoded and verified
 //! by G01 only after the encrypted canonical G05 record has been authenticated and reconstructed.
 
-use iroka_kernel::{
-    AuditSink, OrganizationAuthorityResolver, OwnerApprovalVerifier, Policy,
-    ReviewerKeyBindingResolver, SignedReviewerProof, TenantContext,
-    TenantMembershipResolver, VerifiedGenesis, VerifiedPrincipal,
-};
 use iroka_g05_memory::DesignatedReviewerAuthority;
 use iroka_g05_memory::{
     AuthorizationRequest as CanonicalAuthorizationRequest,
     Classification as CanonicalClassification,
     EpisodicConsentAuthority as CanonicalConsentAuthority,
-    G02AuthorizationAuthority as CanonicalG02Authority,
-    Operation as CanonicalOperation,
+    G02AuthorizationAuthority as CanonicalG02Authority, Operation as CanonicalOperation,
     Purpose as CanonicalPurpose,
+};
+use iroka_kernel::{
+    AuditSink, OrganizationAuthorityResolver, OwnerApprovalVerifier, Policy,
+    ReviewerKeyBindingResolver, SignedReviewerProof, TenantContext, TenantMembershipResolver,
+    VerifiedGenesis, VerifiedPrincipal,
 };
 
 use crate::memory_boundary::{
-    AuthorizationRequest, BoundaryError, Classification, G02MemoryAuthorization,
-    G05EpisodicConsentAuthority, EpisodicConsentRef, Operation, Purpose,
-    ResolvedTenantContext, TenantAuthority, G05DesignatedReviewerAuthority,
-    DurableApprovalReceipt as RuntimeDurableApprovalReceipt,
+    AuthorizationRequest, BoundaryError, Classification,
+    DurableApprovalReceipt as RuntimeDurableApprovalReceipt, EpisodicConsentRef,
+    G02MemoryAuthorization, G05DesignatedReviewerAuthority, G05EpisodicConsentAuthority, Operation,
+    Purpose, ResolvedTenantContext, TenantAuthority,
 };
 
 /// Server clock contract. Implementations must use a trusted clock source and
@@ -104,8 +103,14 @@ impl<C: TrustedG05Clock> TenantAuthority for KernelG05TenantAuthority<C> {
         }
         let tenant_selector = tenant_selector.ok_or(BoundaryError::TenantScopeMismatch)?;
         let now = self.clock.unix_seconds()?;
-        let tenant = self.resolver
-            .resolve(principal, tenant_selector, now, self.max_membership_age_secs)
+        let tenant = self
+            .resolver
+            .resolve(
+                principal,
+                tenant_selector,
+                now,
+                self.max_membership_age_secs,
+            )
             .map_err(|_| BoundaryError::TenantAuthorityUnavailable)?;
         Ok(KernelResolvedG05Tenant {
             tenant,
@@ -163,10 +168,10 @@ impl<'a, S: AuditSink + Sync> KernelG05AuthorizationAdapter<'a, S> {
         canonical_request_for_subject(principal.subject(), tenant, request)
     }
 
-    fn kernel_tenant(
-        tenant: &dyn ResolvedTenantContext,
-    ) -> Result<&TenantContext, BoundaryError> {
-        tenant.kernel_tenant_context().ok_or(BoundaryError::TenantAuthorityUnavailable)
+    fn kernel_tenant(tenant: &dyn ResolvedTenantContext) -> Result<&TenantContext, BoundaryError> {
+        tenant
+            .kernel_tenant_context()
+            .ok_or(BoundaryError::TenantAuthorityUnavailable)
     }
 }
 
@@ -193,7 +198,9 @@ impl<S: AuditSink + Sync> G02MemoryAuthorization for KernelG05AuthorizationAdapt
             now,
             self.max_membership_age_secs,
         );
-        adapter.authorize_g05(&canonical).map_err(|_| BoundaryError::AuthorizationDenied)
+        adapter
+            .authorize_g05(&canonical)
+            .map_err(|_| BoundaryError::AuthorizationDenied)
     }
 
     fn authorize_organization_scope(
@@ -219,8 +226,11 @@ impl<S: AuditSink + Sync> G02MemoryAuthorization for KernelG05AuthorizationAdapt
             now,
             self.max_membership_age_secs,
         );
-        adapter.authorize_g05(&canonical).map_err(|_| BoundaryError::AuthorizationDenied)?;
-        adapter.authorize_organization_scope(&canonical, organization_ref)
+        adapter
+            .authorize_g05(&canonical)
+            .map_err(|_| BoundaryError::AuthorizationDenied)?;
+        adapter
+            .authorize_organization_scope(&canonical, organization_ref)
             .map_err(|_| BoundaryError::ReviewerNotAuthorized)
     }
 }
@@ -245,7 +255,12 @@ impl<G, C> CanonicalG05ConsentAdapter<G, C> {
         if max_ttl_secs == 0 {
             return Err(BoundaryError::InvalidRequest);
         }
-        Ok(Self { registry, g02, clock, max_ttl_secs })
+        Ok(Self {
+            registry,
+            g02,
+            clock,
+            max_ttl_secs,
+        })
     }
 
     fn new_action_ref(prefix: &str) -> Result<String, BoundaryError> {
@@ -270,7 +285,13 @@ where
     ) -> Result<(), BoundaryError> {
         let now = self.clock.unix_seconds()?;
         self.registry
-            .verify_active_opt_in(&consent.0, tenant_ref, subject_ref, map_purpose(purpose), now)
+            .verify_active_opt_in(
+                &consent.0,
+                tenant_ref,
+                subject_ref,
+                map_purpose(purpose),
+                now,
+            )
             .map_err(map_consent_error)
     }
 
@@ -282,7 +303,8 @@ where
         expires_at: u64,
         _now: u64,
     ) -> Result<EpisodicConsentRef, BoundaryError> {
-        let kernel_tenant = tenant.kernel_tenant_context()
+        let kernel_tenant = tenant
+            .kernel_tenant_context()
             .ok_or(BoundaryError::TenantAuthorityUnavailable)?;
         if tenant.tenant_ref() != kernel_tenant.tenant_id()
             || principal.subject() != kernel_tenant.subject()
@@ -290,19 +312,23 @@ where
             return Err(BoundaryError::TenantScopeMismatch);
         }
         let now = self.clock.unix_seconds()?;
-        let consent_ref = Self::new_action_ref("consent").map_err(|_| BoundaryError::ConsentUnavailable)?;
-        let action_ref = Self::new_action_ref("consent-grant").map_err(|_| BoundaryError::ConsentUnavailable)?;
-        self.registry.grant_episodic_consent(
-            principal,
-            kernel_tenant,
-            map_purpose(purpose),
-            &consent_ref,
-            &action_ref,
-            expires_at,
-            now,
-            self.max_ttl_secs,
-            &self.g02,
-        ).map_err(map_consent_error)?;
+        let consent_ref =
+            Self::new_action_ref("consent").map_err(|_| BoundaryError::ConsentUnavailable)?;
+        let action_ref =
+            Self::new_action_ref("consent-grant").map_err(|_| BoundaryError::ConsentUnavailable)?;
+        self.registry
+            .grant_episodic_consent(
+                principal,
+                kernel_tenant,
+                map_purpose(purpose),
+                &consent_ref,
+                &action_ref,
+                expires_at,
+                now,
+                self.max_ttl_secs,
+                &self.g02,
+            )
+            .map_err(map_consent_error)?;
         Ok(EpisodicConsentRef(consent_ref))
     }
 
@@ -313,7 +339,8 @@ where
         consent: &EpisodicConsentRef,
         _now: u64,
     ) -> Result<(), BoundaryError> {
-        let kernel_tenant = tenant.kernel_tenant_context()
+        let kernel_tenant = tenant
+            .kernel_tenant_context()
             .ok_or(BoundaryError::TenantAuthorityUnavailable)?;
         if tenant.tenant_ref() != kernel_tenant.tenant_id()
             || principal.subject() != kernel_tenant.subject()
@@ -323,17 +350,18 @@ where
         let now = self.clock.unix_seconds()?;
         let action_ref = Self::new_action_ref("consent-withdraw")
             .map_err(|_| BoundaryError::ConsentUnavailable)?;
-        self.registry.withdraw_episodic_consent(
-            principal,
-            kernel_tenant,
-            &consent.0,
-            &action_ref,
-            now,
-            &self.g02,
-        ).map_err(map_consent_error)
+        self.registry
+            .withdraw_episodic_consent(
+                principal,
+                kernel_tenant,
+                &consent.0,
+                &action_ref,
+                now,
+                &self.g02,
+            )
+            .map_err(map_consent_error)
     }
 }
-
 
 /// Canonical reviewer authority bridge for the production runtime. The signed
 /// proof is decoded from the receipt, cryptographically verified and consumed by
@@ -408,17 +436,23 @@ where
             expires_at: receipt.expires_at,
             proof_ref: signed.payload.proof_id.clone(),
         };
-        let verified = self.g01.verify_signed_approval(
-            &signed, reviewer, &canonical_receipt, record, now,
-        ).map_err(|_| BoundaryError::ReviewerNotAuthorized)?;
+        let verified = self
+            .g01
+            .verify_signed_approval(&signed, reviewer, &canonical_receipt, record, now)
+            .map_err(|_| BoundaryError::ReviewerNotAuthorized)?;
 
         let g05 = iroka_g05_memory::RegistryDesignatedReviewerAuthority::new(
             self.registry.clone(),
             iroka_g05_memory::KernelG01ReviewerProofAuthority,
         );
         g05.verify_designated_reviewer(
-            &canonical_receipt, &verified, record, &receipt.organization_ref, now,
-        ).map_err(map_reviewer_error)
+            &canonical_receipt,
+            &verified,
+            record,
+            &receipt.organization_ref,
+            now,
+        )
+        .map_err(map_reviewer_error)
     }
 }
 
@@ -547,42 +581,82 @@ mod tests {
         for (source, expected) in [
             (Operation::Propose, CanonicalOperation::Propose),
             (Operation::CreateWorking, CanonicalOperation::CreateWorking),
-            (Operation::CreateEpisodic, CanonicalOperation::CreateEpisodic),
-            (Operation::ActivateDurable, CanonicalOperation::ActivateDurable),
+            (
+                Operation::CreateEpisodic,
+                CanonicalOperation::CreateEpisodic,
+            ),
+            (
+                Operation::ActivateDurable,
+                CanonicalOperation::ActivateDurable,
+            ),
             (Operation::Retrieve, CanonicalOperation::Retrieve),
-            (Operation::InspectMetadata, CanonicalOperation::InspectMetadata),
+            (
+                Operation::InspectMetadata,
+                CanonicalOperation::InspectMetadata,
+            ),
             (Operation::Correct, CanonicalOperation::Correct),
             (Operation::Restrict, CanonicalOperation::Restrict),
-            (Operation::RequestDeletion, CanonicalOperation::RequestDeletion),
-            (Operation::VerifyDeletion, CanonicalOperation::VerifyDeletion),
+            (
+                Operation::RequestDeletion,
+                CanonicalOperation::RequestDeletion,
+            ),
+            (
+                Operation::VerifyDeletion,
+                CanonicalOperation::VerifyDeletion,
+            ),
             (Operation::Share, CanonicalOperation::Share),
-            (Operation::GrantEpisodicConsent, CanonicalOperation::GrantEpisodicConsent),
-            (Operation::WithdrawEpisodicConsent, CanonicalOperation::WithdrawEpisodicConsent),
-            (Operation::DesignateReviewer, CanonicalOperation::DesignateReviewer),
-            (Operation::RevokeReviewerDesignation, CanonicalOperation::RevokeReviewerDesignation),
+            (
+                Operation::GrantEpisodicConsent,
+                CanonicalOperation::GrantEpisodicConsent,
+            ),
+            (
+                Operation::WithdrawEpisodicConsent,
+                CanonicalOperation::WithdrawEpisodicConsent,
+            ),
+            (
+                Operation::DesignateReviewer,
+                CanonicalOperation::DesignateReviewer,
+            ),
+            (
+                Operation::RevokeReviewerDesignation,
+                CanonicalOperation::RevokeReviewerDesignation,
+            ),
         ] {
             assert_eq!(map_operation(source), expected);
         }
-        assert_eq!(map_purpose(Purpose::OrganizationalContext), CanonicalPurpose::OrganizationalContext);
-        assert_eq!(map_classification(Classification::Restricted), CanonicalClassification::Restricted);
+        assert_eq!(
+            map_purpose(Purpose::OrganizationalContext),
+            CanonicalPurpose::OrganizationalContext
+        );
+        assert_eq!(
+            map_classification(Classification::Restricted),
+            CanonicalClassification::Restricted
+        );
     }
 
     struct FixedClock(u64);
     impl TrustedG05Clock for FixedClock {
-        fn unix_seconds(&self) -> Result<u64, BoundaryError> { Ok(self.0) }
+        fn unix_seconds(&self) -> Result<u64, BoundaryError> {
+            Ok(self.0)
+        }
     }
     struct DenyG02;
     impl CanonicalG02Authority for DenyG02 {
-        fn authorize_g05(&self, _: &CanonicalAuthorizationRequest) -> Result<(), iroka_g05_memory::G05Error> {
+        fn authorize_g05(
+            &self,
+            _: &CanonicalAuthorizationRequest,
+        ) -> Result<(), iroka_g05_memory::G05Error> {
             Err(iroka_g05_memory::G05Error::AuthorizationDenied)
         }
     }
 
     #[test]
-    fn canonical_sqlite_registry_is_used_and_authority_outage_is_not_reported_as_user_consent_denial() {
+    fn canonical_sqlite_registry_is_used_and_authority_outage_is_not_reported_as_user_consent_denial(
+    ) {
         let registry = iroka_g05_memory::SqliteG05AuthorityRegistry::open_in_memory()
             .expect("canonical G05 registry");
-        let adapter = CanonicalG05ConsentAdapter::new(registry, DenyG02, FixedClock(100), 3600).unwrap();
+        let adapter =
+            CanonicalG05ConsentAdapter::new(registry, DenyG02, FixedClock(100), 3600).unwrap();
         assert_eq!(
             adapter.verify_active_opt_in(
                 &EpisodicConsentRef("consent:absent".into()),
@@ -605,9 +679,15 @@ mod tests {
 
     struct TestTenant;
     impl ResolvedTenantContext for TestTenant {
-        fn tenant_ref(&self) -> &str { "tenant:1" }
-        fn application_ref(&self) -> &str { "application:1" }
-        fn organization_ref(&self) -> Option<&str> { None }
+        fn tenant_ref(&self) -> &str {
+            "tenant:1"
+        }
+        fn application_ref(&self) -> &str {
+            "application:1"
+        }
+        fn organization_ref(&self) -> Option<&str> {
+            None
+        }
     }
 
     #[test]
@@ -623,11 +703,8 @@ mod tests {
             recipient_refs: Vec::new(),
             correlation_ref: "trace:approval:1".into(),
         };
-        let canonical = canonical_request_for_subject(
-            "reviewer:1",
-            &TestTenant,
-            &request,
-        ).expect("organization subject is a G02-governed target, not the reviewer identity");
+        let canonical = canonical_request_for_subject("reviewer:1", &TestTenant, &request)
+            .expect("organization subject is a G02-governed target, not the reviewer identity");
         assert_eq!(canonical.principal_ref, "reviewer:1");
         assert_eq!(canonical.subject_ref, "organization:1");
         assert_eq!(canonical.operation, CanonicalOperation::ActivateDurable);
@@ -636,7 +713,8 @@ mod tests {
     #[test]
     fn consent_administration_is_not_implicitly_granted_by_runtime_adapter() {
         let registry = iroka_g05_memory::SqliteG05AuthorityRegistry::open_in_memory().unwrap();
-        let adapter = CanonicalG05ConsentAdapter::new(registry, DenyG02, FixedClock(100), 3600).unwrap();
+        let adapter =
+            CanonicalG05ConsentAdapter::new(registry, DenyG02, FixedClock(100), 3600).unwrap();
         assert_eq!(
             adapter.verify_active_opt_in(
                 &EpisodicConsentRef("consent:missing".into()),
@@ -648,9 +726,7 @@ mod tests {
             Err(BoundaryError::ConsentRequired)
         );
     }
-
 }
-
 
 /// Security matrix: valid approval; altered canonical record; wrong tenant;
 /// wrong organization; expired designation; revoked designation; G01 proof replay;
@@ -663,9 +739,9 @@ mod canonical_reviewer_authority_tests {
     use std::sync::Arc;
 
     use iroka_kernel::{
-        OwnerSecurityAction, OwnerSecurityCommandPayload, ReviewerKeyBinding,
-        ReviewerProofError, ReviewerProofPayload, ReviewerProofVerifier,
-        SignedOwnerSecurityCommand, SqliteSecurityStore, TrustedOwnerKey,
+        OwnerSecurityAction, OwnerSecurityCommandPayload, ReviewerKeyBinding, ReviewerProofError,
+        ReviewerProofPayload, ReviewerProofVerifier, SignedOwnerSecurityCommand,
+        SqliteSecurityStore, TrustedOwnerKey,
     };
 
     struct AllowG02;
@@ -726,9 +802,15 @@ mod canonical_reviewer_authority_tests {
 
     struct TestTenantContext;
     impl ResolvedTenantContext for TestTenantContext {
-        fn tenant_ref(&self) -> &str { "tenant:alpha" }
-        fn application_ref(&self) -> &str { "application:iroka" }
-        fn organization_ref(&self) -> Option<&str> { None }
+        fn tenant_ref(&self) -> &str {
+            "tenant:alpha"
+        }
+        fn application_ref(&self) -> &str {
+            "application:iroka"
+        }
+        fn organization_ref(&self) -> Option<&str> {
+            None
+        }
     }
 
     struct Fixture {
@@ -791,9 +873,12 @@ mod canonical_reviewer_authority_tests {
                 not_after: 3_000,
             }],
             store.clone(),
-        ).unwrap();
+        )
+        .unwrap();
         let owner = VerifiedPrincipal::test_support_from_verified_credential(
-            "owner:test", "issuer:owner", "credential:owner",
+            "owner:test",
+            "issuer:owner",
+            "credential:owner",
         );
         let membership_payload = OwnerSecurityCommandPayload {
             command_id: "membership:owner".into(),
@@ -813,10 +898,11 @@ mod canonical_reviewer_authority_tests {
             .sign(&membership_payload.signing_bytes().unwrap())
             .to_bytes()
             .to_vec();
-        let membership = SignedOwnerSecurityCommand::from_signature(
-            membership_payload, membership_signature,
-        );
-        owner_verifier.apply_security_command(&membership, 1_100).unwrap();
+        let membership =
+            SignedOwnerSecurityCommand::from_signature(membership_payload, membership_signature);
+        owner_verifier
+            .apply_security_command(&membership, 1_100)
+            .unwrap();
         let tenant_resolver = TenantMembershipResolver::new(store.clone());
         let owner_tenant = tenant_resolver
             .resolve(&owner, "tenant:alpha", 1_100, 600)
@@ -824,10 +910,14 @@ mod canonical_reviewer_authority_tests {
 
         let reviewer_signer = SigningKey::from_bytes(&[91u8; 32]);
         let reviewer = VerifiedPrincipal::test_support_from_verified_credential(
-            "reviewer:alice", "issuer:community", "credential:42",
+            "reviewer:alice",
+            "issuer:community",
+            "credential:42",
         );
         let proof_verifier = ReviewerProofVerifier::new(
-            Bindings { public_key: reviewer_signer.verifying_key().to_bytes() },
+            Bindings {
+                public_key: reviewer_signer.verifying_key().to_bytes(),
+            },
             store,
         );
         let g01 = iroka_g05_memory::KernelG01ReviewerProofAdapter::new(
@@ -835,30 +925,34 @@ mod canonical_reviewer_authority_tests {
             AllowDesignationKey,
         );
         let registry = iroka_g05_memory::SqliteG05AuthorityRegistry::open_in_memory().unwrap();
-        registry.designate_reviewer(
-            &owner,
-            &owner_tenant,
-            "org:alpha",
-            "reviewer:alice",
-            "reviewer-key-01",
-            "designation:1",
-            1,
-            1_000,
-            designation_valid_until,
-            1_100,
-            &AllowG02,
-            &g01,
-        ).unwrap();
-        if revoke {
-            registry.revoke_reviewer_designation(
+        registry
+            .designate_reviewer(
                 &owner,
                 &owner_tenant,
                 "org:alpha",
+                "reviewer:alice",
+                "reviewer-key-01",
                 "designation:1",
-                "action:revoke",
-                1_150,
+                1,
+                1_000,
+                designation_valid_until,
+                1_100,
                 &AllowG02,
-            ).unwrap();
+                &g01,
+            )
+            .unwrap();
+        if revoke {
+            registry
+                .revoke_reviewer_designation(
+                    &owner,
+                    &owner_tenant,
+                    "org:alpha",
+                    "designation:1",
+                    "action:revoke",
+                    1_150,
+                    &AllowG02,
+                )
+                .unwrap();
         }
         let authority = CanonicalG05ReviewerAuthority::new(registry, g01);
         Fixture {
@@ -907,7 +1001,8 @@ mod canonical_reviewer_authority_tests {
             issued_at: 1_100,
             expires_at: 1_300,
         };
-        let signature = fixture.reviewer_signer
+        let signature = fixture
+            .reviewer_signer
             .sign(&payload.signing_bytes().unwrap())
             .to_bytes()
             .to_vec();
@@ -957,7 +1052,10 @@ mod canonical_reviewer_authority_tests {
         let fixture = fixture(2_000, false);
         let mut receipt = signed_receipt(&fixture, "proof:wrong-tenant", "approval:wrong-tenant");
         receipt.tenant_ref = "tenant:other".into();
-        assert_eq!(verify(&fixture, &receipt), Err(BoundaryError::ReviewerNotAuthorized));
+        assert_eq!(
+            verify(&fixture, &receipt),
+            Err(BoundaryError::ReviewerNotAuthorized)
+        );
     }
 
     #[test]
@@ -966,21 +1064,38 @@ mod canonical_reviewer_authority_tests {
         let mut receipt = signed_receipt(&fixture, "proof:wrong-org", "approval:wrong-org");
         receipt.organization_ref = "org:other".into();
         receipt.subject_ref = "org:other".into();
-        assert_eq!(verify(&fixture, &receipt), Err(BoundaryError::ReviewerNotAuthorized));
+        assert_eq!(
+            verify(&fixture, &receipt),
+            Err(BoundaryError::ReviewerNotAuthorized)
+        );
     }
 
     #[test]
     fn rejects_expired_reviewer_designation() {
         let fixture = fixture(1_150, false);
-        let receipt = signed_receipt(&fixture, "proof:expired-designation", "approval:expired-designation");
-        assert_eq!(verify(&fixture, &receipt), Err(BoundaryError::ReviewerNotAuthorized));
+        let receipt = signed_receipt(
+            &fixture,
+            "proof:expired-designation",
+            "approval:expired-designation",
+        );
+        assert_eq!(
+            verify(&fixture, &receipt),
+            Err(BoundaryError::ReviewerNotAuthorized)
+        );
     }
 
     #[test]
     fn rejects_revoked_reviewer_designation() {
         let fixture = fixture(2_000, true);
-        let receipt = signed_receipt(&fixture, "proof:revoked-designation", "approval:revoked-designation");
-        assert_eq!(verify(&fixture, &receipt), Err(BoundaryError::ReviewerNotAuthorized));
+        let receipt = signed_receipt(
+            &fixture,
+            "proof:revoked-designation",
+            "approval:revoked-designation",
+        );
+        assert_eq!(
+            verify(&fixture, &receipt),
+            Err(BoundaryError::ReviewerNotAuthorized)
+        );
     }
 
     #[test]
@@ -999,6 +1114,9 @@ mod canonical_reviewer_authority_tests {
         let first = signed_receipt(&fixture, "proof:approval-first", "approval:single-use");
         let second = signed_receipt(&fixture, "proof:approval-second", "approval:single-use");
         assert_eq!(verify(&fixture, &first), Ok(()));
-        assert_eq!(verify(&fixture, &second), Err(BoundaryError::ApprovalReplay));
+        assert_eq!(
+            verify(&fixture, &second),
+            Err(BoundaryError::ApprovalReplay)
+        );
     }
 }

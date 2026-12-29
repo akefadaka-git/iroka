@@ -5,14 +5,13 @@
 //! content-free MemoryRecordMetadata remains outside the ciphertext.
 
 use crate::memory_boundary::{
-    BoundaryError, EncryptedPayload, MemoryAssociatedData, MemoryContentCipher,
-    MemoryRecordMetadata, MemoryClass as RuntimeMemoryClass,
-    MemoryLifecycleState as RuntimeLifecycleState, Purpose as RuntimePurpose,
-    Classification as RuntimeClassification,
+    BoundaryError, Classification as RuntimeClassification, EncryptedPayload, MemoryAssociatedData,
+    MemoryClass as RuntimeMemoryClass, MemoryContentCipher,
+    MemoryLifecycleState as RuntimeLifecycleState, MemoryRecordMetadata, Purpose as RuntimePurpose,
 };
 use iroka_g05_memory::{
-    Classification, LifecycleState, MemoryClass, MemoryRecord, Purpose,
-    RECORD_SCHEMA_ID, CONTRACT_VERSION,
+    Classification, LifecycleState, MemoryClass, MemoryRecord, Purpose, CONTRACT_VERSION,
+    RECORD_SCHEMA_ID,
 };
 use sha2::{Digest, Sha256};
 
@@ -38,8 +37,7 @@ pub fn seal_canonical_record<C: MemoryContentCipher>(
         format_version: CANONICAL_RECORD_FORMAT_VERSION,
         record: record.clone(),
     };
-    let plaintext = serde_jcs::to_vec(&envelope)
-        .map_err(|_| BoundaryError::IntegrityFailure)?;
+    let plaintext = serde_jcs::to_vec(&envelope).map_err(|_| BoundaryError::IntegrityFailure)?;
     cipher.seal(&plaintext, &associated_data(metadata))
 }
 
@@ -52,13 +50,12 @@ pub fn open_canonical_record<C: MemoryContentCipher>(
     payload: &EncryptedPayload,
 ) -> Result<MemoryRecord, BoundaryError> {
     let plaintext = cipher.open(payload, &associated_data(metadata))?;
-    let envelope: CanonicalRecordEnvelope = serde_json::from_slice(&plaintext)
-        .map_err(|_| BoundaryError::IntegrityFailure)?;
+    let envelope: CanonicalRecordEnvelope =
+        serde_json::from_slice(&plaintext).map_err(|_| BoundaryError::IntegrityFailure)?;
     if envelope.format_version != CANONICAL_RECORD_FORMAT_VERSION {
         return Err(BoundaryError::IntegrityFailure);
     }
-    let canonical = serde_jcs::to_vec(&envelope)
-        .map_err(|_| BoundaryError::IntegrityFailure)?;
+    let canonical = serde_jcs::to_vec(&envelope).map_err(|_| BoundaryError::IntegrityFailure)?;
     if canonical != plaintext {
         return Err(BoundaryError::IntegrityFailure);
     }
@@ -74,8 +71,8 @@ pub fn validate_record_binding(
 ) -> Result<(), BoundaryError> {
     let candidate = &record.candidate;
     let content_digest = iroka_g05_memory::sha256_hex(candidate.content.as_bytes());
-    let provenance_bytes = serde_jcs::to_vec(&candidate.provenance)
-        .map_err(|_| BoundaryError::IntegrityFailure)?;
+    let provenance_bytes =
+        serde_jcs::to_vec(&candidate.provenance).map_err(|_| BoundaryError::IntegrityFailure)?;
     let provenance_digest = hex_sha256(&provenance_bytes);
 
     if candidate.schema_id != RECORD_SCHEMA_ID
@@ -107,8 +104,12 @@ pub fn validate_record_binding(
         || record.updated_at < candidate.created_at
         || candidate.provenance.recorded_at < candidate.created_at
         || candidate.provenance.recorded_at > record.updated_at
-        || candidate.expires_at.is_some_and(|expires| expires <= candidate.created_at)
-        || record.approved_at.is_some_and(|approved| approved > record.updated_at)
+        || candidate
+            .expires_at
+            .is_some_and(|expires| expires <= candidate.created_at)
+        || record
+            .approved_at
+            .is_some_and(|approved| approved > record.updated_at)
         || (record.approved_at.is_some() != record.approved_by_ref.is_some())
         || (record.approved_at.is_some() != record.approval_ref.is_some())
     {

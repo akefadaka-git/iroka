@@ -422,7 +422,13 @@ impl OrganizationAuthorityResolver {
         let mut matched: Option<DelegationContext> = None;
         for delegation_id in ids {
             match self.resolve_delegation(
-                delegate, tenant, organization_id, &delegation_id, capability, now, max_age_secs,
+                delegate,
+                tenant,
+                organization_id,
+                &delegation_id,
+                capability,
+                now,
+                max_age_secs,
             ) {
                 Ok(context) => {
                     if matched.is_some() {
