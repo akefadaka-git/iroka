@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/iroka-kernel", "crates/iroka-g0"]
+members = ["crates/iroka-kernel", "crates/iroka-g0", "crates/iroka-cognitive"]
 
 [workspace.package]
 edition = "2021"
