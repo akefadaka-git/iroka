@@ -48,6 +48,7 @@ jobs:
       IROKA_TEST_PLAINTEXT_DATABASE_URL: postgres://postgres:iroka_admin@localhost:5433/iroka_test
       IROKA_TEST_EXPIRED_DATABASE_URL: postgres://postgres:iroka_admin@localhost:5434/iroka_test
       IROKA_TEST_ROTATED_DATABASE_URL: postgres://postgres:iroka_admin@localhost:5435/iroka_test
+      SSL_CERT_FILE: ${{ github.workspace }}/.ci/postgres-tls/ca.crt
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -122,6 +123,9 @@ jobs:
 
       - name: Run PostgreSQL security-store integration tests
         run: cargo test -p iroka-kernel --features postgres-integration --test postgres_security_store --locked
+
+      - name: Run disposable PostgreSQL G0 contract tests
+        run: cargo test -p iroka-g0-postgres --test postgres_g0_contract --locked -- --test-threads=1
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -A clippy::pedantic
