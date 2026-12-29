@@ -372,13 +372,10 @@ mod tests {
         // Keep the TCP destination fixed while changing only the TLS hostname.
         // This prevents DNS/socket failures from masquerading as hostname checks.
         wrong_host.hostaddr("127.0.0.1".parse().expect("valid loopback IP"));
-        let hostname_error = PostgresAuditChainReader::connect_verified(
-            wrong_host,
-            &ca,
-            "stream:tls-wrong-host",
-        )
-        .err()
-        .expect("a trusted CA must not make a wrong hostname acceptable");
+        let hostname_error =
+            PostgresAuditChainReader::connect_verified(wrong_host, &ca, "stream:tls-wrong-host")
+                .err()
+                .expect("a trusted CA must not make a wrong hostname acceptable");
         let hostname_error_text = format!("{hostname_error:#}").to_lowercase();
         assert!(
             hostname_error_text.contains("error performing tls handshake"),
