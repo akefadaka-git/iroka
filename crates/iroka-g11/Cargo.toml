@@ -1,0 +1,16 @@
+[package]
+name = "iroka-g11"
+version = "0.1.0"
+description = "Provider-neutral G11 checkpoint anchoring and read-only recovery verification contracts"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+sha2 = "=0.10.9"
+
+[lints]
+workspace = true
