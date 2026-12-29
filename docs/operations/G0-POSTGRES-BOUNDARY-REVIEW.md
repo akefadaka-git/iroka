@@ -8,7 +8,7 @@ This document is a code-review and infrastructure handoff checklist. It does not
 - [ ] Grant the function owner only the catalog visibility required for PID/backend-start liveness checks.
 - [ ] Grant runtime role EXECUTE on the liveness function and only the required G0 table operations.
 - [ ] Confirm runtime has no DDL, table ownership, TRUNCATE, or `pg_read_all_stats` membership.
-- [ ] Verify VerifyFull TLS with trusted CA and matching hostname; reject untrusted CA and hostname mismatch.
+- [ ] Verify mandatory TLS with trusted CA and matching hostname; reject untrusted CA and hostname mismatch.
 - [ ] Test admission versus activation races using independent connections.
 - [ ] Test permit durability after client/session loss and explicit completion semantics.
 - [ ] Test denied reconciliation audit, wrong actor/permit scope, live-backend refusal, and repeated liveness check in DELETE.
