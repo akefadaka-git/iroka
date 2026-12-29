@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Mutex;
 
-pub struct SqliteEncryptedMemoryRepository {
+pub(crate) struct SqliteEncryptedMemoryRepository {
     connection: Mutex<Connection>,
 }
 
@@ -26,7 +26,7 @@ type DurableActivationJournalRow = (
 
 impl SqliteEncryptedMemoryRepository {
     /// Open a disk-backed ciphertext database and an independently backed-up tombstone ledger.
-    pub fn open(
+    pub(crate) fn open(
         content_db_path: impl AsRef<Path>,
         tombstone_db_path: impl AsRef<Path>,
     ) -> Result<Self, BoundaryError> {
@@ -123,7 +123,7 @@ impl SqliteEncryptedMemoryRepository {
 
     /// Persist the exact activation intent before G01/G05 consumption. The row
     /// contains only digests and scope metadata; neither proof bytes nor plaintext.
-    pub fn begin_durable_activation(
+    pub(crate) fn begin_durable_activation(
         &self,
         operation_id: &str,
         receipt_digest: &str,
@@ -167,7 +167,7 @@ impl SqliteEncryptedMemoryRepository {
     /// Atomic CAS of the encrypted canonical record, activation journal and
     /// content-free G11 outbox. A committed operation is idempotent only when
     /// every immutable binding and the exact resulting event match.
-    pub fn commit_durable_activation(
+    pub(crate) fn commit_durable_activation(
         &self,
         operation_id: &str,
         receipt_digest: &str,
@@ -241,7 +241,7 @@ impl SqliteEncryptedMemoryRepository {
 
     /// Exact-receipt recovery lookup used after a crash that happened after
     /// the repository transaction committed but before the caller received it.
-    pub fn durable_activation_committed(
+    pub(crate) fn durable_activation_committed(
         &self, receipt_digest: &str, tenant_ref: &str, subject_ref: &str, memory_id: &str,
     ) -> Result<bool, BoundaryError> {
         let connection = self.connection.lock().map_err(|_| BoundaryError::RepositoryUnavailable)?;
@@ -255,7 +255,7 @@ impl SqliteEncryptedMemoryRepository {
 
     /// Register a derivative before deletion so it is captured by the same
     /// attached-database transaction that creates the tombstone and jobs.
-    pub fn register_derivative(
+    pub(crate) fn register_derivative(
         &self,
         tenant_ref: &str,
         subject_ref: &str,
