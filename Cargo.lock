@@ -450,6 +450,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "iroka-cognitive"
+version = "0.1.0"
+dependencies = [
+ "iroka-g0",
+]
+
+[[package]]
 name = "iroka-g0"
 version = "0.1.0"
 dependencies = [
