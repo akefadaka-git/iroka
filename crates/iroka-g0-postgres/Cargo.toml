@@ -14,7 +14,7 @@ postgres-openssl = "=0.5.3"
 
 [dev-dependencies]
 base64 = "=0.22.1"
-ed25519-dalek = "=2.2.0"
+ed25519-dalek = "=2.1.1"
 
 [lints]
 workspace = true
