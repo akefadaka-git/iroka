@@ -71,82 +71,82 @@ impl AuditChainReader for PostgresAuditChainReader {
                 break;
             }
             for row in rows {
-            let seq_i64: i64 = row
-                .try_get(0)
-                .map_err(|_| ChainReadError::IntegrityFailure)?;
-            let seq = u64::try_from(seq_i64).map_err(|_| ChainReadError::IntegrityFailure)?;
-            if seq == 0 || seq <= last {
-                return Err(ChainReadError::IntegrityFailure);
-            }
-            let event_id: String = row
-                .try_get(1)
-                .map_err(|_| ChainReadError::IntegrityFailure)?;
-            let correlation_id: String = row
-                .try_get(2)
-                .map_err(|_| ChainReadError::IntegrityFailure)?;
-            let subject: String = row
-                .try_get(3)
-                .map_err(|_| ChainReadError::IntegrityFailure)?;
-            let capability: String = row
-                .try_get(4)
-                .map_err(|_| ChainReadError::IntegrityFailure)?;
-            let resource: String = row
-                .try_get(5)
-                .map_err(|_| ChainReadError::IntegrityFailure)?;
-            let policy_version: String = row
-                .try_get(6)
-                .map_err(|_| ChainReadError::IntegrityFailure)?;
-            let decision: String = row
-                .try_get(7)
-                .map_err(|_| ChainReadError::IntegrityFailure)?;
-            let occurred_at: i64 = row
-                .try_get(8)
-                .map_err(|_| ChainReadError::IntegrityFailure)?;
-            let previous_hash: Vec<u8> = row
-                .try_get(9)
-                .map_err(|_| ChainReadError::IntegrityFailure)?;
-            let event_hash: Vec<u8> = row
-                .try_get(10)
-                .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let seq_i64: i64 = row
+                    .try_get(0)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let seq = u64::try_from(seq_i64).map_err(|_| ChainReadError::IntegrityFailure)?;
+                if seq == 0 || seq <= last {
+                    return Err(ChainReadError::IntegrityFailure);
+                }
+                let event_id: String = row
+                    .try_get(1)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let correlation_id: String = row
+                    .try_get(2)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let subject: String = row
+                    .try_get(3)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let capability: String = row
+                    .try_get(4)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let resource: String = row
+                    .try_get(5)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let policy_version: String = row
+                    .try_get(6)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let decision: String = row
+                    .try_get(7)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let occurred_at: i64 = row
+                    .try_get(8)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let previous_hash: Vec<u8> = row
+                    .try_get(9)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
+                let event_hash: Vec<u8> = row
+                    .try_get(10)
+                    .map_err(|_| ChainReadError::IntegrityFailure)?;
 
-            if occurred_at < 0
-                || !valid_field(&event_id)
-                || !valid_field(&correlation_id)
-                || !valid_field(&subject)
-                || !valid_field(&capability)
-                || !valid_field(&resource)
-                || !valid_field(&policy_version)
-                || !matches!(
-                    decision.as_str(),
-                    "ALLOW" | "DENY" | "REQUIRE_APPROVAL" | "ESCALATE"
-                )
-                || previous_hash.len() != 32
-                || event_hash.len() != 32
-                || previous_hash.as_slice() != previous.as_slice()
-            {
-                return Err(ChainReadError::IntegrityFailure);
-            }
+                if occurred_at < 0
+                    || !valid_field(&event_id)
+                    || !valid_field(&correlation_id)
+                    || !valid_field(&subject)
+                    || !valid_field(&capability)
+                    || !valid_field(&resource)
+                    || !valid_field(&policy_version)
+                    || !matches!(
+                        decision.as_str(),
+                        "ALLOW" | "DENY" | "REQUIRE_APPROVAL" | "ESCALATE"
+                    )
+                    || previous_hash.len() != 32
+                    || event_hash.len() != 32
+                    || previous_hash.as_slice() != previous.as_slice()
+                {
+                    return Err(ChainReadError::IntegrityFailure);
+                }
 
-            let expected = g11_hash(
-                &previous,
-                &event_id,
-                &correlation_id,
-                &subject,
-                &capability,
-                &resource,
-                &policy_version,
-                &decision,
-                occurred_at,
-            );
-            if event_hash.as_slice() != expected.as_slice() {
-                return Err(ChainReadError::IntegrityFailure);
-            }
-            first.get_or_insert(seq);
-            last = seq;
-            count = count
-                .checked_add(1)
-                .ok_or(ChainReadError::IntegrityFailure)?;
-            previous = expected;
+                let expected = g11_hash(
+                    &previous,
+                    &event_id,
+                    &correlation_id,
+                    &subject,
+                    &capability,
+                    &resource,
+                    &policy_version,
+                    &decision,
+                    occurred_at,
+                );
+                if event_hash.as_slice() != expected.as_slice() {
+                    return Err(ChainReadError::IntegrityFailure);
+                }
+                first.get_or_insert(seq);
+                last = seq;
+                count = count
+                    .checked_add(1)
+                    .ok_or(ChainReadError::IntegrityFailure)?;
+                previous = expected;
             }
         }
         tx.batch_execute("CLOSE iroka_g11_reader_cursor")
@@ -310,10 +310,9 @@ mod tests {
         assert_eq!(
             event_hash(&ZERO, 1),
             [
-                0xeb, 0x93, 0xbf, 0xe9, 0xdb, 0x2f, 0x04, 0xd3,
-                0x5a, 0xa5, 0x8f, 0x2d, 0xaf, 0xad, 0x96, 0x20,
-                0x49, 0xa9, 0xe4, 0xe7, 0xdd, 0x4f, 0xe9, 0xd3,
-                0xb7, 0x4b, 0x5a, 0x8b, 0xeb, 0x5a, 0xa7, 0xa3,
+                0xeb, 0x93, 0xbf, 0xe9, 0xdb, 0x2f, 0x04, 0xd3, 0x5a, 0xa5, 0x8f, 0x2d, 0xaf, 0xad,
+                0x96, 0x20, 0x49, 0xa9, 0xe4, 0xe7, 0xdd, 0x4f, 0xe9, 0xd3, 0xb7, 0x4b, 0x5a, 0x8b,
+                0xeb, 0x5a, 0xa7, 0xa3,
             ],
             "G0's canonical hash domain and field encoding must match exactly"
         );
