@@ -1,0 +1,39 @@
+name: IROKA web foundation verification
+
+on:
+  push:
+    branches: [feat/iroka-web-platform-foundation]
+    paths:
+      - "web/**"
+      - "docs/product/IROKA-WEB-PLATFORM-SCOPE.md"
+      - ".github/workflows/iroka-web-foundation.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "docs/product/IROKA-WEB-PLATFORM-SCOPE.md"
+      - ".github/workflows/iroka-web-foundation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iroka-web-foundation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact triggering revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Validate HTML, static assets and route contracts
+        run: python3 -m unittest discover -s web/tests -v
+      - name: Validate JavaScript syntax
+        run: node --check web/assets/iroka.js
+      - name: Check patch whitespace
+        run: git diff --check
