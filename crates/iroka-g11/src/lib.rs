@@ -302,6 +302,13 @@ impl CheckpointAnchor for MemoryAnchor {
             .unwrap_or((ZERO, 0));
         if p.previous_checkpoint_digest != previous { return Err(AnchorError::PreviousDigestMismatch); }
         if p.last_sequence <= sequence { return Err(AnchorError::SequenceConflict); }
+        if let Some(last) = history.last() {
+            if p.first_sequence != last.payload.first_sequence
+                || p.chain_format != last.payload.chain_format
+                || p.event_count <= last.payload.event_count {
+                return Err(AnchorError::SequenceConflict);
+            }
+        }
         history.push(record.clone());
         Ok(AnchorAppendOutcome::Inserted)
     }
@@ -398,6 +405,22 @@ mod tests {
         a.append_checkpoint(&first).unwrap();
         assert_eq!(a.append_checkpoint(&record(2, 20, 20, 20, [9; 32])), Err(AnchorError::PreviousDigestMismatch));
         assert_eq!(a.append_checkpoint(&record(2, 9, 9, 9, first.digest)), Err(AnchorError::SequenceConflict));
+    }
+
+    #[test]
+    fn anchor_rejects_non_monotonic_event_counts_and_chain_identity() {
+        let a = MemoryAnchor::default();
+        let first = record(1, 10, 9, 10, ZERO);
+        a.append_checkpoint(&first).unwrap();
+        let lower_count = record(2, 20, 8, 20, first.digest);
+        assert_eq!(a.append_checkpoint(&lower_count), Err(AnchorError::SequenceConflict));
+        let wrong_format_head = AuditHead {
+            first_sequence: 2, last_sequence: 20, event_count: 18,
+            head_event_hash: [20; 32], chain_format: "different-chain".to_owned(),
+        };
+        let wrong_format = CheckpointBuilder::build("stream:test", 2, &wrong_format_head,
+            first.digest, 1_700_000_002).unwrap();
+        assert_eq!(a.append_checkpoint(&wrong_format), Err(AnchorError::SequenceConflict));
     }
 
     #[test]
