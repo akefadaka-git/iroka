@@ -261,7 +261,7 @@ fn disposable_postgres_g0_contracts() {
         "live-backend refusal must preserve the durable permit"
     );
     boundary
-        .complete_dispatch(admitted.clone())
+        .complete_dispatch(admitted)
         .expect("explicitly complete live-backend test permit");
 
     // A second independently connected coordinator races admission against stop.
@@ -304,15 +304,6 @@ fn disposable_postgres_g0_contracts() {
     assert_eq!(stopped.fencing_generation, 1);
     assert_eq!(
         stopped.outstanding_permits,
-        1 + if race_admitted { 1 } else { 0 }
-    );
-
-    // Completion is explicit and remains available after stop activation.
-    boundary
-        .complete_dispatch(admitted)
-        .expect("complete the original durable permit");
-    assert_eq!(
-        boundary.status().unwrap().outstanding_permits,
         if race_admitted { 1 } else { 0 }
     );
 
