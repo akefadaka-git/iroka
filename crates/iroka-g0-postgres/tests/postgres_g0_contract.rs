@@ -214,7 +214,7 @@ fn disposable_postgres_g0_contracts() {
         .expect("complete the original durable permit");
     assert_eq!(
         boundary.status().unwrap().outstanding_permits,
-        u64::from(admission_result.is_ok())
+        if race_admitted { 1 } else { 0 }
     );
 
     // Default reconciliation authorization denies and leaves the permit intact.
@@ -233,15 +233,20 @@ fn disposable_postgres_g0_contracts() {
         "audit trigger must reject UPDATE"
     );
 
-    // Dropping a coordinator does not silently release its permit. Once its
-    // backend is gone, an explicitly authorized coordinator can reconcile it.
-    let orphan_owner = PostgresG0Boundary::connect(&url).expect("orphan owner coordinator");
-    let orphan = orphan_owner
-        .admit_dispatch(&actor, "permit:orphan")
-        .expect_err("stop is active; admission must be denied");
-    assert_eq!(orphan, iroka_g0_postgres::G0Error::Stopped);
-    drop(orphan_owner);
+    // The racing coordinator is dropped when its worker exits. Its permit remains
+    // durable, then an explicit authorizer can reconcile the now-dead backend.
+    drop(admission_result);
+    if race_admitted {
+        let reconciler = PostgresG0Boundary::connect_with_authorizer(
+            &url,
+            Arc::new(AllowOrphanReconciliation),
+        )
+        .expect("authorized reconciliation coordinator");
+        reconciler
+            .reconcile_orphan(&actor, "permit:race", NOW)
+            .expect("dead backend permit can be explicitly reconciled");
+    }
 
     let final_status = boundary.status().expect("final G0 status");
-    assert_eq!(final_status.outstanding_permits, u64::from(admission_result.is_ok()));
+    assert_eq!(final_status.outstanding_permits, 0);
 }
