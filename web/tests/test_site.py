@@ -33,9 +33,11 @@ class WebFoundationTests(unittest.TestCase):
         js = (WEB / "assets/iroka.js").read_text(encoding="utf-8")
         for route in ("/signin", "/workspace", "/admin", "/status", "/security", "/developer"):
             self.assertIn(f'"{route}"', js)
-        self.assertIn("ADMIN ACCESS BLOCKED", js)
-        self.assertIn("LIVE STATUS UNKNOWN", js)
-        self.assertIn("AUTHENTICATION NOT AVAILABLE", js)
+        self.assertIn('api("/v1/auth/login"', js)
+        self.assertIn('api("/v1/me")', js)
+        self.assertIn('api("/v1/admin/overview")', js)
+        self.assertIn('api("/v1/conversations")', js)
+        self.assertIn("administrator permission", js.lower())
 
     def test_no_fake_metrics_or_demo_credentials(self):
         combined = "\n".join(p.read_text(encoding="utf-8") for p in WEB.rglob("*") if p.is_file() and (p.suffix in {".html", ".css", ".js"} or p.name == ".htaccess"))
