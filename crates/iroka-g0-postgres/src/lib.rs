@@ -108,13 +108,12 @@ impl PostgresG0Boundary {
         let mut config = Config::from_str(database_url).map_err(|_| G0Error::InvalidInput)?;
         config.ssl_mode(SslMode::VerifyFull);
 
-        let mut builder = SslConnector::builder(SslMethod::tls()).map_err(|_| G0Error::Unavailable)?;
-        builder.set_verify(SslVerifyMode::PEER);
-        builder.set_default_verify_paths().map_err(|_| G0Error::Unavailable)?;
-        let tls = MakeTlsConnector::new(builder.build());
-
-        let dispatch = config.connect(tls.clone()).map_err(|_| G0Error::Unavailable)?;
-        let control = config.connect(tls).map_err(|_| G0Error::Unavailable)?;
+        let dispatch = config
+            .connect(make_tls_connector()?)
+            .map_err(|_| G0Error::Unavailable)?;
+        let control = config
+            .connect(make_tls_connector()?)
+            .map_err(|_| G0Error::Unavailable)?;
 
         Ok(Self {
             dispatch: Mutex::new(dispatch),
@@ -329,11 +328,18 @@ impl PostgresG0Boundary {
     }
 }
 
-fn map_lock(error: TryLockError<std::sync::MutexGuard<'_, Client>>) -> G0Error {
+fn map_lock<T>(error: TryLockError<T>) -> G0Error {
     match error {
         TryLockError::WouldBlock => G0Error::Busy,
         TryLockError::Poisoned(_) => G0Error::Unavailable,
     }
+}
+
+fn make_tls_connector() -> Result<MakeTlsConnector, G0Error> {
+    let mut builder = SslConnector::builder(SslMethod::tls()).map_err(|_| G0Error::Unavailable)?;
+    builder.set_verify(SslVerifyMode::PEER);
+    builder.set_default_verify_paths().map_err(|_| G0Error::Unavailable)?;
+    Ok(MakeTlsConnector::new(builder.build()))
 }
 
 fn valid_field(value: &str) -> bool {
@@ -372,13 +378,5 @@ mod tests {
         assert!(!valid_field(&"x".repeat(513)));
     }
 
-    #[test]
-    fn default_reconciliation_authorizer_denies() {
-        struct Principal;
-        let _ = Principal;
-        let deny = DenyOrphanReconciliation;
-        // No public constructor for VerifiedPrincipal exists outside the
-        // trusted Kernel, so authorization cannot be fabricated in this crate.
-        let _ = deny;
-    }
+
 }
