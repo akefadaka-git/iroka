@@ -2,7 +2,7 @@ name: G11 PostgreSQL read-only chain reader acceptance
 
 on:
   push:
-    branches: [feat/g11-postgres-readonly-reader-s1, feat/g11-reader-snapshot-tls-s2]
+    branches: [feat/g11-postgres-readonly-reader-s1, feat/g11-reader-snapshot-tls-s2, feat/g11-db-identity-binding-s3]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -109,4 +109,4 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
-          git push origin "HEAD:refs/heads/feat/g11-postgres-readonly-reader-s1"
+          git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
