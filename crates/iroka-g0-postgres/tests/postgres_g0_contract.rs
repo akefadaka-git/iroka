@@ -373,7 +373,7 @@ fn disposable_postgres_g0_contracts() {
             permit_scoped.reconcile_orphan(&actor, "permit:race", NOW),
             Err(iroka_g0_postgres::G0Error::Unauthorized)
         );
-        let denied = admin_client_for_audit();
+        let mut denied = admin_client_for_audit();
         let count: i64 = denied
             .query_one(
                 "SELECT count(*) FROM iroka_g0_lifecycle_audit
