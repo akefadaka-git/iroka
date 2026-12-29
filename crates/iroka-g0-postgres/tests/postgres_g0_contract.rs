@@ -46,7 +46,9 @@ impl OrphanReconciliationAuthorizer for AllowOrphanReconciliation {
 fn tls_connector() -> MakeTlsConnector {
     let mut builder = SslConnector::builder(SslMethod::tls()).expect("TLS builder");
     builder.set_verify(SslVerifyMode::PEER);
-    let ca = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path"));
+    let ca = PathBuf::from(
+        std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path"),
+    );
     builder.set_ca_file(ca).expect("load disposable CI CA");
     let mut connector = MakeTlsConnector::new(builder.build());
     connector.set_callback(|config, _domain| {
@@ -170,12 +172,19 @@ fn disposable_postgres_g0_contracts() {
     let boundary = PostgresG0Boundary::connect_with_ca(&url, &control, &ca)
     .expect("runtime G0 TLS connections");
     // Negative privilege checks: dispatch identity cannot mutate the stop or truncate audit.
-    let mut dispatch_probe = Config::from_str(&url).expect("dispatch URL").connect(tls_connector()).expect("dispatch TLS");
+    let mut dispatch_probe = Config::from_str(&url)
+        .expect("dispatch URL")
+        .connect(tls_connector())
+        .expect("dispatch TLS");
     assert!(dispatch_probe.execute(
         "UPDATE iroka_g0_emergency_stop SET active = FALSE WHERE singleton_key = TRUE", &[]
     ).is_err(), "dispatch identity must not change emergency-stop state");
-    assert!(dispatch_probe.batch_execute("TRUNCATE iroka_g0_lifecycle_audit").is_err(),
-        "dispatch identity must not truncate lifecycle audit");
+    assert!(
+        dispatch_probe
+            .batch_execute("TRUNCATE iroka_g0_lifecycle_audit")
+            .is_err(),
+        "dispatch identity must not truncate lifecycle audit"
+    );
     drop(dispatch_probe);
 
     let initial = boundary.status().expect("read initialized stop state");
@@ -218,8 +227,11 @@ fn disposable_postgres_g0_contracts() {
     let stopper = thread::spawn(move || {
         let stop = PostgresG0Boundary::connect_with_ca(
             &stop_url,
-            &std::env::var("IROKA_TEST_CONTROL_DATABASE_URL").expect("disposable control URL"),
-            &PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path")),
+            &std::env::var("IROKA_TEST_CONTROL_DATABASE_URL")
+                .expect("disposable control URL"),
+            &PathBuf::from(
+                std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path"),
+            ),
         )
         .expect("stop coordinator");
         stop_barrier.wait();
@@ -265,19 +277,31 @@ fn disposable_postgres_g0_contracts() {
     // Audit mutation and TRUNCATE are rejected by the trigger and grants.
     assert!(admin().batch_execute("UPDATE iroka_g0_lifecycle_audit SET event_type = event_type").is_err(),
         "audit trigger must reject UPDATE");
-    assert!(admin().batch_execute("TRUNCATE iroka_g0_lifecycle_audit").is_err(),
-        "statement trigger must reject TRUNCATE");
+    assert!(
+        admin()
+            .batch_execute("TRUNCATE iroka_g0_lifecycle_audit")
+            .is_err(),
+        "statement trigger must reject TRUNCATE"
+    );
 
     // The racing coordinator is dropped when its worker exits. Its permit remains
     // durable, then an explicit authorizer can reconcile the now-dead backend.
     drop(admission_result);
     if race_admitted {
         let reconciler_a = PostgresG0Boundary::connect_with_authorizer_and_ca(
-            &url, &control, Arc::new(AllowOrphanReconciliation), &ca,
-        ).expect("first authorized reconciliation coordinator");
+            &url,
+            &control,
+            Arc::new(AllowOrphanReconciliation),
+            &ca,
+        )
+        .expect("first authorized reconciliation coordinator");
         let reconciler_b = PostgresG0Boundary::connect_with_authorizer_and_ca(
-            &url, &control, Arc::new(AllowOrphanReconciliation), &ca,
-        ).expect("second authorized reconciliation coordinator");
+            &url,
+            &control,
+            Arc::new(AllowOrphanReconciliation),
+            &ca,
+        )
+        .expect("second authorized reconciliation coordinator");
         let reconcile_barrier = Arc::new(Barrier::new(3));
         let barrier_a = Arc::clone(&reconcile_barrier);
         let actor_a = actor.clone();
