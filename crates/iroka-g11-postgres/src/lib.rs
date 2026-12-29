@@ -135,7 +135,7 @@ fn g11_hash(previous: &[u8; 32], event_id: &str, correlation_id: &str, subject: 
         hash.update(bytes);
     }
     let mut hash = Sha256::new();
-    hash.update(b"IROKA:G11:AUDIT-EVENT:V1\\0");
+    hash.update(b"IROKA:G11:AUDIT-EVENT:V1\0");
     for value in [
         previous.as_slice(), event_id.as_bytes(), correlation_id.as_bytes(),
         subject.as_bytes(), capability.as_bytes(), resource.as_bytes(),
