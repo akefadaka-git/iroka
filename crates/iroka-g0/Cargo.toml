@@ -1,0 +1,23 @@
+[package]
+name = "iroka-g0"
+version = "0.1.0"
+description = "PostgreSQL-backed emergency-stop authority and reconciliation boundary"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+test-support = ["iroka-kernel/test-support"]
+
+[dependencies]
+iroka-kernel = { path = "../iroka-kernel" }
+postgres = "=0.19.15"
+postgres-native-tls = "=0.5.3"
+native-tls = "=0.2.18"
+sha2 = "=0.10.9"
+
+[dev-dependencies]
+ed25519-dalek = { version = "=2.1.1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true
