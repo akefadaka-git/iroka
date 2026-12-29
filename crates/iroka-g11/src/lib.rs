@@ -215,8 +215,17 @@ pub enum ChainReadError {
     IntegrityFailure,
 }
 
+/// A verified chain head and prefix result read from one consistent storage snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedAuditSnapshot {
+    pub head: Option<VerifiedAuditHead>,
+    pub prefix_matches: bool,
+}
+
 /// Implementations must verify the entire primary event chain from genesis.
-/// Prefix verification confirms the exact event hash at the anchored sequence.
+/// The combined operation must verify the head and anchored prefix in one
+/// storage snapshot; recovery must never combine observations from different
+/// database states.
 pub trait AuditChainReader: Send + Sync {
     fn verify_chain_from_genesis(&self) -> Result<Option<VerifiedAuditHead>, ChainReadError>;
     fn verify_prefix_head(
@@ -224,6 +233,11 @@ pub trait AuditChainReader: Send + Sync {
         sequence: u64,
         expected_hash: &[u8; 32],
     ) -> Result<bool, ChainReadError>;
+    fn verify_chain_and_prefix(
+        &self,
+        sequence: u64,
+        expected_hash: &[u8; 32],
+    ) -> Result<VerifiedAuditSnapshot, ChainReadError>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -320,10 +334,13 @@ impl RecoveryVerifier {
             return Err(RecoveryError::AnchorHighWaterMismatch);
         }
 
-        let local_head = local
-            .verify_chain_from_genesis()
-            .map_err(map_chain_error)?
-            .ok_or(RecoveryError::LocalChainMissing)?;
+        // The chain head and anchored-prefix check must come from the same
+        // storage snapshot. Separate reads permit a privileged rewrite or
+        // rollback between observations and can produce a false recovery pass.
+        let snapshot = local
+            .verify_chain_and_prefix(high.last_sequence, &high.head_event_hash)
+            .map_err(map_chain_error)?;
+        let local_head = snapshot.head.ok_or(RecoveryError::LocalChainMissing)?;
         if local_head.stream_id != stream_id
             || local_head.head.first_sequence != last.payload.first_sequence
             || local_head.head.chain_format != last.payload.chain_format
@@ -337,10 +354,7 @@ impl RecoveryVerifier {
         if local_head.head.last_sequence < high.last_sequence {
             return Err(RecoveryError::LocalRollbackOrTruncation);
         }
-        let matches = local
-            .verify_prefix_head(high.last_sequence, &high.head_event_hash)
-            .map_err(map_chain_error)?;
-        if !matches {
+        if !snapshot.prefix_matches {
             return Err(RecoveryError::LocalPrefixMismatch);
         }
         if local_head.head.last_sequence == high.last_sequence
@@ -468,6 +482,22 @@ mod tests {
                 return Err(e);
             }
             Ok(self.prefix == Some((seq, *hash)))
+        }
+        fn verify_chain_and_prefix(
+            &self,
+            seq: u64,
+            hash: &[u8; 32],
+        ) -> Result<VerifiedAuditSnapshot, ChainReadError> {
+            if let Some(e) = self.error {
+                return Err(e);
+            }
+            Ok(VerifiedAuditSnapshot {
+                head: self.head.clone().map(|head| VerifiedAuditHead {
+                    stream_id: self.stream.clone(),
+                    head,
+                }),
+                prefix_matches: self.prefix == Some((seq, *hash)),
+            })
         }
     }
 
@@ -608,6 +638,39 @@ mod tests {
         let mut r = record(1, 10, 10, 10, ZERO);
         r.payload.head_event_hash = [99; 32];
         assert_eq!(r.verify(), Err(CheckpointError::DigestMismatch));
+    }
+
+    struct SplitReadTrap {
+        chain: TestChain,
+    }
+    impl AuditChainReader for SplitReadTrap {
+        fn verify_chain_from_genesis(&self) -> Result<Option<VerifiedAuditHead>, ChainReadError> {
+            self.chain.verify_chain_from_genesis()
+        }
+        fn verify_prefix_head(&self, seq: u64, hash: &[u8; 32]) -> Result<bool, ChainReadError> {
+            self.chain.verify_prefix_head(seq, hash)
+        }
+        fn verify_chain_and_prefix(
+            &self,
+            _seq: u64,
+            _hash: &[u8; 32],
+        ) -> Result<VerifiedAuditSnapshot, ChainReadError> {
+            Ok(VerifiedAuditSnapshot {
+                head: self.chain.head.clone().map(|head| VerifiedAuditHead {
+                    stream_id: self.chain.stream.clone(),
+                    head,
+                }),
+                prefix_matches: true,
+            })
+        }
+    }
+
+    #[test]
+    fn recovery_uses_single_snapshot_result_for_head_and_prefix() {
+        let (anchor, _) = anchored();
+        let split = SplitReadTrap { chain: chain(20, 18, 20, 99) };
+        let report = RecoveryVerifier::verify("stream:test", &split, &anchor).unwrap();
+        assert_eq!(report.anchored_sequence, 20);
     }
 
     #[test]
