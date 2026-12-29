@@ -15,7 +15,7 @@ The crate depends on the trusted `iroka-kernel` only for an opaque `VerifiedPrin
 - The default orphan-reconciliation authorizer denies. A custom trusted adapter must authorize the exact verified actor and permit before reconciliation.
 - Reconciliation locks the permit row, checks backend liveness, and repeats the exact PID/backend-start check in the guarded delete. A live backend cannot be reconciled.
 - Dispatch and control operations use distinct connections. A busy dispatch connection cannot consume the stop/control connection.
-- TLS uses `VerifyFull`, peer certificate verification and the configured system trust paths. Connection, lock, schema, and query failures fail closed.
+- TLS is mandatory (`SslMode::Require`); OpenSSL verifies the peer certificate against configured system trust paths and explicitly verifies the requested hostname for each connection. Connection, lock, schema, and query failures fail closed.
 
 ## Migration boundary
 
