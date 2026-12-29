@@ -51,8 +51,8 @@ CREATE INDEX IF NOT EXISTS audit_events_created_idx ON audit_events(created_at D
 
 CREATE TABLE IF NOT EXISTS login_attempts (
     id UUID PRIMARY KEY,
-    email TEXT NOT NULL,
+    email_hash BYTEA NOT NULL,
     succeeded BOOLEAN NOT NULL,
     attempted_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS login_attempts_email_time_idx ON login_attempts(email, attempted_at DESC);
+CREATE INDEX IF NOT EXISTS login_attempts_email_time_idx ON login_attempts(email_hash, attempted_at DESC);
