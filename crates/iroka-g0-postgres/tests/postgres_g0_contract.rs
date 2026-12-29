@@ -38,7 +38,9 @@ impl OrphanReconciliationAuthorizer for AllowOrphanReconciliation {
         _actor: &iroka_kernel::VerifiedPrincipal,
         _permit_id: &str,
         _now: u64,
-    ) -> bool { true }
+    ) -> bool {
+        true
+    }
 }
 
 struct ScopedOrphanReconciliation {
@@ -69,7 +71,9 @@ fn tls_connector() -> MakeTlsConnector {
     connector
 }
 
-fn admin_client_for_audit() -> Client { admin() }
+fn admin_client_for_audit() -> Client {
+    admin()
+}
 
 fn admin() -> Client {
     let url = std::env::var("IROKA_TEST_ADMIN_DATABASE_URL").expect("disposable admin URL");
@@ -244,7 +248,8 @@ fn disposable_postgres_g0_contracts() {
             permit_id: "permit:durable-1".into(),
         }),
         &ca,
-    ).expect("live-backend reconciliation coordinator");
+    )
+    .expect("live-backend reconciliation coordinator");
     assert_eq!(
         live_reconciler.reconcile_orphan(&actor, "permit:durable-1", NOW),
         Err(iroka_g0_postgres::G0Error::LiveBackend),
@@ -255,7 +260,8 @@ fn disposable_postgres_g0_contracts() {
         1,
         "live-backend refusal must preserve the durable permit"
     );
-    boundary.complete_dispatch(admitted)
+    boundary
+        .complete_dispatch(admitted)
         .expect("explicitly complete live-backend test permit");
 
     // A second independently connected coordinator races admission against stop.
@@ -317,14 +323,16 @@ fn disposable_postgres_g0_contracts() {
             Err(iroka_g0_postgres::G0Error::Unauthorized)
         );
         let denied = admin_client_for_audit();
-        let row = denied.query_one(
-            "SELECT actor_subject, permit_id, fencing_generation
-             FROM iroka_g0_lifecycle_audit
-             WHERE event_type = 'orphan_reconciliation_denied'
-               AND actor_subject = $1 AND permit_id = $2
-             ORDER BY event_id DESC LIMIT 1",
-            &[&actor.subject(), &"permit:race"],
-        ).expect("default-deny audit row");
+        let row = denied
+            .query_one(
+                "SELECT actor_subject, permit_id, fencing_generation
+                 FROM iroka_g0_lifecycle_audit
+                 WHERE event_type = 'orphan_reconciliation_denied'
+                   AND actor_subject = $1 AND permit_id = $2
+                 ORDER BY event_id DESC LIMIT 1",
+                &[&actor.subject(), &"permit:race"],
+            )
+            .expect("default-deny audit row");
         let denied_actor: String = row.get(0);
         let denied_permit: String = row.get(1);
         let denied_generation: i64 = row.get(2);
@@ -336,13 +344,15 @@ fn disposable_postgres_g0_contracts() {
         // actor/permit scope; the denial itself must be durably audited.
         let other_actor = principal_with_subject("principal:g0-other");
         let actor_scoped = PostgresG0Boundary::connect_with_authorizer_and_ca(
-            &url, &control,
+            &url,
+            &control,
             Arc::new(ScopedOrphanReconciliation {
                 actor_subject: actor.subject().to_owned(),
                 permit_id: "permit:race".into(),
             }),
             &ca,
-        ).expect("actor-scoped reconciler");
+        )
+        .expect("actor-scoped reconciler");
         assert_eq!(
             actor_scoped.reconcile_orphan(&other_actor, "permit:race", NOW),
             Err(iroka_g0_postgres::G0Error::Unauthorized)
@@ -356,20 +366,27 @@ fn disposable_postgres_g0_contracts() {
                 permit_id: "permit:another".into(),
             }),
             &ca,
-        ).expect("permit-scoped reconciler");
+        )
+        .expect("permit-scoped reconciler");
         assert_eq!(
             permit_scoped.reconcile_orphan(&actor, "permit:race", NOW),
             Err(iroka_g0_postgres::G0Error::Unauthorized)
         );
         let denied = admin_client_for_audit();
-        let count: i64 = denied.query_one(
-            "SELECT count(*) FROM iroka_g0_lifecycle_audit
-             WHERE event_type = 'orphan_reconciliation_denied'
-               AND permit_id = 'permit:race'
-               AND actor_subject IN ($1, $2)",
-            &[&other_actor.subject(), &actor.subject()],
-        ).expect("scoped denial audit count").get(0);
-        assert_eq!(count, 2, "wrong actor and wrong permit scope each need an audit row");
+        let count: i64 = denied
+            .query_one(
+                "SELECT count(*) FROM iroka_g0_lifecycle_audit
+                 WHERE event_type = 'orphan_reconciliation_denied'
+                   AND permit_id = 'permit:race'
+                   AND actor_subject IN ($1, $2)",
+                &[&other_actor.subject(), &actor.subject()],
+            )
+            .expect("scoped denial audit count")
+            .get(0);
+        assert_eq!(
+            count, 3,
+            "default denial plus wrong actor and wrong permit scope must each be audited"
+        );
         assert_eq!(
             boundary.status().unwrap().outstanding_permits,
             1,
