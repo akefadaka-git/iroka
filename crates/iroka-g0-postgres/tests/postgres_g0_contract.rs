@@ -258,13 +258,12 @@ fn disposable_postgres_g0_contracts() {
     // durable, then an explicit authorizer can reconcile the now-dead backend.
     drop(admission_result);
     if race_admitted {
-        let reconciler =
-            PostgresG0Boundary::connect_with_authorizer_and_ca(
-                &url,
-                Arc::new(AllowOrphanReconciliation),
-                &PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path")),
-            )
-                .expect("authorized reconciliation coordinator");
+        let reconciler = PostgresG0Boundary::connect_with_authorizer_and_ca(
+            &url,
+            Arc::new(AllowOrphanReconciliation),
+            &PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path")),
+        )
+        .expect("authorized reconciliation coordinator");
         reconciler
             .reconcile_orphan(&actor, "permit:race", NOW)
             .expect("dead backend permit can be explicitly reconciled");
