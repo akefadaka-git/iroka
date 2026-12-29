@@ -12,5 +12,10 @@ postgres = "=0.19.9"
 openssl = "=0.10.81"
 postgres-openssl = "=0.5.3"
 
+[dev-dependencies]
+base64 = "=0.22.1"
+ed25519-dalek = "=2.2.0"
+serde_json = "=1.0.145"
+
 [lints]
 workspace = true
