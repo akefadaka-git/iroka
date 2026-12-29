@@ -1,4 +1,5 @@
 use std::{
+    str::FromStr,
     sync::{Arc, Barrier},
     thread,
 };
@@ -6,7 +7,7 @@ use std::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use ed25519_dalek::{Signer, SigningKey};
 use iroka_kernel::{
-    Ed25519CredentialVerifier, NoRevocations, RevocationChecker, RevocationError,
+    Ed25519CredentialVerifier, RevocationChecker, RevocationError,
     SignedTrustBundle, SqliteSecurityStore, TrustBundlePayload, TrustRoot, TrustedKey,
 };
 use iroka_g0_postgres::{
@@ -55,13 +56,10 @@ fn tls_connector() -> MakeTlsConnector {
 
 fn admin() -> Client {
     let url = std::env::var("IROKA_TEST_ADMIN_DATABASE_URL").expect("disposable admin URL");
-    Config::new()
-        .user("postgres")
-        .password("iroka_admin")
-        .host("localhost")
-        .dbname("iroka_test")
+    Config::from_str(&url)
+        .expect("valid disposable admin URL")
         .connect(tls_connector())
-        .unwrap_or_else(|error| panic!("admin TLS connection failed: {error}; URL configured: {}", !url.is_empty()))
+        .expect("admin TLS connection")
 }
 
 fn runtime_url() -> String {
@@ -199,14 +197,15 @@ fn disposable_postgres_g0_contracts() {
     let admission_result = admission.join().expect("admission thread joins");
     let generation = stopper.join().expect("stop thread joins").expect("stop activates");
     assert_eq!(generation, 1);
+    let race_admitted = admission_result.is_ok();
     assert!(matches!(
-        admission_result,
+        &admission_result,
         Ok(_) | Err(iroka_g0_postgres::G0Error::Stopped)
     ));
     let stopped = boundary.status().expect("observe durable stop");
     assert!(stopped.active);
     assert_eq!(stopped.fencing_generation, 1);
-    assert_eq!(stopped.outstanding_permits, 1 + u64::from(admission_result.is_ok()));
+    assert_eq!(stopped.outstanding_permits, 1 + u64::from(race_admitted));
 
     // Completion is explicit and remains available after stop activation.
     boundary
