@@ -1,4 +1,5 @@
 name: PR150 merge reconciliation and exact-SHA acceptance
+# Retry after the security-store interface union repair.
 
 on:
   push:

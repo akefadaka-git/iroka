@@ -23,18 +23,22 @@ pub enum SecurityStoreError {
     Rollback,
     ConflictingVersion,
     InvalidVersion,
+    AuthorityCheckpointRollback,
+    AuthorityCheckpointConflict,
+    SignerRevoked,
+    CommandConflict,
     Revoked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ApprovalConsumptionError {
+pub enum ApprovalConsumptionError {
     Store(SecurityStoreError),
     SigningKeyRevoked,
     ApprovalRevoked,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum RevocationTarget {
+pub enum RevocationTarget {
     Credential {
         issuer: String,
         credential_id: String,
@@ -58,7 +62,7 @@ pub(crate) enum RevocationTarget {
     },
 }
 
-pub(crate) struct ApprovalReceipt<'a> {
+pub struct ApprovalReceipt<'a> {
     pub approval_id: &'a str,
     pub payload_digest: &'a [u8],
     pub owner_subject: &'a str,
@@ -120,6 +124,24 @@ pub(crate) enum OrganizationMutation {
     },
 }
 
+/// SQLite implementation is suitable only when its database and backup domain
+/// are independently protected from the authority-registry database.
+pub trait AuthorityCheckpointStore: Send + Sync {
+    fn advance_checkpoint(
+        &self,
+        registry: &str,
+        revision: u64,
+        digest: &[u8],
+    ) -> Result<(), SecurityStoreError>;
+
+    fn verify_checkpoint(
+        &self,
+        registry: &str,
+        revision: u64,
+        digest: &[u8],
+    ) -> Result<(), SecurityStoreError>;
+}
+
 pub struct SqliteSecurityStore {
     connection: Mutex<Connection>,
 }
@@ -152,6 +174,113 @@ impl SqliteSecurityStore {
         }
         let connection = Connection::open(path).map_err(|_| SecurityStoreError::Unavailable)?;
         Self::from_connection(connection)
+    }
+
+    /// Advance a monotonic checkpoint held in this security database, which MUST
+    /// be provisioned and backed up independently from the authority-registry database.
+    pub(crate) fn advance_authority_checkpoint(
+        &self,
+        registry: &str,
+        revision: u64,
+        digest: &[u8],
+    ) -> Result<(), SecurityStoreError> {
+        if !matches!(
+            registry,
+            "identity_roots" | "identity_succession" | "compatibility"
+        ) || revision == 0
+            || digest.len() != 32
+        {
+            return Err(SecurityStoreError::InvalidVersion);
+        }
+        let revision = i64::try_from(revision).map_err(|_| SecurityStoreError::InvalidVersion)?;
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        let current: Option<(i64, Vec<u8>)> = transaction
+            .query_row(
+                "SELECT revision,digest FROM authority_registry_checkpoints WHERE registry=?1",
+                params![registry],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        if let Some((old_revision, old_digest)) = current {
+            if revision < old_revision {
+                return Err(SecurityStoreError::AuthorityCheckpointRollback);
+            }
+            if revision == old_revision {
+                if old_digest.as_slice() != digest {
+                    return Err(SecurityStoreError::AuthorityCheckpointConflict);
+                }
+                transaction
+                    .commit()
+                    .map_err(|_| SecurityStoreError::Unavailable)?;
+                return Ok(());
+            }
+        }
+        transaction
+            .execute(
+                "INSERT INTO authority_registry_checkpoints(registry,revision,digest)
+                 VALUES(?1,?2,?3)
+                 ON CONFLICT(registry) DO UPDATE SET revision=excluded.revision,digest=excluded.digest",
+                params![registry, revision, digest],
+            )
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        transaction
+            .commit()
+            .map_err(|_| SecurityStoreError::Unavailable)
+    }
+
+    /// Require exact agreement with the independently stored monotonic checkpoint.
+    pub(crate) fn verify_authority_checkpoint(
+        &self,
+        registry: &str,
+        revision: u64,
+        digest: &[u8],
+    ) -> Result<(), SecurityStoreError> {
+        if !matches!(
+            registry,
+            "identity_roots" | "identity_succession" | "compatibility"
+        ) || revision == 0
+            || digest.len() != 32
+        {
+            return Err(SecurityStoreError::InvalidVersion);
+        }
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        let current: Option<(i64, Vec<u8>)> = connection
+            .query_row(
+                "SELECT revision,digest FROM authority_registry_checkpoints WHERE registry=?1",
+                params![registry],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        match current {
+            Some((stored_revision, stored_digest))
+                if stored_revision
+                    == i64::try_from(revision)
+                        .map_err(|_| SecurityStoreError::InvalidVersion)?
+                    && stored_digest.as_slice() == digest =>
+            {
+                Ok(())
+            }
+            Some((stored_revision, _))
+                if stored_revision
+                    > i64::try_from(revision)
+                        .map_err(|_| SecurityStoreError::InvalidVersion)? =>
+            {
+                Err(SecurityStoreError::AuthorityCheckpointRollback)
+            }
+            Some(_) => Err(SecurityStoreError::AuthorityCheckpointConflict),
+            None => Err(SecurityStoreError::Unavailable),
+        }
     }
 
     pub fn open_in_memory() -> Result<Self, SecurityStoreError> {
@@ -189,6 +318,11 @@ impl SqliteSecurityStore {
                digest BLOB NOT NULL,
                issued_at INTEGER NOT NULL,
                expires_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS authority_registry_checkpoints (
+               registry TEXT PRIMARY KEY,
+               revision INTEGER NOT NULL CHECK(revision > 0),
+               digest BLOB NOT NULL CHECK(length(digest) = 32)
              );
              CREATE TABLE IF NOT EXISTS revoked_credentials (
                issuer TEXT NOT NULL, credential_id TEXT NOT NULL,
@@ -1104,6 +1238,26 @@ impl SqliteSecurityStore {
         tx.commit()
             .map_err(|_| ApprovalConsumptionError::Store(SecurityStoreError::Unavailable))?;
         Ok(true)
+    }
+}
+
+impl AuthorityCheckpointStore for SqliteSecurityStore {
+    fn advance_checkpoint(
+        &self,
+        registry: &str,
+        revision: u64,
+        digest: &[u8],
+    ) -> Result<(), SecurityStoreError> {
+        self.advance_authority_checkpoint(registry, revision, digest)
+    }
+
+    fn verify_checkpoint(
+        &self,
+        registry: &str,
+        revision: u64,
+        digest: &[u8],
+    ) -> Result<(), SecurityStoreError> {
+        self.verify_authority_checkpoint(registry, revision, digest)
     }
 }
 
