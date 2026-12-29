@@ -51,16 +51,26 @@ impl AuditChainReader for PostgresAuditChainReader {
             .read_only(true)
             .start()
             .map_err(|_| ChainReadError::Unavailable)?;
-        let rows = tx
-            .query(SELECT_CHAIN, &[])
-            .map_err(|_| ChainReadError::Unavailable)?;
+        tx.batch_execute(&format!(
+            "DECLARE iroka_g11_reader_cursor NO SCROLL CURSOR FOR {SELECT_CHAIN}"
+        ))
+        .map_err(|_| ChainReadError::Unavailable)?;
 
         let mut previous = ZERO;
         let mut first = None;
         let mut last = 0_u64;
         let mut count = 0_u64;
 
-        for row in rows {
+        loop {
+            // Fetch fixed-size batches so a long-lived audit chain does not
+            // require loading the entire table into process memory.
+            let rows = tx
+                .query("FETCH FORWARD 256 FROM iroka_g11_reader_cursor", &[])
+                .map_err(|_| ChainReadError::Unavailable)?;
+            if rows.is_empty() {
+                break;
+            }
+            for row in rows {
             let seq_i64: i64 = row
                 .try_get(0)
                 .map_err(|_| ChainReadError::IntegrityFailure)?;
@@ -137,7 +147,10 @@ impl AuditChainReader for PostgresAuditChainReader {
                 .checked_add(1)
                 .ok_or(ChainReadError::IntegrityFailure)?;
             previous = expected;
+            }
         }
+        tx.batch_execute("CLOSE iroka_g11_reader_cursor")
+            .map_err(|_| ChainReadError::Unavailable)?;
         tx.commit().map_err(|_| ChainReadError::Unavailable)?;
 
         Ok(first.map(|first_sequence| VerifiedAuditHead {
@@ -294,6 +307,16 @@ mod tests {
             eprintln!("IROKA_TEST_POSTGRES_URL not set; PostgreSQL reader test skipped");
             return;
         };
+        assert_eq!(
+            event_hash(&ZERO, 1),
+            [
+                0xeb, 0x93, 0xbf, 0xe9, 0xdb, 0x2f, 0x04, 0xd3,
+                0x5a, 0xa5, 0x8f, 0x2d, 0xaf, 0xad, 0x96, 0x20,
+                0x49, 0xa9, 0xe4, 0xe7, 0xdd, 0x4f, 0xe9, 0xd3,
+                0xb7, 0x4b, 0x5a, 0x8b, 0xeb, 0x5a, 0xa7, 0xa3,
+            ],
+            "G0's canonical hash domain and field encoding must match exactly"
+        );
         let one = insert(&mut admin, 1, &ZERO);
         let three = insert(&mut admin, 3, &one);
         let reader = PostgresAuditChainReader::new(reader_client, "stream:iroka-test").unwrap();
