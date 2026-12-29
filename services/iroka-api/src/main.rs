@@ -77,20 +77,24 @@ fn token_digest(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
+fn email_digest(email: &str) -> Vec<u8> {
+    Sha256::digest(email.as_bytes()).to_vec()
+}
+
 async fn login_is_limited(db: &PgPool, email: &str) -> Result<bool, sqlx::Error> {
     let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM login_attempts WHERE email=$1 AND succeeded=false AND attempted_at > now() - interval '15 minutes'",
+        "SELECT count(*) FROM login_attempts WHERE email_hash=$1 AND succeeded=false AND attempted_at > now() - interval '15 minutes'",
     )
-    .bind(email)
+    .bind(email_digest(email))
     .fetch_one(db)
     .await?;
     Ok(count >= 10)
 }
 
 async fn record_login_attempt(db: &PgPool, email: &str, succeeded: bool) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO login_attempts (id,email,succeeded) VALUES ($1,$2,$3)")
+    sqlx::query("INSERT INTO login_attempts (id,email_hash,succeeded) VALUES ($1,$2,$3)")
         .bind(Uuid::new_v4())
-        .bind(email)
+        .bind(email_digest(email))
         .bind(succeeded)
         .execute(db)
         .await?;
@@ -220,7 +224,7 @@ async fn login(
     let row = sqlx::query(
         "SELECT id, email, display_name, password_hash, role FROM users WHERE email = $1 AND status = 'active'",
     )
-    .bind(email)
+    .bind(&email)
     .fetch_optional(&state.db)
     .await
     .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_store_unavailable"))?;
@@ -436,7 +440,9 @@ async fn bootstrap_owner(db: &PgPool) -> Result<(), Box<dyn std::error::Error>> 
         .fetch_one(db).await?;
     if existing > 0 { return Err("an owner already exists; refusing second bootstrap".into()); }
     let salt = SaltString::generate(&mut OsRng);
-    let hash = Argon2::default().hash_password(password.as_bytes(), &salt)?.to_string();
+    let hash = Argon2::default().hash_password(password.as_bytes(), &salt)
+        .map_err(|error| std::io::Error::other(error.to_string()))?
+        .to_string();
     let display = email.split('@').next().unwrap_or("IROKA Owner").to_owned();
     sqlx::query("INSERT INTO users (id,email,display_name,password_hash,role,status) VALUES ($1,$2,$3,$4,'owner','active')")
         .bind(Uuid::new_v4()).bind(email).bind(display).bind(hash).execute(db).await?;
@@ -463,10 +469,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let public_origin = env::var("PUBLIC_ORIGIN")?;
-    if !public_origin.starts_with("https://") && env::var("IROKA_ENV").unwrap_or_default() == "production" {
+    let is_production = env::var("IROKA_ENV").unwrap_or_default() == "production";
+    if !public_origin.starts_with("https://") && is_production {
         return Err("PUBLIC_ORIGIN must use HTTPS in production".into());
     }
-    let cookie_secure = env::var("COOKIE_SECURE").map(|v| v != "false").unwrap_or(true);
+    let cookie_secure = if is_production {
+        true
+    } else {
+        env::var("COOKIE_SECURE").map(|v| v != "false").unwrap_or(true)
+    };
     let session_ttl_hours = env::var("SESSION_TTL_HOURS").ok().and_then(|v| v.parse().ok()).unwrap_or(12_i64).clamp(1, 24);
     let bind: SocketAddr = env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8787".into()).parse()?;
 
@@ -504,6 +515,8 @@ mod tests {
         let digest = token_digest(token);
         assert_eq!(digest.len(), 32);
         assert_ne!(digest, token.as_bytes());
+        assert_eq!(email_digest("test@example.invalid").len(), 32);
+        assert_ne!(email_digest("test@example.invalid"), b"test@example.invalid");
     }
 
     #[test]
