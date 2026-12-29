@@ -1,0 +1,95 @@
+name: IROKA PR 150 merge preflight
+
+on:
+  push:
+    branches: [feat/iroka-cognitive-runtime]
+    paths:
+      - ".github/workflows/iroka-pr150-merge-preflight.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iroka-pr150-merge-preflight
+  cancel-in-progress: false
+
+jobs:
+  merge-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Inspect branch ancestry and perform non-committing three-way merge
+        id: merge
+        shell: bash
+        run: |
+          set +e
+          git fetch --no-tags origin main
+          fetch_rc=$?
+          if [ "$fetch_rc" -ne 0 ]; then
+            echo "Fetch of origin/main failed" | tee merge-preflight-summary.txt
+            exit "$fetch_rc"
+          fi
+
+          echo "feature_sha=$(git rev-parse HEAD)" > merge-preflight-summary.txt
+          echo "main_sha=$(git rev-parse origin/main)" >> merge-preflight-summary.txt
+          echo "merge_base=$(git merge-base HEAD origin/main)" >> merge-preflight-summary.txt
+          echo "feature_only_commits=$(git rev-list --count origin/main..HEAD)" >> merge-preflight-summary.txt
+          echo "main_only_commits=$(git rev-list --count HEAD..origin/main)" >> merge-preflight-summary.txt
+
+          git merge --no-commit --no-ff origin/main
+          merge_rc=$?
+          if [ "$merge_rc" -eq 0 ]; then
+            echo "merge_result=clean" >> merge-preflight-summary.txt
+            git diff --cached --stat >> merge-preflight-summary.txt
+            git merge --abort
+            exit 0
+          fi
+
+          echo "merge_result=conflicted" >> merge-preflight-summary.txt
+          git status --short >> merge-preflight-summary.txt
+          git diff --name-only --diff-filter=U > conflicted-paths.txt
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            safe_path="$(printf '%s' "$path" | tr '/ ' '__')"
+            {
+              echo "===== PATH: $path ====="
+              echo "----- BASE (stage 1) -----"
+              git show ":1:$path" 2>&1
+              echo "----- MAIN (stage 2) -----"
+              git show ":2:$path" 2>&1
+              echo "----- FEATURE (stage 3) -----"
+              git show ":3:$path" 2>&1
+            } > "conflict-$safe_path.txt"
+          done < conflicted-paths.txt
+          git merge --abort
+          exit 0
+
+      - name: Upload merge preflight evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iroka-pr150-merge-preflight-${{ github.sha }}
+          path: |
+            merge-preflight-summary.txt
+            conflicted-paths.txt
+            conflict-*.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Require conflict-free result before next stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -q '^merge_result=clean$' merge-preflight-summary.txt || {
+            echo "::error::Three-way merge has conflicts; inspect uploaded stage 1/2/3 evidence before authoring resolutions."
+            cat merge-preflight-summary.txt
+            cat conflicted-paths.txt 2>/dev/null || true
+            exit 1
+          }
