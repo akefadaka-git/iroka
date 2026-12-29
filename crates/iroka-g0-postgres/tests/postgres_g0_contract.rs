@@ -65,7 +65,11 @@ fn admin() -> Client {
 }
 
 fn runtime_url() -> String {
-    std::env::var("IROKA_TEST_DATABASE_URL").expect("disposable runtime URL")
+    std::env::var("IROKA_TEST_DATABASE_URL").expect("disposable dispatch URL")
+}
+
+fn control_url() -> String {
+    std::env::var("IROKA_TEST_CONTROL_DATABASE_URL").expect("disposable control URL")
 }
 
 fn principal() -> iroka_kernel::VerifiedPrincipal {
@@ -135,11 +139,17 @@ fn prepare_disposable_database() {
     admin.batch_execute(
         "GRANT USAGE ON SCHEMA public TO iroka_runtime;
          GRANT SELECT ON iroka_g0_emergency_stop TO iroka_runtime;
-         GRANT UPDATE (active, fencing_generation, updated_at) ON iroka_g0_emergency_stop TO iroka_runtime;
          GRANT SELECT, INSERT, DELETE ON iroka_g0_dispatch_permits TO iroka_runtime;
          GRANT SELECT, INSERT ON iroka_g0_lifecycle_audit TO iroka_runtime;
          GRANT USAGE, SELECT ON SEQUENCE iroka_g0_lifecycle_audit_event_id_seq TO iroka_runtime;
-         GRANT EXECUTE ON FUNCTION iroka_g0_backend_identity_alive(INTEGER, TEXT) TO iroka_runtime;",
+         GRANT EXECUTE ON FUNCTION iroka_g0_backend_identity_alive(INTEGER, TEXT) TO iroka_runtime;
+         GRANT USAGE ON SCHEMA public TO iroka_control;
+         GRANT SELECT ON iroka_g0_emergency_stop TO iroka_control;
+         GRANT UPDATE (active, fencing_generation, updated_at) ON iroka_g0_emergency_stop TO iroka_control;
+         GRANT SELECT, DELETE ON iroka_g0_dispatch_permits TO iroka_control;
+         GRANT SELECT, INSERT ON iroka_g0_lifecycle_audit TO iroka_control;
+         GRANT USAGE, SELECT ON SEQUENCE iroka_g0_lifecycle_audit_event_id_seq TO iroka_control;
+         GRANT EXECUTE ON FUNCTION iroka_g0_backend_identity_alive(INTEGER, TEXT) TO iroka_control;",
     ).expect("provision least-privilege grants in disposable CI database");
 
     // Ensure the runtime role cannot mutate or truncate the append-only audit.
@@ -155,11 +165,19 @@ fn disposable_postgres_g0_contracts() {
     prepare_disposable_database();
     let actor = principal();
     let url = runtime_url();
-    let boundary = PostgresG0Boundary::connect_with_ca(
-        &url,
-        &PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path")),
-    )
+    let control = control_url();
+    let ca = PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path"));
+    let boundary = PostgresG0Boundary::connect_with_ca(&url, &control, &ca)
     .expect("runtime G0 TLS connections");
+    // Negative privilege checks: dispatch identity cannot mutate the stop or truncate audit.
+    let mut dispatch_probe = Config::from_str(&url).expect("dispatch URL").connect(tls_connector()).expect("dispatch TLS");
+    assert!(dispatch_probe.execute(
+        "UPDATE iroka_g0_emergency_stop SET active = FALSE WHERE singleton_key = TRUE", &[]
+    ).is_err(), "dispatch identity must not change emergency-stop state");
+    assert!(dispatch_probe.batch_execute("TRUNCATE iroka_g0_lifecycle_audit").is_err(),
+        "dispatch identity must not truncate lifecycle audit");
+    drop(dispatch_probe);
+
     let initial = boundary.status().expect("read initialized stop state");
     assert!(initial.active, "new G0 installation must start stopped");
     assert_eq!(initial.fencing_generation, 0);
@@ -185,10 +203,7 @@ fn disposable_postgres_g0_contracts() {
     assert_eq!(boundary.status().unwrap().outstanding_permits, 1);
 
     // A second independently connected coordinator races admission against stop.
-    let contender = PostgresG0Boundary::connect_with_ca(
-        &url,
-        &PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path")),
-    )
+    let contender = PostgresG0Boundary::connect_with_ca(&url, &control, &ca)
     .expect("second runtime coordinator");
     let barrier = Arc::new(Barrier::new(3));
     let admission_barrier = Arc::clone(&barrier);
@@ -203,6 +218,7 @@ fn disposable_postgres_g0_contracts() {
     let stopper = thread::spawn(move || {
         let stop = PostgresG0Boundary::connect_with_ca(
             &stop_url,
+            &std::env::var("IROKA_TEST_CONTROL_DATABASE_URL").expect("disposable control URL"),
             &PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path")),
         )
         .expect("stop coordinator");
@@ -246,27 +262,43 @@ fn disposable_postgres_g0_contracts() {
         );
     }
 
-    // The audit table is append-only even for the database owner.
-    assert!(
-        admin()
-            .batch_execute("UPDATE iroka_g0_lifecycle_audit SET event_type = event_type")
-            .is_err(),
-        "audit trigger must reject UPDATE"
-    );
+    // Audit mutation and TRUNCATE are rejected by the trigger and grants.
+    assert!(admin().batch_execute("UPDATE iroka_g0_lifecycle_audit SET event_type = event_type").is_err(),
+        "audit trigger must reject UPDATE");
+    assert!(admin().batch_execute("TRUNCATE iroka_g0_lifecycle_audit").is_err(),
+        "statement trigger must reject TRUNCATE");
 
     // The racing coordinator is dropped when its worker exits. Its permit remains
     // durable, then an explicit authorizer can reconcile the now-dead backend.
     drop(admission_result);
     if race_admitted {
-        let reconciler = PostgresG0Boundary::connect_with_authorizer_and_ca(
-            &url,
-            Arc::new(AllowOrphanReconciliation),
-            &PathBuf::from(std::env::var("IROKA_TEST_CA_CERT").expect("disposable CI CA path")),
-        )
-        .expect("authorized reconciliation coordinator");
-        reconciler
-            .reconcile_orphan(&actor, "permit:race", NOW)
-            .expect("dead backend permit can be explicitly reconciled");
+        let reconciler_a = PostgresG0Boundary::connect_with_authorizer_and_ca(
+            &url, &control, Arc::new(AllowOrphanReconciliation), &ca,
+        ).expect("first authorized reconciliation coordinator");
+        let reconciler_b = PostgresG0Boundary::connect_with_authorizer_and_ca(
+            &url, &control, Arc::new(AllowOrphanReconciliation), &ca,
+        ).expect("second authorized reconciliation coordinator");
+        let reconcile_barrier = Arc::new(Barrier::new(3));
+        let barrier_a = Arc::clone(&reconcile_barrier);
+        let actor_a = actor.clone();
+        let thread_a = thread::spawn(move || {
+            barrier_a.wait();
+            reconciler_a.reconcile_orphan(&actor_a, "permit:race", NOW)
+        });
+        let barrier_b = Arc::clone(&reconcile_barrier);
+        let actor_b = actor.clone();
+        let thread_b = thread::spawn(move || {
+            barrier_b.wait();
+            reconciler_b.reconcile_orphan(&actor_b, "permit:race", NOW)
+        });
+        reconcile_barrier.wait();
+        let result_a = thread_a.join().expect("first reconciler joins");
+        let result_b = thread_b.join().expect("second reconciler joins");
+        assert!(
+            (result_a.is_ok() && result_b == Err(iroka_g0_postgres::G0Error::PermitNotFound))
+                || (result_b.is_ok() && result_a == Err(iroka_g0_postgres::G0Error::PermitNotFound)),
+            "concurrent reconciliation must remove the orphan exactly once: {result_a:?}, {result_b:?}"
+        );
     }
 
     let final_status = boundary.status().expect("final G0 status");
