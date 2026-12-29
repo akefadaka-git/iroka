@@ -371,7 +371,7 @@ mod tests {
         let mut wrong_host = Config::from_str(&wrong_host_url).unwrap();
         // Keep the TCP destination fixed while changing only the TLS hostname.
         // This prevents DNS/socket failures from masquerading as hostname checks.
-        wrong_host.hostaddr("127.0.0.1");
+        wrong_host.hostaddr("127.0.0.1".parse().expect("valid loopback IP"));
         let hostname_error = PostgresAuditChainReader::connect_verified(
             wrong_host,
             &ca,
