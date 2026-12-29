@@ -427,6 +427,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "iroka-g0-postgres"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "iroka-kernel",
+ "openssl",
+ "postgres",
+ "postgres-openssl",
+]
+
+[[package]]
 name = "iroka-kernel"
 version = "0.1.0"
 dependencies = [
