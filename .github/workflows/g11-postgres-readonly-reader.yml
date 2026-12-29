@@ -58,10 +58,10 @@ jobs:
           test -n "$container_id"
           docker cp /tmp/iroka-pg-tls/server.crt "$container_id":/var/lib/postgresql/data/server.crt
           docker cp /tmp/iroka-pg-tls/server.key "$container_id":/var/lib/postgresql/data/server.key
-          docker exec "$container_id" bash -lc "chown postgres:postgres /var/lib/postgresql/data/server.crt /var/lib/postgresql/data/server.key && chmod 600 /var/lib/postgresql/data/server.key && printf '\\nssl=on\\nssl_cert_file=server.crt\\nssl_key_file=server.key\\n' >> /var/lib/postgresql/data/postgresql.conf && su postgres -c 'pg_ctl -D /var/lib/postgresql/data -m fast -w restart'"
+          docker exec "$container_id" bash -lc "chown postgres:postgres /var/lib/postgresql/data/server.crt /var/lib/postgresql/data/server.key && chmod 600 /var/lib/postgresql/data/server.key && printf '\\nssl=on\\nssl_cert_file=server.crt\\nssl_key_file=server.key\\n' >> /var/lib/postgresql/data/postgresql.conf && su postgres -c '/usr/lib/postgresql/16/bin/pg_ctl -D /var/lib/postgresql/data -m fast -w restart'"
           echo "IROKA_TEST_POSTGRES_CA_FILE=/tmp/iroka-pg-tls/ca.crt" >> "$GITHUB_ENV"
           echo "IROKA_TEST_POSTGRES_UNTRUSTED_CA_FILE=/tmp/iroka-pg-tls/untrusted-ca.crt" >> "$GITHUB_ENV"
-          pg_isready -h 127.0.0.1 -p 5432 -U postgres -d iroka_test
+          docker exec "$container_id" pg_isready -U postgres -d iroka_test
 
       - name: Install stable Rust toolchain
         run: |
