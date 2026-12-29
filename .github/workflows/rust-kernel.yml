@@ -126,6 +126,10 @@ jobs:
         run: cargo test -p iroka-kernel --features postgres-integration --test postgres_security_store --locked
 
       - name: Run disposable PostgreSQL G0 contract tests
+        env:
+          # Trust only the disposable CI PostgreSQL CA for this isolated test process.
+          # Do not expose it to the security-store untrusted-CA negative tests.
+          SSL_CERT_FILE: ${{ github.workspace }}/.ci/postgres-tls/ca.crt
         run: cargo test -p iroka-g0-postgres --test postgres_g0_contract --locked -- --test-threads=1
 
       - name: Run Clippy
