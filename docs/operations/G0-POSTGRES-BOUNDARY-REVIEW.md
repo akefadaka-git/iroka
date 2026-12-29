@@ -15,7 +15,7 @@ This document is a code-review and infrastructure handoff checklist. It does not
 - [ ] Test admission versus activation races using independent identities and shared/exclusive transaction advisory locks.
 - [ ] Test simultaneous orphan reconciliation of the same permit; exactly one caller may remove it.
 - [ ] Test permit durability after client/session loss and explicit completion semantics.
-- [ ] Test denied reconciliation audit, wrong actor/permit scope, live-backend refusal, and repeated liveness check in DELETE.
+- [x] Disposable CI: verify denied reconciliation audit (actor, permit, generation), wrong actor and permit scope, live-backend refusal with permit persistence, and guarded DELETE liveness predicate.\n- [ ] Independently race backend termination against the guarded DELETE liveness recheck.
 - [ ] Validate backup residency, recovery, key custody, rotation, retention, and operational monitoring independently.
 
 Do not apply migrations, provision roles, import production keys, connect Vault/MinIO, or deploy from this PR.
