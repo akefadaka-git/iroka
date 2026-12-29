@@ -61,8 +61,7 @@ pub(crate) use identity::{authenticate, IdentityAssertion, IdentityError, Identi
 pub use identity_crypto::NoRevocations;
 pub use identity_crypto::{
     CredentialError, Ed25519CredentialVerifier, RevocationChecker, RevocationError,
-    TrustConfigError, TrustStore,
-    TrustedKey,
+    TrustConfigError, TrustStore, TrustedKey,
 };
 pub use igacms::{
     authorize_mutation, canonical_json, cross_chromosome_invariants, preserve_historical,
