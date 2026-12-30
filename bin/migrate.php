@@ -23,6 +23,11 @@ if(migration_env('IROKA_ENV','production')==='production') {
 }
 $pdo=new PDO('mysql:host='.$host.';port='.migration_env('DB_PORT','3306').';dbname='.$name.';charset=utf8mb4',$user,$pass,$opts);
 $pdo->exec("SET time_zone = '+00:00'");
+$serverVersion=(string)$pdo->query('SELECT VERSION()')->fetchColumn();
+$numericVersion=preg_replace('/[^0-9.].*$/','',$serverVersion);
+if(stripos($serverVersion,'MariaDB')!==false || !$numericVersion || version_compare($numericVersion,'8.0.32','<')) {
+    fwrite(STDERR,"MySQL 8.0.32 or newer is required; MariaDB is not validated.\\n"); exit(2);
+}
 if(migration_env('IROKA_ENV','production')==='production') {
     $tls=$pdo->query("SHOW SESSION STATUS LIKE 'Ssl_cipher'")->fetch(PDO::FETCH_ASSOC);
     if(!$tls || empty($tls['Value'])) { fwrite(STDERR,"MySQL TLS is not active; refusing schema operations.\n"); exit(2); }
