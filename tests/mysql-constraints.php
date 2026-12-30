@@ -7,8 +7,8 @@ try {
  $q->execute([$id,'second-owner-'.bin2hex(random_bytes(3)).'@example.test','Second Owner']);
  fwrite(STDERR,"FAIL: second owner unexpectedly inserted\n"); exit(1);
 } catch(PDOException $e) {
- if((string)$e->getCode()!=='23000') { fwrite(STDERR,"Unexpected database failure: ".get_class($e)."\n"); exit(2); }
+ if((string)$e->getCode()!=='45000') { fwrite(STDERR,"Unexpected database failure: ".get_class($e)."\n"); exit(2); }
 }
 $count=(int)$pdo->query("SELECT COUNT(*) FROM users WHERE role='owner'")->fetchColumn();
 if($count!==1) { fwrite(STDERR,"Expected exactly one owner; found ".$count."\n"); exit(3); }
-echo "PASS: MySQL unique generated-column constraint enforces exactly one owner.\n";
+echo "PASS: runtime identity is prevented from creating an Owner.\n";
