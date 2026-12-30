@@ -74,7 +74,8 @@ class WebFoundationTests(unittest.TestCase):
         self.assertNotIn('"$' + '{GITHUB_SHA}"', workflow)
         self.assertIn("cp web/index.html web/.htaccess", workflow)
         self.assertIn("cp web/assets/app-shell.js", workflow)
-        self.assertIn("Unexpected test or bytecode files", workflow)
+        self.assertIn('Unexpected test or bytecode files', workflow)
+        self.assertIn('grep -Eqi "statically linked|static-pie linked"', workflow)
         self.assertIn("target=x86_64-unknown-linux-musl", workflow)
         self.assertIn("target/x86_64-unknown-linux-musl/release/iroka-api", workflow)
         self.assertIn("iroka-w1-plesk-linux-x86_64-musl-", workflow)
@@ -108,7 +109,8 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn("GRANT SELECT, INSERT, UPDATE ON TABLE users, sessions, conversations", grants)
         self.assertIn("GRANT SELECT, INSERT ON TABLE messages, audit_events, login_attempts", grants)
         self.assertIn("REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE audit_events, login_attempts", grants)
-        self.assertIn("REVOKE CREATE ON SCHEMA public FROM PUBLIC", grants)
+        self.assertIn('REVOKE CREATE ON SCHEMA public FROM PUBLIC', grants)
+        self.assertIn('REVOKE CONNECT ON DATABASE :"database_name" FROM PUBLIC', grants)
 
     def test_static_hosting_security_and_fallback(self):
         rules = (WEB / ".htaccess").read_text(encoding="utf-8")

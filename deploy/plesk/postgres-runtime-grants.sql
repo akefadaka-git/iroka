@@ -5,6 +5,7 @@
 
 \set ON_ERROR_STOP on
 
+REVOKE CONNECT ON DATABASE :"database_name" FROM PUBLIC;
 GRANT CONNECT ON DATABASE :"database_name" TO :"runtime_role";
 GRANT USAGE ON SCHEMA public TO :"runtime_role";
 
