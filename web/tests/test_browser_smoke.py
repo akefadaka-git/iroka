@@ -84,7 +84,7 @@ class BrowserSmokeTests(unittest.TestCase):
         search = page.get_by_role("searchbox", name="Search user directory")
         search.fill("Sample User")
         self.assertTrue(page.get_by_text("Sample User").is_visible())
-        self.assertFalse(page.get_by_text("IROKA Owner", exact=True).is_visible())
+        self.assertFalse(page.get_by_label("IROKA user directory").get_by_text("IROKA Owner", exact=True).is_visible())
         toggle = page.get_by_role("button", name="IROKA Owner")
         toggle.click()
         self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
