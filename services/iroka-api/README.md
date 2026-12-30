@@ -20,7 +20,7 @@ Conversations are owner-scoped. W1 does not invoke an external model provider; m
 
 - PHP 8.3.x; target host evidence: PHP 8.3.37.
 - Required PHP extensions: pdo_mysql, mbstring, Argon2id password hashing.
-- MySQL 8.0.32 baseline from the ARNA host inventory; schema requires MySQL 8.0.32 for the generated-column and utf8mb4_0900_ai_ci features used here. MariaDB is not the validated target.
+- Exactly MySQL 8.0.32, matching the ARNA host inventory and CI target; MariaDB and other versions are rejected by the runtime. MariaDB is not the validated target.
 - InnoDB, utf8mb4, UTC session timezone.
 - Apache mod_rewrite and .htaccess processing enabled.
 - PHP-FPM configured for the IROKA subdomain.
