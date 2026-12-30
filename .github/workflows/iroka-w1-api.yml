@@ -104,7 +104,7 @@ jobs:
           printf 'target=x86_64-unknown-linux-musl\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
           rustc --version >> dist/iroka-w1/BUILD-MANIFEST.txt
           tar -czf "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" -C dist iroka-w1
-          if tar -tzf "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" | grep -E '(__pycache__|/tests/|\\.pyc$)'; then
+          if tar -tzf "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" | grep -E '(__pycache__|/tests/|\.pyc$)'; then
             echo "Unexpected test or bytecode files in release archive" >&2
             exit 1
           fi
