@@ -67,16 +67,16 @@ function db(): PDO {
     }
     $dsn = 'mysql:host=' . $host . ';port=' . (env_value('DB_PORT', '3306')) . ';dbname=' . $name . ';charset=utf8mb4';
     $pdo = new PDO($dsn, $user, $pass, $options);
-    $pdo->exec("SET time_zone = '+00:00'");
+    if ($production) {
+        $tls = $pdo->query("SHOW SESSION STATUS LIKE 'Ssl_cipher'")->fetch(PDO::FETCH_ASSOC);
+        if (!$tls || empty($tls['Value'])) throw new RuntimeException('database_tls_not_active');
+    }
     $serverVersion = (string)$pdo->query('SELECT VERSION()')->fetchColumn();
     $numericVersion = preg_replace('/[^0-9.].*$/', '', $serverVersion);
     if (stripos($serverVersion, 'MariaDB') !== false || $numericVersion !== '8.0.32') {
         throw new RuntimeException('mysql_8_0_32_required');
     }
-    if ($production) {
-        $tls = $pdo->query("SHOW SESSION STATUS LIKE 'Ssl_cipher'")->fetch();
-        if (!$tls || empty($tls['Value'])) throw new RuntimeException('database_tls_not_active');
-    }
+    $pdo->exec("SET time_zone = '+00:00'");
     return $pdo;
 }
 function json_response(array $body, int $status = 200, array $headers = []): never {
