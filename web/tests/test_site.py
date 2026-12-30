@@ -31,7 +31,7 @@ class WebFoundationTests(unittest.TestCase):
 
     def test_routes_are_explicit_and_fail_closed(self):
         js = (WEB / "assets/iroka.js").read_text(encoding="utf-8")
-        for route in ("/signin", "/workspace", "/admin", "/status", "/security", "/developer"):
+        for route in ("/signin", "/change-password", "/workspace", "/admin", "/status", "/security", "/developer"):
             self.assertIn(f'"{route}"', js)
         self.assertIn('api("/v1/auth/login"', js)
         self.assertIn('api("/v1/me")', js)
