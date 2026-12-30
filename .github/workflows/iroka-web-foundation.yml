@@ -34,6 +34,14 @@ jobs:
       - name: Validate HTML, static assets and route contracts
         run: python3 -m unittest discover -s web/tests -v
       - name: Validate JavaScript syntax
-        run: node --check web/assets/iroka.js
+        run: |
+          node --check web/assets/app-shell.js
+          node --check web/assets/iroka.js
+      - name: Install browser test runtime
+        run: |
+          python3 -m pip install --disable-pip-version-check playwright==1.56.0
+          python3 -m playwright install --with-deps chromium
+      - name: Run browser-level route and Admin smoke tests
+        run: python3 -m unittest discover -s web/tests -p 'test_browser_smoke.py' -v
       - name: Check patch whitespace
         run: git diff --check
