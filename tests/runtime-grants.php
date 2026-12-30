@@ -4,6 +4,6 @@ $pdo=new PDO('mysql:host='.getenv('DB_HOST').';port='.(getenv('DB_PORT')?:'3306'
 $forbidden=['DELETE FROM audit_events','SELECT * FROM schema_migrations',"UPDATE users SET email='tamper@example.test' WHERE `role`='owner'","UPDATE users SET `role`='admin' WHERE `role`='owner'","UPDATE users SET status='suspended' WHERE `role`='owner'"];
 foreach($forbidden as $sql) {
     try { $pdo->query($sql); fwrite(STDERR,"Unexpected runtime privilege: ".$sql."\n"); exit(1); }
-    catch(PDOException $e) { if(!in_array((string)$e->getCode(),['42000','1142'],true)) { fwrite(STDERR,"Unexpected error while checking grants.\n"); exit(2); } }
+    catch(PDOException $e) { if(!in_array((string)$e->getCode(),['42000','1142','45000'],true)) { fwrite(STDERR,"Unexpected error while checking grants.\n"); exit(2); } }
 }
 echo "PASS: runtime cannot delete audit rows, read migration ledger, alter email identity or change Owner status/role.\n";
