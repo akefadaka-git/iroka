@@ -1,5 +1,5 @@
 product=IROKA
 profile=plesk-static-site
-source_sha=292381f0c12a1966e39de945dcc708378152386c
+source_sha=05f5d2ee3bace548c1cf4c67b277e8b2b85029d3
 api_included=false
 secrets_included=false
