@@ -35,10 +35,11 @@ class IrokaPleskTests(unittest.TestCase):
         js = (WEB / "assets/iroka.js").read_text(encoding="utf-8")
         for route in ("/signin", "/change-password", "/workspace", "/dashboard", "/chat", "/admin", "/profile", "/settings", "/status", "/security", "/developer"):
             self.assertIn(f'"{route}"', js)
-        for endpoint in ("/v1/auth/login", "/v1/auth/logout", "/v1/auth/change-password", "/v1/me", "/v1/admin/overview", "/v1/conversations"):
+        for endpoint in ("/v1/auth/login", "/v1/auth/change-password", "/v1/me", "/v1/admin/overview", "/v1/conversations"):
             self.assertIn(endpoint, js)
         self.assertIn("provider_not_configured", js)
         shell = (WEB / "assets/app-shell.js").read_text(encoding="utf-8")
+        self.assertIn("/v1/auth/logout", shell)
         self.assertIn('makeNavItem("Overview", "/dashboard"', shell)
         self.assertIn('makeNavItem("AI Chat", "/chat"', shell)
         self.assertIn("user.role", shell)
@@ -79,7 +80,7 @@ class IrokaPleskTests(unittest.TestCase):
             build_manifest = (output / "BUILD-MANIFEST.txt").read_text(encoding="utf-8")
             self.assertIn("source_sha=" + "a" * 40, build_manifest)
             self.assertIn("api_runtime=php-8.3", build_manifest)
-            self.assertIn("database=mysql-8.0.16+", build_manifest)
+            self.assertIn("database=mysql-8.0.32", build_manifest)
             self.assertIn("api_included=true", build_manifest)
             self.assertFalse(any(path.suffix in {".sql", ".pem", ".key", ".env"} for path in output.rglob("*") if path.is_file()))
             self.assertFalse((output / "tests").exists())
