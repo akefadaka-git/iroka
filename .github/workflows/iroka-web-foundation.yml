@@ -8,6 +8,7 @@ on:
       - "deploy/plesk/**"
       - "docs/product/IROKA-WEB-PLATFORM-SCOPE.md"
       - ".github/workflows/iroka-web-foundation.yml"
+      - ".github/workflows/iroka-w1-api.yml"
   pull_request:
     branches: [main]
     paths:

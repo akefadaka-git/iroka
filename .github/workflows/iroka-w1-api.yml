@@ -1,4 +1,5 @@
 name: IROKA W1 API verification
+# Pin the browser/release runner: Playwright 1.56 does not support ubuntu-latest's rolling image.
 
 on:
   push:
