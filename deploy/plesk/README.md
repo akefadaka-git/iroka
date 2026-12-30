@@ -32,7 +32,7 @@ The public deployment branch includes API PHP and operator scripts because the h
 1. Create the IROKA subdomain with a separate document root and PHP 8.3.37 handler. Keep all ARNA domains and vhosts unchanged.
 2. Enable the IROKA SSL certificate, HTTPS redirect, Apache mod_rewrite, and .htaccess processing.
 3. Create a dedicated IROKA MySQL database. Use MySQL 8.0.32; other server versions are not yet validated. Confirm the actual server version in Plesk/provider information.
-4. Create two database users: a migration/operator identity with DDL privileges and an application runtime identity. Do not reuse ARNA's database or account.
+4. Create two database users: a migration/operator identity with DDL and TRIGGER privileges and an application runtime identity. Do not reuse ARNA's database or account.
 5. Obtain the provider's MySQL TLS hostname and trusted CA certificate. The runtime fails closed unless certificate verification succeeds and MySQL reports an active TLS cipher.
 6. Add the GitHub remote repository in Plesk, select deploy/plesk-site, and set the deployment target to the IROKA document root. Use manual deployment first. Back up the current IROKA document root before publishing.
 7. Pull and deploy. Confirm BUILD-MANIFEST.txt has the exact approved source SHA.
@@ -68,7 +68,7 @@ The runtime account needs:
 - messages, audit_events, login_attempts: SELECT/INSERT;
 - no access to schema_migrations.
 
-No DELETE, CREATE, ALTER, DROP, INDEX, global privilege or GRANT OPTION is required. Apply grants only to the dedicated IROKA database and the exact Plesk runtime account/host.
+No DELETE, CREATE, ALTER, DROP, INDEX, TRIGGER, global privilege or GRANT OPTION is required for the runtime account. Apply grants only to the dedicated IROKA database and the exact Plesk runtime account/host.
 
 ## Readiness and rollback
 
