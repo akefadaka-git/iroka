@@ -46,7 +46,8 @@ foreach($files as $file) {
         $record=$pdo->prepare('INSERT INTO schema_migrations(migration) VALUES(?)'); $record->execute([$migration]);
         fwrite(STDOUT,"APPLIED ".$migration."\n");
     } catch(Throwable $e) {
-        fwrite(STDERR,"FAILED ".$migration." (safe to retry after inspection): ".get_class($e)."\n"); exit(1);
+        $detail=$e instanceof PDOException ? " SQLSTATE ".$e->getCode().": ".$e->getMessage() : " ".$e->getMessage();
+        fwrite(STDERR,"FAILED ".$migration." (safe to retry after inspection): ".get_class($e).$detail."\n"); exit(1);
     }
 }
 fwrite(STDOUT,"IROKA MySQL schema migration check complete.\n");
