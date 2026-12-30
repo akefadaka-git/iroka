@@ -28,7 +28,7 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn("assets/iroka.js", parser.assets)
         self.assertIn("assets/app-shell.js", parser.assets)
         self.assertIn("assets/app-shell.css", parser.assets)
-        self.assertNotIn(r"\\n", (WEB / "index.html").read_text(encoding="utf-8"))
+        self.assertNotIn(r"\n", (WEB / "index.html").read_text(encoding="utf-8"))
         for asset in parser.assets:
             self.assertTrue((WEB / asset).is_file(), asset)
 
