@@ -28,6 +28,7 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn("assets/iroka.js", parser.assets)
         self.assertIn("assets/app-shell.js", parser.assets)
         self.assertIn("assets/app-shell.css", parser.assets)
+        self.assertNotIn(r"\\n", (WEB / "index.html").read_text(encoding="utf-8"))
         for asset in parser.assets:
             self.assertTrue((WEB / asset).is_file(), asset)
 
@@ -48,6 +49,20 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn('"/chat"', shell)
         self.assertIn("app-sidebar", shell)
         self.assertIn("app-shell-footer", shell)
+        self.assertIn('["Overview", "/dashboard"', shell)
+        self.assertIn('["AI Chat", "/chat"', shell)
+        self.assertIn("is-active", shell)
+        self.assertIn("Enter to send", js)
+        self.assertIn("Shift + Enter", js)
+        self.assertIn("provider_not_configured", js)
+        self.assertIn("retained; try again", js)
+
+    def test_handoff_uses_checked_out_source_sha(self):
+        workflow = (ROOT / ".github" / "workflows" / "iroka-w1-api.yml").read_text(encoding="utf-8")
+        self.assertIn('SOURCE_SHA="$(git rev-parse HEAD)"', workflow)
+        self.assertIn("source_sha=%s", workflow)
+        self.assertIn("github.event.pull_request.head.sha || github.sha", workflow)
+        self.assertNotIn('"${GITHUB_SHA}"', workflow)
 
     def test_no_fake_metrics_or_demo_credentials(self):
         combined = "\n".join(p.read_text(encoding="utf-8") for p in WEB.rglob("*") if p.is_file() and (p.suffix in {".html", ".css", ".js"} or p.name == ".htaccess"))
