@@ -1,0 +1,5 @@
+product=IROKA
+profile=plesk-static-site
+source_sha=0c02d7adf164350c457982571282e71dd94edd9c
+api_included=false
+secrets_included=false
