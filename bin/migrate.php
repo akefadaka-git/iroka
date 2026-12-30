@@ -4,11 +4,12 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 function migration_env(string $key, ?string $default = null): ?string {
     $v = getenv($key); return ($v === false || $v === '') ? $default : $v;
 }
-$envPath = migration_env('IROKA_ENV_FILE', dirname(__DIR__, 2) . '/private/iroka.env');
+$envPath = migration_env('IROKA_ENV_FILE', dirname(__DIR__, 2) . '/private/iroka-migrator.env');
 if ($envPath && is_file($envPath) && is_readable($envPath)) {
     foreach (file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
         $line=trim($line); if($line===''||$line[0]==='#'||!str_contains($line,'='))continue;
         [$k,$v]=explode('=',$line,2); $k=trim($k); $v=trim($v);
+        if(strlen($v)>=2 && (($v[0]==='"' && str_ends_with($v,'"')) || ($v[0]==="'" && str_ends_with($v,"'")))) $v=substr($v,1,-1);
         if(getenv($k)===false) putenv($k.'='.$v);
     }
 }
