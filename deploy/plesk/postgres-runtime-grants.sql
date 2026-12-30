@@ -3,7 +3,7 @@
 -- Execute only inside the dedicated IROKA database; never against ARNA or a shared database.
 -- Example: psql -X -v ON_ERROR_STOP=1 -v database_name=iroka -v runtime_role=iroka_runtime -f postgres-runtime-grants.sql
 
-\\set ON_ERROR_STOP on
+\set ON_ERROR_STOP on
 
 GRANT CONNECT ON DATABASE :"database_name" TO :"runtime_role";
 GRANT USAGE ON SCHEMA public TO :"runtime_role";
