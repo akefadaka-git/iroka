@@ -61,6 +61,7 @@ struct UserView {
     email: String,
     display_name: String,
     role: String,
+    must_change_password: bool,
 }
 
 #[derive(Deserialize)]
@@ -366,8 +367,12 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<
 
 async fn me(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
     let user = principal(&headers, &state).await?;
+    let must_change_password: bool = sqlx::query_scalar("SELECT must_change_password FROM users WHERE id=$1")
+        .bind(user.id).fetch_one(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?;
     Ok(Json(serde_json::json!({"user": UserView {
-        id: user.id, email: user.email, display_name: user.display_name, role: user.role
+        id: user.id, email: user.email, display_name: user.display_name, role: user.role,
+        must_change_password
     }})))
 }
 
@@ -640,12 +645,12 @@ async fn admin_overview(State(state): State<AppState>, headers: HeaderMap) -> Ap
 async fn admin_users(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
     let user = principal(&headers, &state).await?;
     require_admin(&user)?;
-    let rows = sqlx::query("SELECT id,email,display_name,role,status,created_at FROM users ORDER BY created_at DESC LIMIT 200")
+    let rows = sqlx::query("SELECT id,email,display_name,role,status,must_change_password,created_at FROM users ORDER BY created_at DESC LIMIT 200")
         .fetch_all(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_query_failed"))?;
     let items: Vec<serde_json::Value> = rows.into_iter().map(|r| serde_json::json!({
         "id":r.get::<Uuid,_>("id"), "email":r.get::<String,_>("email"),
         "display_name":r.get::<String,_>("display_name"), "role":r.get::<String,_>("role"),
-        "status":r.get::<String,_>("status"), "created_at":r.get::<chrono::DateTime<Utc>,_>("created_at")
+        "status":r.get::<String,_>("status"), "must_change_password":r.get::<bool,_>("must_change_password"), "created_at":r.get::<chrono::DateTime<Utc>,_>("created_at")
     })).collect();
     audit(&state.db, Some(user.id), "admin.users.read", "users", None, "allowed").await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
@@ -774,6 +779,14 @@ mod tests {
         let user = Principal { role: "user".into(), ..owner };
         assert!(require_admin(&admin).is_ok());
         assert!(require_admin(&user).is_err());
+        assert!(require_owner(&admin).is_err());
+        assert!(require_owner(&Principal { role: "owner".into(), ..admin }).is_ok());
+        assert!(valid_managed_role("admin"));
+        assert!(valid_managed_role("user"));
+        assert!(valid_managed_role("auditor"));
+        assert!(!valid_managed_role("owner"));
+        assert!(valid_email("owner@example.org"));
+        assert!(!valid_email("not-an-email"));
     }
 
     #[tokio::test]
