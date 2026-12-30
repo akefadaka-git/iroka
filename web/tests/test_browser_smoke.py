@@ -4,7 +4,10 @@ import unittest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
 
 WEB = Path(__file__).resolve().parents[1]
 PORT = 8765
@@ -15,6 +18,7 @@ class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
+@unittest.skipUnless(sync_playwright is not None, "Playwright is installed only in the browser QA workflow")
 class BrowserSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
