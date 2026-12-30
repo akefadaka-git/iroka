@@ -6,7 +6,7 @@ if(!is_callable($apply)) { fwrite(STDERR,"Migration closure is invalid.\n"); exi
 $apply($pdo);
 $apply($pdo);
 $tables=['users','owner_identity','sessions','conversations','messages','audit_events','login_attempts'];
-$q=$pdo->prepare("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('users','sessions','conversations','messages','audit_events','login_attempts')");
+$q=$pdo->prepare("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('users','owner_identity','sessions','conversations','messages','audit_events','login_attempts')");
 $q->execute();
 if((int)$q->fetchColumn()!==count($tables)) { fwrite(STDERR,"Idempotent DDL did not preserve all expected tables.\n"); exit(2); }
 $ownerTable=(int)$pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='owner_identity'")->fetchColumn();
