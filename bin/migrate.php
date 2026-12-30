@@ -22,16 +22,16 @@ if(migration_env('IROKA_ENV','production')==='production') {
     $opts[PDO::MYSQL_ATTR_SSL_CA]=$ca; $opts[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT]=true;
 }
 $pdo=new PDO('mysql:host='.$host.';port='.migration_env('DB_PORT','3306').';dbname='.$name.';charset=utf8mb4',$user,$pass,$opts);
-$pdo->exec("SET time_zone = '+00:00'");
+if(migration_env('IROKA_ENV','production')==='production') {
+    $tls=$pdo->query("SHOW SESSION STATUS LIKE 'Ssl_cipher'")->fetch(PDO::FETCH_ASSOC);
+    if(!$tls || empty($tls['Value'])) { fwrite(STDERR,"MySQL TLS is not active; refusing schema operations.\n"); exit(2); }
+}
 $serverVersion=(string)$pdo->query('SELECT VERSION()')->fetchColumn();
 $numericVersion=preg_replace('/[^0-9.].*$/','',$serverVersion);
 if(stripos($serverVersion,'MariaDB')!==false || $numericVersion !== '8.0.32') {
     fwrite(STDERR,"Exactly MySQL 8.0.32 is required; MariaDB and other versions are not validated.\n"); exit(2);
 }
-if(migration_env('IROKA_ENV','production')==='production') {
-    $tls=$pdo->query("SHOW SESSION STATUS LIKE 'Ssl_cipher'")->fetch(PDO::FETCH_ASSOC);
-    if(!$tls || empty($tls['Value'])) { fwrite(STDERR,"MySQL TLS is not active; refusing schema operations.\n"); exit(2); }
-}
+$pdo->exec("SET time_zone = '+00:00'");
 $pdo->exec("CREATE TABLE IF NOT EXISTS schema_migrations (migration VARCHAR(190) NOT NULL PRIMARY KEY, applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)) ENGINE=InnoDB");
 $files=glob(dirname(__DIR__).'/migrations/*.php') ?: []; sort($files,SORT_STRING);
 foreach($files as $file) {
