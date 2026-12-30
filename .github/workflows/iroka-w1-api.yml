@@ -1,5 +1,5 @@
 name: IROKA W1 API verification
-# Pin the browser/release runner to Ubuntu 24.04; Playwright 1.56 does not support the rolling ubuntu-latest image.
+# Browser smoke checks run in iroka-web-foundation.yml on the same exact SHA. Pin the API/release runner to Ubuntu 24.04.
 
 on:
   push:
@@ -24,7 +24,7 @@ permissions:
 
 concurrency:
   group: iroka-w1-api-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   verify-api:
@@ -69,12 +69,6 @@ jobs:
         run: node --check web/assets/iroka.js
       - name: Frontend site tests
         run: python3 -m unittest discover -s web/tests -v
-      - name: Install browser test runtime
-        run: |
-          python3 -m pip install --disable-pip-version-check playwright==1.56.0
-          python3 -m playwright install --with-deps chromium
-      - name: Run browser-level route and Admin smoke tests
-        run: python3 -m unittest discover -s web/tests -p 'test_browser_smoke.py' -v
       - name: Install static Linux build target
         run: |
           sudo apt-get update
