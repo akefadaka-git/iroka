@@ -5,6 +5,8 @@ on:
     branches: [feat/w1-application-api-foundation]
     paths:
       - "services/iroka-api/**"
+      - "web/**"
+      - "deploy/plesk/**"
       - "Cargo.toml"
       - ".github/workflows/iroka-w1-api.yml"
   pull_request:
@@ -60,5 +62,36 @@ jobs:
       - name: Clippy
         working-directory: services/iroka-api
         run: cargo clippy --all-targets -- -D warnings
+      - name: Frontend JavaScript syntax
+        run: node --check web/assets/iroka.js
+      - name: Frontend site tests
+        run: python3 -m unittest discover -s web/tests -v
+      - name: Build release binary
+        working-directory: services/iroka-api
+        run: cargo build --release
+      - name: Assemble Plesk handoff package
+        run: |
+          set -euo pipefail
+          mkdir -p dist/iroka-w1/{api,web,migrations,deploy}
+          cp target/release/iroka-api dist/iroka-w1/api/iroka-api
+          cp -a web/. dist/iroka-w1/web/
+          cp services/iroka-api/migrations/*.sql dist/iroka-w1/migrations/
+          cp services/iroka-api/iroka-api.service.example dist/iroka-w1/deploy/
+          cp services/iroka-api/README.md dist/iroka-w1/deploy/
+          cp deploy/plesk/* dist/iroka-w1/deploy/
+          printf 'source_sha=%s\\n' "${GITHUB_SHA}" > dist/iroka-w1/BUILD-MANIFEST.txt
+          printf 'target=x86_64-unknown-linux-gnu\\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
+          rustc --version >> dist/iroka-w1/BUILD-MANIFEST.txt
+          tar -czf "dist/iroka-w1-plesk-linux-x86_64-${GITHUB_SHA}.tar.gz" -C dist iroka-w1
+          sha256sum "dist/iroka-w1-plesk-linux-x86_64-${GITHUB_SHA}.tar.gz" > "dist/iroka-w1-plesk-linux-x86_64-${GITHUB_SHA}.tar.gz.sha256"
+      - name: Upload Plesk handoff artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iroka-w1-plesk-linux-x86_64-${{ github.sha }}
+          path: |
+            dist/iroka-w1-plesk-linux-x86_64-${{ github.sha }}.tar.gz
+            dist/iroka-w1-plesk-linux-x86_64-${{ github.sha }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
       - name: Patch whitespace
         run: git diff --check
