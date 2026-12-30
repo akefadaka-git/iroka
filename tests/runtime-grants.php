@@ -6,4 +6,4 @@ foreach($forbidden as $sql) {
     try { $pdo->query($sql); fwrite(STDERR,"Unexpected runtime privilege: ".$sql."\n"); exit(1); }
     catch(PDOException $e) { if(!in_array((string)$e->getCode(),['42000','1142'],true)) { fwrite(STDERR,"Unexpected error while checking grants.\n"); exit(2); } }
 }
-echo "PASS: runtime cannot delete audit rows, read migration ledger or alter email identity.\n";
+echo "PASS: runtime cannot delete audit rows, read migration ledger, alter email identity or change Owner status/role.\n";
