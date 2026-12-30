@@ -78,7 +78,7 @@
 
   function appShell() {
     if (!main || publicRoutes.has(current)) {
-      if (current === "/about") aboutPage();
+      if (current === "/about") { addPublicNavigation(); aboutPage(); }
       else addPublicNavigation();
       return;
     }
@@ -114,7 +114,7 @@
       ];
       items.forEach(([label, href, glyph]) => {
         const item = anchor("", href, "app-nav-item");
-        if ((current === "/admin" && href === "/admin") || ((current === "/workspace" || current === "/chat") && href === "/chat")) item.classList.add("is-active");
+        if ((current === "/admin" && href === "/admin") || (current === "/dashboard" && href === "/dashboard") || ((current === "/workspace" || current === "/chat") && href === "/chat")) item.classList.add("is-active");
         item.append(node("span", glyph, "app-nav-icon"), node("span", label));
         group.append(item);
       });
@@ -134,7 +134,7 @@
     footer.append(node("span", "Human authority · Governed capability · Evidence", "app-footer-note"));
     shell.append(footer);
     document.body.classList.add("iroka-app-mode");
-    document.body.insertBefore(shell, document.body.firstChild);
+    const skipLink = document.querySelector(".skip-link");\n    if (skipLink && skipLink.nextSibling) document.body.insertBefore(shell, skipLink.nextSibling);\n    else document.body.append(shell);
   }
 
   if (current === "/about") aboutPage();
