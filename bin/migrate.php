@@ -4,7 +4,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 function migration_env(string $key, ?string $default = null): ?string {
     $v = getenv($key); return ($v === false || $v === '') ? $default : $v;
 }
-$envPath = migration_env('IROKA_ENV_FILE', dirname(__DIR__, 1) . '/private/iroka.env');
+$envPath = migration_env('IROKA_ENV_FILE', dirname(__DIR__, 2) . '/private/iroka.env');
 if ($envPath && is_file($envPath) && is_readable($envPath)) {
     foreach (file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
         $line=trim($line); if($line===''||$line[0]==='#'||!str_contains($line,'='))continue;
