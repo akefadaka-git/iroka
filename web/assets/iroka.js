@@ -4,7 +4,8 @@
 
   const main = document.querySelector("main");
   if (!main) return;
-  const rawPath = window.location.pathname.replace(/\/$/, "") || "/";\n  const path = rawPath === "/chat" ? "/workspace" : rawPath;
+  const rawPath = window.location.pathname.replace(/\/$/, "") || "/";
+  const path = rawPath === "/chat" ? "/workspace" : rawPath;
   const el = (tag, text, className) => {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -367,7 +368,8 @@
 
   if (path === "/signin") signIn().catch(() => {});
   else if (path === "/change-password") changePassword().catch(() => {});
-  else if (path === "/workspace") workspace().catch(() => {});\n  else if (path === "/dashboard") dashboard().catch(() => {});
+  else if (path === "/workspace") workspace().catch(() => {});
+  else if (path === "/dashboard") dashboard().catch(() => {});
   else if (path === "/admin") admin().catch(() => {});
   else if (path === "/status") statusPage().catch(() => {});
   else if (staticRoutes[path]) {
