@@ -1,85 +1,110 @@
-# IROKA API service (W1)
+# IROKA W1 API — Plesk PHP 8.3 / MySQL
 
-A separately deployable Axum service for `https://iroka.maalearna.com.et`. It uses a dedicated IROKA PostgreSQL database and credentials; never reuse ARNA's database or credentials.
+The production W1 API is a PHP 8.3 front controller using PDO MySQL. It is designed for the existing Plesk shared-hosting environment: PHP-FPM, Apache rewrite rules, a dedicated MySQL database and no SSH or persistent background process. It does not require Composer, Rust, systemd, Node.js or a daemon on the host.
 
-## W1 API contract
+## Preserved API contract
 
-- Health: `GET /health/live`, `GET /health/ready`
-- Identity: `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/me`, `POST /v1/auth/change-password`
-- Workspace: `GET|POST /v1/conversations`, `GET|POST /v1/conversations/:id/messages`
-- Admin read: `GET /v1/admin/overview`, `GET /v1/admin/users`, `GET /v1/admin/audit`
-- Owner-only writes: `POST /v1/admin/users`, `PATCH /v1/admin/users/:id/role`, `PATCH /v1/admin/users/:id/status`, `POST /v1/admin/users/:id/sessions/revoke`
+- Health: GET /health/live, GET /health/ready
+- Identity: POST /v1/auth/login, POST /v1/auth/logout, GET /v1/me, POST /v1/auth/change-password
+- Workspace: GET|POST /v1/conversations, GET|POST /v1/conversations/:id/messages
+- Admin read: GET /v1/admin/overview, GET /v1/admin/users, GET /v1/admin/audit
+- Owner-only writes: POST /v1/admin/users, PATCH /v1/admin/users/:id/role, PATCH /v1/admin/users/:id/status, POST /v1/admin/users/:id/sessions/revoke
 
-Registration is closed. Bootstrap exactly one owner using the explicit one-time command. Admins may inspect the operational console; only the owner may provision accounts, change managed roles/statuses or revoke another user's sessions. The owner account itself cannot be modified through these endpoints. User roles are limited to `user`, `admin` and `auditor`; the owner role is not assignable through the console.
+Registration remains closed. The system has one Owner; the Owner provisions accounts and assigns only admin, user or auditor. Admins may inspect the operational console but cannot provision users or change roles/statuses. The Owner cannot be modified through the console.
 
-Owner-created accounts receive a temporary password chosen at creation. The API marks those accounts `must_change_password=true`, and the login flow directs them to replace it before opening the workspace. Password changes revoke the user's other active sessions. Temporary passwords must be at least 14 characters. Deliver temporary credentials to users through a separate secure channel; do not place them in tickets, email logs or chat.
+Temporary account passwords must contain at least 14 characters and must be changed at first login. Sessions use random opaque tokens; only SHA-256 token digests are stored. Passwords use PHP Argon2id. Cookies are HttpOnly, SameSite=Strict and Secure in production. Mutating browser requests require an exact configured Origin. Failed sign-ins are throttled by a hashed email identifier; retain edge/IP rate limiting and WAF controls.
 
-Sessions use random opaque tokens; only SHA-256 token digests are stored. Cookies are HttpOnly, SameSite=Strict and Secure in production. Browser mutations require the configured exact Origin. Repeated failed sign-ins are throttled by a hashed email identifier; this does not replace edge/IP rate limiting and WAF protection.
+Conversations are owner-scoped. W1 does not invoke an external model provider; messages are persisted and the API returns assistant null with assistant_status=provider_not_configured.
 
-Conversation records are persisted and owner-scoped. No model provider is invoked in W1; user messages are stored and the API returns `assistant: null` until a separately authorized provider adapter is implemented.
+## Runtime baseline
 
-## Build and validation
+- PHP 8.3.x; target host evidence: PHP 8.3.37.
+- Required PHP extensions: pdo_mysql, mbstring, Argon2id password hashing.
+- MySQL 8.0.32 baseline from the ARNA host inventory; schema requires MySQL 8.0.16+ for generated-column and check semantics. MariaDB is not the validated target.
+- InnoDB, utf8mb4, UTC session timezone.
+- Apache mod_rewrite and .htaccess processing enabled.
+- PHP-FPM configured for the IROKA subdomain.
+- HTTPS enabled.
 
-Requires Rust stable and PostgreSQL 14+. From this directory:
+The API is request/response PHP and needs no always-on process. PHP-FPM handles API requests in the same hosting model as ARNA's PHP application.
 
-```sh
-cargo build --release
-cargo test
-cargo clippy --all-targets -- -D warnings
-```
+## MySQL isolation and migration
 
-The read-only GitHub Actions workflow verifies compilation, PostgreSQL-backed migration/isolation tests and Clippy. CI uses a disposable PostgreSQL service; it is not production database acceptance.
+Create a dedicated IROKA database and two database identities in Plesk:
+1. A temporary migration/operator identity with DDL rights, used only for reviewed migrations.
+2. An application runtime identity with the exact table/column grants in deploy/mysql-runtime-grants.sql.
 
-## Database and migration controls
+Never reuse ARNA's database, database user, password, backup, schema or application secrets. Use a separate IROKA database even though both applications share the Plesk host.
 
-Use a dedicated IROKA database and a dedicated least-privilege runtime identity. The runtime needs only the permissions required by the reviewed schema and API; do not grant superuser, database-owner, broad catalog or unrelated ARNA privileges.
+The migration runner is bin/migrate.php; it loads configuration from the private environment file and applies sorted PHP migrations under migrations/. The schema migration uses idempotent CREATE TABLE IF NOT EXISTS statements and a schema_migrations ledger. It can be safely retried after inspecting a partial run. The migration ledger is not readable or writable by the application runtime identity.
 
-Set `IROKA_AUTO_MIGRATE=false` in production. The operator must inspect and apply the versioned SQL migrations as a separately authorized production change, with a tested backup and rollback/recovery plan. Migration 0002 adds first-login password state and uniqueness protections for normalized email and the single owner. Never run production migrations from a web request or application startup.
+**MySQL DDL limitation:** MySQL implicitly commits DDL statements. Therefore, a group of CREATE TABLE operations cannot be wrapped in one all-or-nothing transaction. InnoDB data changes are transactional; each MySQL 8 DDL operation is atomic, and the migration is retry-safe because its DDL is idempotent. Back up the new/empty IROKA database before applying schema changes. Do not run production migrations automatically on web requests or application startup.
 
-For PostgreSQL TLS, configure the database connection with certificate and hostname verification using the database provider's trusted CA and a DNS name that matches the certificate. Do not use `sslmode=disable` or `require` as a substitute for peer and hostname verification. Keep the CA file and connection secret outside the web root, readable only by the service identity.
+The owner_guard generated column and its unique index enforce exactly one Owner at the database level, including concurrent bootstrap attempts. Email uniqueness is case-insensitive. UUIDs are stored as canonical 36-character strings; token/email digests are binary SHA-256 values.
 
-## Runtime environment
+## TLS and private configuration
 
-Required:
-- `DATABASE_URL` — dedicated IROKA database URL with verified TLS.
-- `PUBLIC_ORIGIN=https://iroka.maalearna.com.et`
-- `BIND_ADDR=127.0.0.1:8787`
-- `IROKA_ENV=production`
-- `IROKA_AUTO_MIGRATE=false`
+Use the provider's MySQL hostname and trusted CA certificate. Production connections fail closed unless:
+- DB_SSL_CA points to a readable trusted CA file;
+- PDO MySQL has certificate verification support;
+- server certificate verification is enabled; and
+- the connected session reports a non-empty Ssl_cipher.
 
-Optional:
-- `SESSION_TTL_HOURS=12` (clamped to 1–24)
-- `RUST_LOG=iroka_api=info,tower_http=info`
+Do not disable TLS or use an unverified connection to make deployment pass. If the hosting provider does not support MySQL TLS for this database endpoint, stop and obtain a secure supported connection method before production activation.
 
-The service environment file must be outside the document root and mode 0600. Never commit real credentials or bootstrap values.
+Place the real environment file outside the document root at <subscription-root>/private/iroka.env. The runtime and operator scripts resolve this default location; alternatively set IROKA_ENV_FILE to an absolute path in Plesk PHP settings. Use File Manager to create the file and restrict its permissions to the subscription account. Never upload it into httpdocs, Git, the deployment artifact or chat.
 
-## One-time owner bootstrap
+Required values:
+- IROKA_ENV=production
+- PUBLIC_ORIGIN=https://iroka.maalearna.com.et
+- DB_HOST=<Plesk MySQL hostname matching the TLS certificate>
+- DB_PORT=3306
+- DB_NAME=<dedicated IROKA database>
+- DB_USER=<IROKA runtime user>
+- DB_PASSWORD=<runtime password>
+- DB_SSL_CA=<absolute path to provider CA certificate>
+- SESSION_TTL_HOURS=12
 
-Run only after the operator has separately reviewed and applied the schema migrations. Use a short-lived, root-owned environment file with mode 0600 containing `IROKA_BOOTSTRAP_ADMIN_EMAIL`, `IROKA_BOOTSTRAP_ADMIN_PASSWORD` and the dedicated `DATABASE_URL`. Execute the binary once with `--bootstrap-admin` under the restricted IROKA service identity, then securely remove the temporary file. The command refuses a second owner; the database also enforces a single-owner unique index. Do not place secrets in source control, the Plesk document root, logs or shell history. Do not create the owner in ARNA's database.
+The private file is a simple KEY=value format. Do not use shell export prefixes. Values containing # or line breaks are not supported by this minimal parser; use generated URL-safe passwords.
 
-## Plesk handoff — hostname fixed
+## Plesk no-SSH deployment
 
-Target: `iroka.maalearna.com.et` on the existing ARNA Plesk host, as confirmed by the operator. This is a separate IROKA site and service; it must not replace or share ARNA's application root, database, credentials, sessions or secrets.
+1. Create the IROKA subdomain iroka.maalearna.com.et with its own document root and PHP 8.3 handler. Do not change ARNA domains, document roots or PHP settings.
+2. Enable HTTPS and Apache rewrite/.htaccess processing for IROKA.
+3. Create a dedicated empty IROKA MySQL database. Confirm the server is MySQL 8.0.32 or another supported MySQL 8.0.16+ version. Obtain the provider's TLS hostname and CA certificate.
+4. Create the separate migration and runtime database users in Plesk. Do not reuse ARNA credentials.
+5. Connect the IROKA Plesk Git extension to the IROKA repository, branch deploy/plesk-site, and select the IROKA document root. Start with manual deployment. Back up the current IROKA document root before publishing.
+6. Pull/deploy the generated branch. It contains only the allowlisted frontend, PHP API front controller, protected migration/owner scripts, and schema migration. It does not contain secrets or SQL grants.
+7. In Plesk File Manager, create <subscription-root>/private/iroka.env outside httpdocs. Add the required settings and the runtime DB credentials. Keep the CA certificate outside the document root too.
+8. Open Plesk Scheduled Tasks and create a one-time task running the PHP script httpdocs/bin/migrate.php under the IROKA subscription account. Use the migration DB credentials in a temporary private environment file for this task. Inspect task output and the schema_migrations ledger. Do not use the runtime identity for DDL.
+9. Apply the table/column grants in deploy/mysql-runtime-grants.sql using Plesk's database privilege UI or an authorized DB administrator. Confirm the runtime user cannot read schema_migrations, delete audit rows, or alter schema.
+10. Test /health/live and /health/ready; both must return JSON. Test unauthenticated /v1/me returns JSON 401, not the welcome page. Test sign-in, password change, owner-only controls and conversation isolation over HTTPS.
+11. Only after API and MySQL readiness checks pass, create the first Owner with a one-time Plesk Scheduled Task for httpdocs/bin/bootstrap-owner.php. Add IROKA_BOOTSTRAP_ADMIN_EMAIL and IROKA_BOOTSTRAP_ADMIN_PASSWORD temporarily to a protected bootstrap-only private file, run once, then remove those variables immediately. Do not send credentials to ChatGPT or put them in Git.
+12. Confirm exactly one Owner exists and the bootstrap task and temporary credentials are removed.
 
-1. Confirm DNS A/AAAA records resolve to the Plesk host and Let's Encrypt issuance succeeds for this exact hostname.
-2. Create the IROKA subdomain in Plesk with its own document root and HTTPS certificate. Keep the existing ARNA domains and vhosts unchanged.
-3. Publish the contents of the repository `web/` directory to the IROKA document root. Keep `services/`, environment files, PostgreSQL CA files, binaries and logs outside that root.
-4. Build the API for the server's Linux architecture with a supported Rust toolchain. Place the resulting `iroka-api` binary under `/opt/iroka/api/`, owned by root and executable by the dedicated `iroka` service user.
-5. Create a dedicated PostgreSQL database and runtime role for IROKA, with verified TLS and only the required grants. Do not reuse ARNA's database or user.
-6. Review and apply `migrations/*.sql` under the approved operator process. Keep application auto-migration disabled.
-7. Create `/etc/iroka/api.env` (root:iroka, mode 0640 or stricter) from the approved environment template. Keep the actual secret file outside all web roots.
-8. Install the systemd unit example as `iroka-api.service`, enable/start it, and verify `127.0.0.1:8787/health/live` and `/health/ready`.
-9. In the IROKA subdomain's Plesk Nginx Additional Directives, add the reverse-proxy rules in `deploy/plesk/nginx-iroka-api.conf`. Keep the API bound to loopback; do not open port 8787 to the Internet.
-10. Verify sign-in, password-change, workspace owner isolation, admin-vs-owner authorization, audit visibility, HTTPS cookie flags and service restart behavior before opening access.
-11. Create the first owner using the one-time bootstrap procedure. Remove bootstrap variables immediately afterward.
+Plesk Scheduled Tasks may invoke PHP scripts without interactive SSH. If this hosting plan does not permit PHP CLI scheduled tasks, do not expose migration or bootstrap scripts over HTTP; ask the provider for a supported secure operator execution mechanism.
 
-## Rollback and acceptance
+## Public path and access controls
 
-Keep the previous static site contents and API binary available for rollback. Revert the IROKA subdomain document-root release and stop/disable only `iroka-api.service` if health checks fail; do not touch ARNA services. Database rollback must follow the separately reviewed backup/recovery procedure—do not blindly drop tables or reverse migrations.
+The root .htaccess routes /v1/* and /health/* to api/index.php, while unknown frontend routes fall back to index.html. The api/ directory permits execution of only index.php; bin/ and migrations/ deny direct web access. The app returns JSON errors and never substitutes SPA HTML for API responses.
 
-This handoff is deployment preparation, not production acceptance. Before public activation require independent review of DB role grants, TLS CA/hostname validation, backup and data residency, retention/disposition, monitoring, WAF/rate limits, recovery, audit integrity and account lifecycle controls. No production migration, credential provisioning, owner bootstrap or Plesk change has been performed by this repository change.
+The environment file and TLS CA remain outside the document root. Do not publish test scripts, migration grants, .env files, CA files, database backups or logs.
 
+## Verification and rollback
 
-## Plesk GitHub deployment
+Before activation, verify:
+- deployment manifest source SHA matches the accepted Git commit;
+- PHP 8.3.37, pdo_mysql, mbstring and Argon2id are available;
+- TLS is active and certificate verification succeeds;
+- /health/ready can connect to MySQL;
+- /v1/me returns JSON 401 unauthenticated;
+- cookie flags are Secure, HttpOnly and SameSite=Strict on HTTPS;
+- user creation requires Owner, admin reads require Owner/Admin, and Owner is immutable;
+- duplicate Owner insertion is rejected by the MySQL unique generated-column constraint;
+- runtime grants are column/table scoped and cannot mutate audit/login history or schema;
+- conversations/messages are owner-scoped;
+- no bootstrap variables remain.
 
-Use `deploy/plesk/README.md` as the canonical Plesk deployment guide. The generated `deploy/plesk-site` branch contains only the allowlisted public frontend files and is the only repository branch that should be connected to a public Plesk document root. The API binary remains a separate exact-SHA Actions artifact and must be installed and run outside the document root by a host-supported persistent service manager. Do not publish the repository root, Rust sources, migrations, environment templates or the API binary through the public Git deployment.
+Rollback the IROKA document root to the previous IROKA release only. Restore only the dedicated IROKA database from its separately verified backup if required. Never alter ARNA during IROKA rollback.
+
+W1 production readiness does not mean full IROKA model execution is active. External model-provider execution remains disabled until separately implemented, authorized and validated.
