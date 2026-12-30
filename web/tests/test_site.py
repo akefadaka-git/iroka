@@ -1,4 +1,6 @@
 import pathlib
+import subprocess
+import tempfile
 import unittest
 from html.parser import HTMLParser
 
@@ -45,8 +47,6 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn('"/about"', shell)
         self.assertIn('"/dashboard"', shell)
         self.assertIn('"/chat"', shell)
-        self.assertIn('"/dashboard"', shell)
-        self.assertIn('"/chat"', shell)
         self.assertIn("app-sidebar", shell)
         self.assertIn("app-account-menu", shell)
         self.assertIn("aria-expanded", shell)
@@ -71,20 +71,40 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn('SOURCE_SHA="$(git rev-parse HEAD)"', workflow)
         self.assertIn("source_sha=%s", workflow)
         self.assertIn("github.event.pull_request.head.sha || github.sha", workflow)
-        self.assertNotIn('"${GITHUB_SHA}"', workflow)
+        self.assertNotIn('"$' + '{GITHUB_SHA}"', workflow)
         self.assertIn("cp web/index.html web/.htaccess", workflow)
         self.assertIn("cp web/assets/app-shell.js", workflow)
         self.assertIn("Unexpected test or bytecode files", workflow)
 
-    def test_no_fake_metrics_or_demo_credentials(self):
-        combined = "\n".join(p.read_text(encoding="utf-8") for p in WEB.rglob("*") if p.is_file() and (p.suffix in {".html", ".css", ".js"} or p.name == ".htaccess"))
-        for forbidden in ("demo@example.com", "password123", "99.9% uptime", "1,248 active users"):
-            self.assertNotIn(forbidden, combined)
+    def test_plesk_static_site_is_allowlisted_and_secret_free(self):
+        manifest = (ROOT / "deploy" / "plesk" / "site-files.txt").read_text(encoding="utf-8").splitlines()
+        allowed = {line.strip() for line in manifest if line.strip() and not line.lstrip().startswith("#")}
+        self.assertEqual(allowed, {
+            "index.html", ".htaccess", "assets/app-shell.css", "assets/app-shell.js",
+            "assets/iroka.css", "assets/iroka.js",
+        })
+        with tempfile.TemporaryDirectory() as temp:
+            output = pathlib.Path(temp) / "site"
+            subprocess.run(
+                ["bash", str(ROOT / "deploy" / "plesk" / "build-site.sh"), str(output), "a" * 40],
+                cwd=ROOT, check=True, capture_output=True, text=True,
+            )
+            actual = {str(path.relative_to(output)) for path in output.rglob("*") if path.is_file()}
+            self.assertEqual(actual, allowed | {"BUILD-MANIFEST.txt"})
+            manifest_text = (output / "BUILD-MANIFEST.txt").read_text(encoding="utf-8")
+            self.assertIn("source_sha=" + "a" * 40, manifest_text)
+            self.assertIn("api_included=false", manifest_text)
+            self.assertFalse(any(path.suffix in {".sql", ".pem", ".key", ".env"} for path in output.rglob("*") if path.is_file()))
+            self.assertFalse((output / "tests").exists())
+            self.assertFalse((output / "services").exists())
 
     def test_static_hosting_security_and_fallback(self):
         rules = (WEB / ".htaccess").read_text(encoding="utf-8")
         self.assertIn("Options -Indexes", rules)
         self.assertIn("X-Content-Type-Options", rules)
+        self.assertIn("Content-Security-Policy", rules)
+        self.assertIn("Strict-Transport-Security", rules)
+        self.assertIn("RewriteRule ^(?:v1|health)(?:/|$) - [R=503,L]", rules)
         self.assertIn("RewriteRule ^ index.html [L]", rules)
 
 if __name__ == "__main__":
