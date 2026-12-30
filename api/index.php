@@ -15,7 +15,7 @@ function env_value(string $key, ?string $default = null): ?string {
 }
 function load_private_environment(): void {
     $path = env_value('IROKA_ENV_FILE', dirname(__DIR__, 2) . '/private/iroka.env');
-    if (!$path || !is_file($path) || !is_readable($path)) return;
+    if ($path && is_file($path) && is_readable($path)) {
     foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
         $line = trim($line);
         if ($line === '' || str_starts_with($line, '#') || !str_contains($line, '=')) continue;
@@ -27,6 +27,7 @@ function load_private_environment(): void {
         }
         putenv($key . '=' . $value);
         $_ENV[$key] = $value;
+    }
     }
     $timezone = env_value('APP_TIMEZONE', 'Africa/Addis_Ababa');
     if ($timezone && in_array($timezone, DateTimeZone::listIdentifiers(), true)) date_default_timezone_set($timezone);
@@ -201,7 +202,10 @@ function route(): void {
     }
     if ($method === 'GET' && $path === '/v1/conversations') {
         $u=principal(false); $q=db()->prepare('SELECT id,title,created_at,updated_at FROM conversations WHERE owner_id=? ORDER BY updated_at DESC LIMIT 100'); $q->execute([$u['id']]);
-        json_response(['items'=>$q->fetchAll()]);
+        $items=$q->fetchAll();
+        foreach($items as &$item) { $item['created_at']=iso_timestamp($item['created_at']); $item['updated_at']=iso_timestamp($item['updated_at']); }
+        unset($item);
+        json_response(['items'=>$items]);
     }
     if ($method === 'POST' && $path === '/v1/conversations') {
         require_origin(); $u=principal(false); $in=body(); $title=trim((string)($in['title']??'New conversation'));
