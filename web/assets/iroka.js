@@ -77,10 +77,10 @@
       submit.disabled = true;
       status.replaceChildren();
       try {
-        await api("/v1/auth/login", { method: "POST", body: JSON.stringify({
+        const result = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({
           email: email.input.value, password: password.input.value
         })});
-        window.location.assign("/workspace");
+        window.location.assign(result.user.must_change_password ? "/change-password" : "/workspace");
       } catch (error) {
         notice(status, error.status === 401 ? "Email or password is incorrect." : "Sign-in is temporarily unavailable. Please try again.", true);
       } finally { submit.disabled = false; }
@@ -95,6 +95,7 @@
     let user;
     try { user = (await api("/v1/me")).user; }
     catch (error) { if (error.status === 401) return window.location.assign("/signin"); throw error; }
+    if (user.must_change_password) return window.location.assign("/change-password");
 
     const top = el("div", undefined, "workspace-toolbar");
     top.append(el("p", "Signed in as " + user.display_name + " · " + user.role));
@@ -182,10 +183,11 @@
 
   async function admin() {
     document.title = "Administration · IROKA";
-    const section = shell("CONTROL PLANE", "IROKA administration", "Live operational data. All administrative reads are permission-checked by the API.");
+    const section = shell("CONTROL PLANE", "IROKA administration", "Live operational data. Mutating identity operations are restricted to the IROKA owner.");
     let user;
     try { user = (await api("/v1/me")).user; }
     catch (error) { if (error.status === 401) return window.location.assign("/signin"); throw error; }
+    if (user.must_change_password) return window.location.assign("/change-password");
     try {
       const overview = await api("/v1/admin/overview");
       const stats = el("div", undefined, "admin-stats");
@@ -196,35 +198,121 @@
           stats.append(card);
         });
       section.append(stats);
-      const [users, audit] = await Promise.all([api("/v1/admin/users"), api("/v1/admin/audit")]);
-      const userHeading = el("h2", "Users");
+
+      if (user.role === "owner") {
+        const createHeading = el("h2", "Provision an account");
+        const form = el("form", undefined, "app-form admin-create-form");
+        const name = field("Display name", "text", "display_name", "name");
+        const email = field("Email address", "email", "email", "email");
+        const password = field("Temporary password (14+ characters)", "password", "temporary_password", "new-password");
+        const roleWrap = el("label", undefined, "app-field");
+        roleWrap.append(el("span", "Initial role"));
+        const role = el("select");
+        [["user","User"],["admin","Administrator"],["auditor","Auditor"]].forEach(([value,label]) => {
+          const option = el("option", label); option.value = value; role.append(option);
+        });
+        roleWrap.append(role);
+        const submit = button("Create account");
+        const feedback = el("div");
+        form.append(name.wrap,email.wrap,password.wrap,roleWrap,submit,feedback);
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault(); submit.disabled = true; feedback.replaceChildren();
+          try {
+            await api("/v1/admin/users", {method:"POST",body:JSON.stringify({
+              display_name:name.input.value,email:email.input.value,temporary_password:password.input.value,role:role.value
+            })});
+            notice(feedback,"Account created. The user must change the temporary password at first sign-in.");
+            form.reset();
+            await admin();
+          } catch (error) {
+            notice(feedback,error.status === 409 ? "That email address is already registered." : "Account creation failed. Check the input and your owner permissions.",true);
+          } finally { submit.disabled = false; }
+        });
+        section.append(createHeading,form);
+      }
+
+      const users = await api("/v1/admin/users");
+      const userHeading = el("h2", "User directory");
       const userTable = el("table", undefined, "admin-table");
       const userHead = el("tr");
-      ["Name", "Email", "Role", "Status"].forEach((label) => userHead.append(el("th", label)));
+      ["Name","Email","Role","Status","First sign-in","Owner actions"].forEach(label => userHead.append(el("th",label)));
       userTable.append(userHead);
-      users.items.forEach((item) => {
+      users.items.forEach(item => {
         const row = el("tr");
-        [item.display_name, item.email, item.role, item.status].forEach((value) => row.append(el("td", value)));
-        userTable.append(row);
+        [item.display_name,item.email,item.role,item.status,item.must_change_password ? "Password change required" : "Ready"].forEach(value => row.append(el("td",value)));
+        const actions = el("td");
+        if (user.role === "owner" && item.role !== "owner" && item.id !== user.id) {
+          const roleSelect = el("select",undefined,"admin-inline-select");
+          [["user","User"],["admin","Admin"],["auditor","Auditor"]].forEach(([value,label]) => {
+            const option=el("option",label);option.value=value;option.selected=item.role===value;roleSelect.append(option);
+          });
+          roleSelect.addEventListener("change",async()=>{
+            try { await api("/v1/admin/users/"+encodeURIComponent(item.id)+"/role",{method:"PATCH",body:JSON.stringify({role:roleSelect.value})}); await admin(); }
+            catch { notice(section,"Role change failed.",true); }
+          });
+          const statusButton=el("button",item.status==="active"?"Suspend":"Reactivate","button button-quiet admin-action");
+          statusButton.type="button";
+          statusButton.addEventListener("click",async()=>{
+            const status=item.status==="active"?"suspended":"active";
+            if (!window.confirm((status==="suspended"?"Suspend":"Reactivate")+" "+item.email+"?")) return;
+            try { await api("/v1/admin/users/"+encodeURIComponent(item.id)+"/status",{method:"PATCH",body:JSON.stringify({status})}); await admin(); }
+            catch { notice(section,"Status change failed.",true); }
+          });
+          const revoke=el("button","Revoke sessions","button button-quiet admin-action");
+          revoke.type="button";
+          revoke.addEventListener("click",async()=>{
+            if (!window.confirm("Revoke all active sessions for "+item.email+"?")) return;
+            try { await api("/v1/admin/users/"+encodeURIComponent(item.id)+"/sessions/revoke",{method:"POST",body:"{}"}); notice(section,"Sessions revoked."); }
+            catch { notice(section,"Session revocation failed.",true); }
+          });
+          actions.append(roleSelect,statusButton,revoke);
+        } else actions.append(el("span",item.role==="owner"?"Protected owner":"Read only","app-muted"));
+        row.append(actions); userTable.append(row);
       });
-      section.append(userHeading, userTable);
-      const auditHeading = el("h2", "Recent audit activity");
-      const auditTable = el("table", undefined, "admin-table");
+      section.append(userHeading,userTable);
+
+      const audit = await api("/v1/admin/audit");
+      const auditHeading = el("h2","Recent audit activity");
+      const auditTable = el("table",undefined,"admin-table");
       const auditHead = el("tr");
-      ["Action", "Target", "Outcome", "Recorded"].forEach((label) => auditHead.append(el("th", label)));
+      ["Action","Target","Outcome","Recorded"].forEach(label=>auditHead.append(el("th",label)));
       auditTable.append(auditHead);
-      audit.items.forEach((item) => {
-        const row = el("tr");
-        [item.action, item.target_type, item.outcome, new Date(item.created_at).toLocaleString()].forEach((value) => row.append(el("td", value)));
+      audit.items.forEach(item=>{
+        const row=el("tr");
+        [item.action,item.target_type,item.outcome,new Date(item.created_at).toLocaleString()].forEach(value=>row.append(el("td",value)));
         auditTable.append(row);
       });
-      section.append(auditHeading, auditTable);
-      section.append(el("p", "Administrator: " + user.email, "app-muted"));
+      section.append(auditHeading,auditTable);
+      section.append(el("p","Signed in as "+user.email+" · "+user.role,"app-muted"));
     } catch (error) {
-      if (error.status === 403) notice(section, "Access denied. This account does not have administrator permission.", true);
-      else if (error.status === 401) window.location.assign("/signin");
-      else notice(section, "Administrative data is unavailable.", true);
+      if (error.status===403) notice(section,"Access denied. Administrator permission is required.",true);
+      else if (error.status===401) window.location.assign("/signin");
+      else notice(section,"Administrative data is unavailable.",true);
     }
+  }
+
+  async function changePassword() {
+    document.title = "Change password · IROKA";
+    const section = shell("IDENTITY & ACCESS","Set a new password","For account security, provisioned users must replace their temporary password before accessing the workspace.");
+    try { await api("/v1/me"); }
+    catch (error) { if (error.status===401) return window.location.assign("/signin"); throw error; }
+    const form=el("form",undefined,"app-form");
+    const current=field("Current password","password","current_password","current-password");
+    const next=field("New password (14+ characters)","password","new_password","new-password");
+    const submit=button("Update password");
+    const feedback=el("div");
+    form.append(current.wrap,next.wrap,submit,feedback);
+    form.addEventListener("submit",async(event)=>{
+      event.preventDefault();submit.disabled=true;feedback.replaceChildren();
+      try {
+        await api("/v1/auth/change-password",{method:"POST",body:JSON.stringify({current_password:current.input.value,new_password:next.input.value})});
+        notice(feedback,"Password updated. Opening your workspace…");
+        window.location.assign("/workspace");
+      } catch(error) {
+        notice(feedback,error.status===401?"Current password is incorrect.":"Password update failed. Use at least 14 characters.",true);
+      } finally { submit.disabled=false; }
+    });
+    section.append(form);
   }
 
   async function statusPage() {
@@ -244,6 +332,7 @@
   };
 
   if (path === "/signin") signIn().catch(() => {});
+  else if (path === "/change-password") changePassword().catch(() => {});
   else if (path === "/workspace") workspace().catch(() => {});
   else if (path === "/admin") admin().catch(() => {});
   else if (path === "/status") statusPage().catch(() => {});
