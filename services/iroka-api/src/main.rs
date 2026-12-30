@@ -222,6 +222,28 @@ fn password_hash(password: &str) -> Result<String, std::io::Error> {
         .map_err(|error| std::io::Error::other(error.to_string()))
 }
 
+async fn audit_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    actor: Option<Uuid>,
+    action: &str,
+    target_type: &str,
+    target_id: Option<&str>,
+    outcome: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO audit_events (id, actor_id, action, target_type, target_id, outcome) VALUES ($1,$2,$3,$4,$5,$6)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(actor)
+    .bind(action)
+    .bind(target_type)
+    .bind(target_id)
+    .bind(outcome)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 async fn audit(
     db: &PgPool,
     actor: Option<Uuid>,
@@ -471,7 +493,7 @@ async fn change_password(
     sqlx::query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL AND token_hash<>$2")
         .bind(user.id).bind(token_digest(&token)).execute(&mut *tx).await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "session_revocation_failed"))?;
-    audit(&mut *tx, Some(user.id), "identity.password.change", "user", Some(&user.id.to_string()), "allowed")
+    audit_in_tx(&mut tx, Some(user.id), "identity.password.change", "user", Some(&user.id.to_string()), "allowed")
         .await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
     tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_store_unavailable"))?;
     Ok(Json(serde_json::json!({"ok":true})))
