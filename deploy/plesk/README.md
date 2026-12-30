@@ -32,7 +32,7 @@ The public deployment branch includes API PHP and operator scripts because the h
 1. Create the IROKA subdomain with a separate document root and PHP 8.3.37 handler. Keep all ARNA domains and vhosts unchanged.
 2. Enable the IROKA SSL certificate, HTTPS redirect, Apache mod_rewrite, and .htaccess processing.
 3. Create a dedicated IROKA MySQL database. Use MySQL 8.0.32; other server versions are not yet validated. Confirm the actual server version in Plesk/provider information.
-4. Create two database users: a migration/operator identity with DDL and TRIGGER privileges and an application runtime identity. Do not reuse ARNA's database or account.
+4. Create two distinct database users: a migration/operator identity with DDL and TRIGGER privileges, and an application runtime identity. Keep the migration account because it is the definer of the Owner guard triggers; remove temporary credential files after use, not the database account. Do not reuse ARNA's database or account.
 5. Obtain the provider's MySQL TLS hostname and trusted CA certificate. The runtime fails closed unless certificate verification succeeds and MySQL reports an active TLS cipher.
 6. Add the GitHub remote repository in Plesk, select deploy/plesk-site, and set the deployment target to the IROKA document root. Use manual deployment first. Back up the current IROKA document root before publishing.
 7. Pull and deploy. Confirm BUILD-MANIFEST.txt has the exact approved source SHA.
@@ -47,7 +47,7 @@ If Plesk Scheduled Tasks cannot execute PHP CLI scripts on this plan, stop and a
 
 ## Database and migration semantics
 
-migrations/0001_initial.php creates InnoDB tables, foreign keys, indexes, case-insensitive email uniqueness and the generated-column unique guard for exactly one Owner. bin/migrate.php applies sorted migrations and records successful completion in schema_migrations. The application runtime cannot read or alter that ledger.
+migrations/0001_initial.php creates InnoDB tables, foreign keys, indexes, case-insensitive email uniqueness and a generated-column unique guard for exactly one Owner. Two database triggers restrict Owner creation and immutable Owner role/status changes to the migration identity. bin/migrate.php applies sorted migrations and records successful completion in schema_migrations. The application runtime cannot read or alter that ledger.
 
 MySQL DDL implicitly commits. A multi-statement DDL migration is not one transaction. The current schema migration uses idempotent CREATE TABLE IF NOT EXISTS operations so an interrupted run can be safely retried after inspection. InnoDB data changes inside the API are transactional. Back up the dedicated IROKA database before production schema application.
 
