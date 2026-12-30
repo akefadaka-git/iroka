@@ -13,8 +13,10 @@ while IFS= read -r relative_path || [[ -n "$relative_path" ]]; do
  case "$relative_path" in /*|*..*|*\\*) echo "Unsafe path in site allowlist: $relative_path" >&2; exit 2 ;; esac
  case "$relative_path" in *.sql|*.env|*.pem|*.key|*README*|*test*|*target/*|*Cargo.toml*|*Cargo.lock*) echo "Non-public path in site allowlist: $relative_path" >&2; exit 2 ;; esac
  source_file="$ROOT/$relative_path"
+ target_path="$relative_path"
+ case "$relative_path" in index.html|.htaccess|assets/*) source_file="$ROOT/web/$relative_path" ;; esac
  if [[ ! -f "$source_file" || -L "$source_file" ]]; then echo "Missing or symlinked public file: $relative_path" >&2; exit 1; fi
- install -D -m 0644 "$source_file" "$DEST_REAL/$relative_path"
+ install -D -m 0644 "$source_file" "$DEST_REAL/$target_path"
 done < "$ROOT/deploy/plesk/site-files.txt"
 cat > "$DEST_REAL/BUILD-MANIFEST.txt" <<EOF
 product=IROKA
