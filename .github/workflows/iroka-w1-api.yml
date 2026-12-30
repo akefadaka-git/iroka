@@ -76,7 +76,9 @@ jobs:
           set -euo pipefail
           mkdir -p dist/iroka-w1/{api,web,migrations,deploy}
           cp services/iroka-api/target/release/iroka-api dist/iroka-w1/api/iroka-api
-          cp -a web/. dist/iroka-w1/web/
+          cp web/index.html web/.htaccess dist/iroka-w1/web/
+          mkdir -p dist/iroka-w1/web/assets
+          cp web/assets/app-shell.js web/assets/app-shell.css web/assets/iroka.js web/assets/iroka.css dist/iroka-w1/web/assets/
           cp services/iroka-api/migrations/*.sql dist/iroka-w1/migrations/
           cp services/iroka-api/iroka-api.service.example dist/iroka-w1/deploy/
           cp services/iroka-api/README.md dist/iroka-w1/deploy/
@@ -86,6 +88,10 @@ jobs:
           printf 'target=x86_64-unknown-linux-gnu\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
           rustc --version >> dist/iroka-w1/BUILD-MANIFEST.txt
           tar -czf "dist/iroka-w1-plesk-linux-x86_64-${SOURCE_SHA}.tar.gz" -C dist iroka-w1
+          if tar -tzf "dist/iroka-w1-plesk-linux-x86_64-${SOURCE_SHA}.tar.gz" | grep -E '(__pycache__|/tests/|\\.pyc$)'; then
+            echo "Unexpected test or bytecode files in release archive" >&2
+            exit 1
+          fi
           sha256sum "dist/iroka-w1-plesk-linux-x86_64-${SOURCE_SHA}.tar.gz" > "dist/iroka-w1-plesk-linux-x86_64-${SOURCE_SHA}.tar.gz.sha256"
       - name: Upload Plesk handoff artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
