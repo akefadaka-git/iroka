@@ -101,14 +101,14 @@
     topActions.append(anchor("Public site ↗", "/", "app-public-link"));
     if (appRoutes.has(current)) {
       const account = node("div", undefined, "app-account");
-    const accountToggle = node("button", "Account ▾", "app-account-toggle");
+    accountToggle = node("button", "Account ▾", "app-account-toggle");
     accountToggle.type = "button";
     accountToggle.setAttribute("aria-haspopup", "true");
     accountToggle.setAttribute("aria-expanded", "false");
     const accountMenu = node("div", undefined, "app-account-menu");
     accountMenu.hidden = true;
-    const accountIdentity = node("div", "Loading identity…", "app-account-identity");
-    const accountEmail = node("div", "", "app-account-email");
+    accountIdentity = node("div", "Loading identity…", "app-account-identity");
+    accountEmail = node("div", "", "app-account-email");
     accountMenu.append(accountIdentity, accountEmail);
     accountMenu.append(anchor("Profile", "/profile", "app-account-link"));
     accountMenu.append(anchor("Preferences", "/settings", "app-account-link"));
