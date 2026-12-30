@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: iroka-w1-mysql-\${{ github.event.pull_request.head.sha || github.sha }}
+  group: iroka-w1-mysql-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -54,7 +54,7 @@ jobs:
       - name: Checkout exact triggering SHA
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: \${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Install PHP 8.3 and required extensions
         run: |
@@ -104,24 +104,24 @@ jobs:
         run: |
           set -euo pipefail
           SOURCE_SHA="$(git rev-parse HEAD)"
-          bash deploy/plesk/build-site.sh "\${RUNNER_TEMP}/iroka-plesk-site" "\${SOURCE_SHA}"
-          grep -Fx "source_sha=\${SOURCE_SHA}" "\${RUNNER_TEMP}/iroka-plesk-site/BUILD-MANIFEST.txt"
-          grep -Fx "api_runtime=php-8.3" "\${RUNNER_TEMP}/iroka-plesk-site/BUILD-MANIFEST.txt"
-          test -f "\${RUNNER_TEMP}/iroka-plesk-site/api/index.php"
-          test -f "\${RUNNER_TEMP}/iroka-plesk-site/bin/migrate.php"
-          test -f "\${RUNNER_TEMP}/iroka-plesk-site/migrations/0001_initial.php"
-          ! find "\${RUNNER_TEMP}/iroka-plesk-site" -type f | grep -E '(\.env$|\.pem$|\.key$|\.sql$|/tests?/|Cargo\.(toml|lock)$)'
-          cd "\${RUNNER_TEMP}"
-          zip -qr "iroka-w1-plesk-php83-mysql-\${SOURCE_SHA}.zip" iroka-plesk-site
-          sha256sum "iroka-w1-plesk-php83-mysql-\${SOURCE_SHA}.zip" > "iroka-w1-plesk-php83-mysql-\${SOURCE_SHA}.zip.sha256"
-          sha256sum -c "iroka-w1-plesk-php83-mysql-\${SOURCE_SHA}.zip.sha256"
+          bash deploy/plesk/build-site.sh "${RUNNER_TEMP}/iroka-plesk-site" "${SOURCE_SHA}"
+          grep -Fx "source_sha=${SOURCE_SHA}" "${RUNNER_TEMP}/iroka-plesk-site/BUILD-MANIFEST.txt"
+          grep -Fx "api_runtime=php-8.3" "${RUNNER_TEMP}/iroka-plesk-site/BUILD-MANIFEST.txt"
+          test -f "${RUNNER_TEMP}/iroka-plesk-site/api/index.php"
+          test -f "${RUNNER_TEMP}/iroka-plesk-site/bin/migrate.php"
+          test -f "${RUNNER_TEMP}/iroka-plesk-site/migrations/0001_initial.php"
+          ! find "${RUNNER_TEMP}/iroka-plesk-site" -type f | grep -E '(\.env$|\.pem$|\.key$|\.sql$|/tests?/|Cargo\.(toml|lock)$)'
+          cd "${RUNNER_TEMP}"
+          zip -qr "iroka-w1-plesk-php83-mysql-${SOURCE_SHA}.zip" iroka-plesk-site
+          sha256sum "iroka-w1-plesk-php83-mysql-${SOURCE_SHA}.zip" > "iroka-w1-plesk-php83-mysql-${SOURCE_SHA}.zip.sha256"
+          sha256sum -c "iroka-w1-plesk-php83-mysql-${SOURCE_SHA}.zip.sha256"
       - name: Upload verified Plesk package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: iroka-w1-plesk-php83-mysql-\${{ github.event.pull_request.head.sha || github.sha }}
+          name: iroka-w1-plesk-php83-mysql-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
-            \${{ runner.temp }}/iroka-w1-plesk-php83-mysql-\${{ github.event.pull_request.head.sha || github.sha }}.zip
-            \${{ runner.temp }}/iroka-w1-plesk-php83-mysql-\${{ github.event.pull_request.head.sha || github.sha }}.zip.sha256
+            ${{ runner.temp }}/iroka-w1-plesk-php83-mysql-${{ github.event.pull_request.head.sha || github.sha }}.zip
+            ${{ runner.temp }}/iroka-w1-plesk-php83-mysql-${{ github.event.pull_request.head.sha || github.sha }}.zip.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Check patch whitespace
@@ -140,14 +140,14 @@ jobs:
       - name: Checkout validated source SHA
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: true
       - name: Build the validated Plesk document root
-        run: bash deploy/plesk/build-site.sh "\${RUNNER_TEMP}/iroka-plesk-site" "\${GITHUB_SHA}"
+        run: bash deploy/plesk/build-site.sh "${RUNNER_TEMP}/iroka-plesk-site" "${GITHUB_SHA}"
       - name: Publish deploy/plesk-site only after MySQL validation
         env:
-          SITE_DIR: \${{ runner.temp }}/iroka-plesk-site
+          SITE_DIR: ${{ runner.temp }}/iroka-plesk-site
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -157,14 +157,14 @@ jobs:
           else
             parent=""
           fi
-          export GIT_INDEX_FILE="\${RUNNER_TEMP}/iroka-plesk-site.index"
+          export GIT_INDEX_FILE="${RUNNER_TEMP}/iroka-plesk-site.index"
           git read-tree --empty
-          git --git-dir="\${GITHUB_WORKSPACE}/.git" --work-tree="\${SITE_DIR}" add -A
+          git --git-dir="${GITHUB_WORKSPACE}/.git" --work-tree="${SITE_DIR}" add -A
           tree="$(git write-tree)"
-          if [[ -n "\${parent}" ]]; then
-            commit="$(printf 'Publish IROKA PHP-MySQL Plesk site from %s\n' "\${GITHUB_SHA}" | git commit-tree "\${tree}" -p "\${parent}")"
+          if [[ -n "${parent}" ]]; then
+            commit="$(printf 'Publish IROKA PHP-MySQL Plesk site from %s\n' "${GITHUB_SHA}" | git commit-tree "${tree}" -p "${parent}")"
           else
-            commit="$(printf 'Publish IROKA PHP-MySQL Plesk site from %s\n' "\${GITHUB_SHA}" | git commit-tree "\${tree}")"
+            commit="$(printf 'Publish IROKA PHP-MySQL Plesk site from %s\n' "${GITHUB_SHA}" | git commit-tree "${tree}")"
           fi
-          git push origin "\${commit}:refs/heads/deploy/plesk-site"
-          echo "Published deploy/plesk-site commit \${commit} from validated source \${GITHUB_SHA}"
+          git push origin "${commit}:refs/heads/deploy/plesk-site"
+          echo "Published deploy/plesk-site commit ${commit} from validated source ${GITHUB_SHA}"
