@@ -6,7 +6,7 @@ use axum::{
     extract::{Path, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, patch, post},
     Json, Router,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -71,6 +71,30 @@ struct CreateConversation {
 #[derive(Deserialize)]
 struct CreateMessage {
     content: String,
+}
+
+#[derive(Deserialize)]
+struct CreateUserInput {
+    email: String,
+    display_name: String,
+    role: String,
+    temporary_password: String,
+}
+
+#[derive(Deserialize)]
+struct UpdateRoleInput {
+    role: String,
+}
+
+#[derive(Deserialize)]
+struct UpdateStatusInput {
+    status: String,
+}
+
+#[derive(Deserialize)]
+struct ChangePasswordInput {
+    current_password: String,
+    new_password: String,
 }
 
 fn token_digest(token: &str) -> Vec<u8> {
@@ -173,6 +197,31 @@ fn require_admin(user: &Principal) -> ApiResult<()> {
     }
 }
 
+fn require_owner(user: &Principal) -> ApiResult<()> {
+    if user.role == "owner" {
+        Ok(())
+    } else {
+        Err(ApiError(StatusCode::FORBIDDEN, "owner_permission_required"))
+    }
+}
+
+fn valid_managed_role(role: &str) -> bool {
+    matches!(role, "admin" | "user" | "auditor")
+}
+
+fn valid_email(email: &str) -> bool {
+    let Some((local, domain)) = email.split_once('@') else { return false };
+    !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+        && email.len() <= 254 && !email.chars().any(char::is_whitespace)
+}
+
+fn password_hash(password: &str) -> Result<String, std::io::Error> {
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default().hash_password(password.as_bytes(), &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|error| std::io::Error::other(error.to_string()))
+}
+
 async fn audit(
     db: &PgPool,
     actor: Option<Uuid>,
@@ -260,12 +309,16 @@ async fn login(
         .await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
 
+    let must_change_password: bool = sqlx::query_scalar("SELECT must_change_password FROM users WHERE id=$1")
+        .bind(user_id).fetch_one(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?;
     let mut response = Json(serde_json::json!({
         "user": {
             "id": user_id,
             "email": row.try_get::<String, _>("email").unwrap_or_default(),
             "display_name": row.try_get::<String, _>("display_name").unwrap_or_default(),
-            "role": row.try_get::<String, _>("role").unwrap_or_default()
+            "role": row.try_get::<String, _>("role").unwrap_or_default(),
+            "must_change_password": must_change_password
         }
     })).into_response();
     response.headers_mut().insert(
@@ -389,6 +442,167 @@ async fn create_message(
     }))))
 }
 
+async fn change_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<ChangePasswordInput>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_same_origin(&headers, &state)?;
+    let user = principal(&headers, &state).await?;
+    if input.new_password.chars().count() < 14 || input.new_password.len() > 1024 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "new_password_policy_failed"));
+    }
+    let encoded: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1")
+        .bind(user.id).fetch_one(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_store_unavailable"))?;
+    let parsed = PasswordHash::new(&encoded)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?;
+    if Argon2::default().verify_password(input.current_password.as_bytes(), &parsed).is_err() {
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "current_password_invalid"));
+    }
+    let new_hash = password_hash(&input.new_password)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "password_hash_failed"))?;
+    let mut tx = state.db.begin().await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_store_unavailable"))?;
+    sqlx::query("UPDATE users SET password_hash=$1,must_change_password=false,updated_at=now() WHERE id=$2")
+        .bind(new_hash).bind(user.id).execute(&mut *tx).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "password_update_failed"))?;
+    let token = session_token(&headers)?;
+    sqlx::query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL AND token_hash<>$2")
+        .bind(user.id).bind(token_digest(&token)).execute(&mut *tx).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "session_revocation_failed"))?;
+    audit(&mut *tx, Some(user.id), "identity.password.change", "user", Some(&user.id.to_string()), "allowed")
+        .await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
+    tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_store_unavailable"))?;
+    Ok(Json(serde_json::json!({"ok":true})))
+}
+
+async fn admin_create_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<CreateUserInput>,
+) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    require_same_origin(&headers, &state)?;
+    let actor = principal(&headers, &state).await?;
+    require_owner(&actor)?;
+    let email = input.email.trim().to_lowercase();
+    let display_name = input.display_name.trim();
+    if !valid_email(&email) || display_name.is_empty() || display_name.chars().count() > 120
+        || !valid_managed_role(&input.role) || input.temporary_password.chars().count() < 14
+        || input.temporary_password.len() > 1024 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "user_input_policy_failed"));
+    }
+    let hash = password_hash(&input.temporary_password)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "password_hash_failed"))?;
+    let id = Uuid::new_v4();
+    let mut tx = state.db.begin().await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
+    let inserted = sqlx::query("INSERT INTO users (id,email,display_name,password_hash,role,status,must_change_password) VALUES ($1,$2,$3,$4,$5,'active',true) ON CONFLICT (email) DO NOTHING")
+        .bind(id).bind(&email).bind(display_name).bind(hash).bind(&input.role)
+        .execute(&mut *tx).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
+    if inserted.rows_affected() == 0 {
+        return Err(ApiError(StatusCode::CONFLICT, "email_already_exists"));
+    }
+    audit(&mut *tx, Some(actor.id), "admin.user.create", "user", Some(&id.to_string()), "allowed")
+        .await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
+    tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
+    Ok((StatusCode::CREATED, Json(serde_json::json!({"id":id,"email":email,"role":input.role,"status":"active","must_change_password":true}))))
+}
+
+async fn admin_update_role(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(target_id): Path<Uuid>,
+    Json(input): Json<UpdateRoleInput>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_same_origin(&headers, &state)?;
+    let actor = principal(&headers, &state).await?;
+    require_owner(&actor)?;
+    if actor.id == target_id || !valid_managed_role(&input.role) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "role_change_not_allowed"));
+    }
+    let mut tx = state.db.begin().await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
+    let target = sqlx::query("SELECT role,status FROM users WHERE id=$1 FOR UPDATE")
+        .bind(target_id).fetch_optional(&mut *tx).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "user_not_found"))?;
+    let old_role: String = target.try_get("role").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_record_invalid"))?;
+    if old_role == "owner" {
+        return Err(ApiError(StatusCode::FORBIDDEN, "owner_role_is_immutable"));
+    }
+    sqlx::query("UPDATE users SET role=$1,updated_at=now() WHERE id=$2")
+        .bind(&input.role).bind(target_id).execute(&mut *tx).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
+    sqlx::query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL")
+        .bind(target_id).execute(&mut *tx).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "session_revocation_failed"))?;
+    audit(&mut *tx, Some(actor.id), "admin.user.role.change", "user", Some(&target_id.to_string()), "allowed")
+        .await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
+    tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
+    Ok(Json(serde_json::json!({"ok":true,"id":target_id,"role":input.role})))
+}
+
+async fn admin_update_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(target_id): Path<Uuid>,
+    Json(input): Json<UpdateStatusInput>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_same_origin(&headers, &state)?;
+    let actor = principal(&headers, &state).await?;
+    require_owner(&actor)?;
+    if actor.id == target_id || !matches!(input.status.as_str(), "active" | "suspended") {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "status_change_not_allowed"));
+    }
+    let mut tx = state.db.begin().await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
+    let target = sqlx::query("SELECT role FROM users WHERE id=$1 FOR UPDATE")
+        .bind(target_id).fetch_optional(&mut *tx).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "user_not_found"))?;
+    let target_role: String = target.try_get("role").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_record_invalid"))?;
+    if target_role == "owner" {
+        return Err(ApiError(StatusCode::FORBIDDEN, "owner_status_is_immutable"));
+    }
+    sqlx::query("UPDATE users SET status=$1,updated_at=now() WHERE id=$2")
+        .bind(&input.status).bind(target_id).execute(&mut *tx).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
+    if input.status == "suspended" {
+        sqlx::query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL")
+            .bind(target_id).execute(&mut *tx).await
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "session_revocation_failed"))?;
+    }
+    audit(&mut *tx, Some(actor.id), "admin.user.status.change", "user", Some(&target_id.to_string()), "allowed")
+        .await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
+    tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
+    Ok(Json(serde_json::json!({"ok":true,"id":target_id,"status":input.status})))
+}
+
+async fn admin_revoke_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(target_id): Path<Uuid>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_same_origin(&headers, &state)?;
+    let actor = principal(&headers, &state).await?;
+    require_owner(&actor)?;
+    let mut tx = state.db.begin().await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND role<>'owner')")
+        .bind(target_id).fetch_one(&mut *tx).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
+    if !exists { return Err(ApiError(StatusCode::NOT_FOUND, "managed_user_not_found")); }
+    let result = sqlx::query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL")
+        .bind(target_id).execute(&mut *tx).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "session_revocation_failed"))?;
+    audit(&mut *tx, Some(actor.id), "admin.user.sessions.revoke", "user", Some(&target_id.to_string()), "allowed")
+        .await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
+    tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
+    Ok(Json(serde_json::json!({"ok":true,"revoked_sessions":result.rows_affected()})))
+}
+
 async fn admin_overview(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
     let user = principal(&headers, &state).await?;
     require_admin(&user)?;
@@ -487,11 +701,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/health/ready", get(ready))
         .route("/v1/auth/login", post(login))
         .route("/v1/auth/logout", post(logout))
+        .route("/v1/auth/change-password", post(change_password))
         .route("/v1/me", get(me))
         .route("/v1/conversations", get(list_conversations).post(create_conversation))
         .route("/v1/conversations/:id/messages", get(list_messages).post(create_message))
         .route("/v1/admin/overview", get(admin_overview))
-        .route("/v1/admin/users", get(admin_users))
+        .route("/v1/admin/users", get(admin_users).post(admin_create_user))
+        .route("/v1/admin/users/:id/role", patch(admin_update_role))
+        .route("/v1/admin/users/:id/status", patch(admin_update_status))
+        .route("/v1/admin/users/:id/sessions/revoke", post(admin_revoke_sessions))
         .route("/v1/admin/audit", get(admin_audit))
         .layer(RequestBodyLimitLayer::new(64 * 1024))
         .layer(TraceLayer::new_for_http())
