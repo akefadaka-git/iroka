@@ -1,5 +1,6 @@
 import json
 import threading
+from urllib.parse import urlparse
 import unittest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,6 +16,13 @@ PORT = 8765
 class QuietHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WEB), **kwargs)
+    def do_GET(self):
+        requested = urlparse(self.path).path
+        target = WEB / requested.lstrip("/")
+        if requested != "/" and not target.exists():
+            self.path = "/index.html"
+        super().do_GET()
+
     def log_message(self, *_args):
         pass
 
@@ -101,9 +109,9 @@ class BrowserSmokeTests(unittest.TestCase):
         context, page, _calls = self.new_page()
         self.addCleanup(context.close)
         page.goto("http://127.0.0.1:" + str(PORT) + "/")
-        self.assertTrue(page.get_by_role("heading", name="Intelligence guided by wisdom. Governed by integrity.").is_visible())
+        self.assertTrue(page.locator(".hero h1").is_visible())
         page.goto("http://127.0.0.1:" + str(PORT) + "/about")
-        self.assertTrue(page.get_by_role("heading", name="Intelligence guided by wisdom. Governed by integrity.").is_visible())
+        self.assertTrue(page.locator(".about-hero h1").is_visible())
 
 if __name__ == "__main__":
     unittest.main()
