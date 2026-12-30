@@ -61,7 +61,7 @@ systemctl status iroka-api --no-pager
 
 Keep `/etc/iroka/api.env`, the PostgreSQL CA and logs outside all document roots. The environment file is root-owned mode 0600 (systemd reads it before dropping privileges); the CA is root:iroka mode 0640 so the process can validate PostgreSQL TLS. The service runs under a dedicated unprivileged `iroka` identity and binds only to `127.0.0.1:8787`. Do not expose port 8787 to the Internet.
 
-Only after the API service is running, add `nginx-iroka-api.conf` to the IROKA subdomain's Plesk Nginx Additional Directives and validate the configuration. `/v1/` and `/health/` are proxied to the loopback API. The static `.htaccess` deliberately returns HTTP 503 for these paths when no reverse proxy intercepts them; it must not silently return the SPA HTML as a fake API response.
+Only after the API service is running, add `deploy/nginx-iroka-api.conf` to the IROKA subdomain's Plesk Nginx Additional Directives and validate the configuration. `/v1/` and `/health/` are proxied to the loopback API. The static `.htaccess` deliberately returns HTTP 503 for these paths when no reverse proxy intercepts them; it must not silently return the SPA HTML as a fake API response.
 
 If the host does not permit a persistent service or a supported reverse proxy, stop at static staging and resolve the API hosting plan before public activation. Do not deploy a broken UI that implies sign-in or workspace APIs are operational.
 
@@ -70,9 +70,11 @@ If the host does not permit a persistent service or a supported reverse proxy, s
 - Use a dedicated IROKA PostgreSQL database and a separate migration-owner identity and runtime identity. Never use ARNA's database, database role, password, schema or backup.
 - PostgreSQL 14+ is required. Configure TLS with CA validation and hostname verification (`sslmode=verify-full`). Keep the CA file and `DATABASE_URL` outside the document root.
 - Back up the empty/new IROKA database and verify the backup before schema application.
-- Review and apply `services/iroka-api/migrations/0001_initial.sql`, then `0002_owner_admin_controls.sql`, using a single-transaction `psql` invocation for each file with `ON_ERROR_STOP` enabled. Do not run migrations from Plesk Git additional deployment actions or API startup.
-- Apply `postgres-runtime-grants.sql` as the database owner, supplying the actual database and runtime-role names. The runtime role receives only the table operations used by W1; it is not a schema owner and cannot mutate audit/login history. Create it as `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`, and do not make it a member of the migration-owner role or any privileged role.
+- Review and apply `migrations/0001_initial.sql`, then `migrations/0002_owner_admin_controls.sql`, using a single-transaction `psql` invocation for each file with `ON_ERROR_STOP` enabled. Do not run migrations from Plesk Git additional deployment actions or API startup.
+- Apply `deploy/postgres-runtime-grants.sql` as the database owner, supplying the actual database and runtime-role names. The runtime role receives only the table operations used by W1; it is not a schema owner and cannot mutate audit/login history. Create it as `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`, and do not make it a member of the migration-owner role or any privileged role.
 - Keep `IROKA_AUTO_MIGRATE=false` permanently for this deployment flow. The reviewed SQL files, not an application startup hook, are the production schema handoff.
+
+The commands below assume the extracted W1 handoff artifact root, which contains `api/`, `migrations/` and `deploy/`. If running from a source checkout instead, the migration files are under `services/iroka-api/migrations/` and the grants template is under `deploy/plesk/`.
 
 Example operator commands (replace names with the actual dedicated IROKA values):
 
@@ -86,7 +88,7 @@ Do not copy real connection strings into shell history, tickets, GitHub, this ch
 
 ## Runtime environment and owner bootstrap
 
-Use `api.env.example` as a template only. Required values are `DATABASE_URL`, `PUBLIC_ORIGIN=https://iroka.maalearna.com.et`, `BIND_ADDR=127.0.0.1:8787`, `IROKA_ENV=production` and `IROKA_AUTO_MIGRATE=false`. The actual file must be outside the document root, root-owned and mode 0600. systemd reads the file before dropping privileges to the service identity.
+Use `deploy/api.env.example` as a template only. Required values are `DATABASE_URL`, `PUBLIC_ORIGIN=https://iroka.maalearna.com.et`, `BIND_ADDR=127.0.0.1:8787`, `IROKA_ENV=production` and `IROKA_AUTO_MIGRATE=false`. The actual file must be outside the document root, root-owned and mode 0600. systemd reads the file before dropping privileges to the service identity.
 
 After the schema and service are verified, bootstrap exactly one owner with a short-lived protected environment file containing `IROKA_BOOTSTRAP_ADMIN_EMAIL` and `IROKA_BOOTSTRAP_ADMIN_PASSWORD` (14+ characters) plus the dedicated `DATABASE_URL`. Run the binary once with `--bootstrap-admin` under the restricted service identity. Remove the temporary file immediately; never put bootstrap values in Git, deployment logs, web root or chat. The API refuses a second owner and the database has a unique single-owner index.
 
