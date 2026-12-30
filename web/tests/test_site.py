@@ -26,18 +26,26 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn("main", parser.ids)
         self.assertIn("assets/iroka.css", parser.assets)
         self.assertIn("assets/iroka.js", parser.assets)
+        self.assertIn("assets/app-shell.js", parser.assets)
+        self.assertIn("assets/app-shell.css", parser.assets)
         for asset in parser.assets:
             self.assertTrue((WEB / asset).is_file(), asset)
 
     def test_routes_are_explicit_and_fail_closed(self):
         js = (WEB / "assets/iroka.js").read_text(encoding="utf-8")
-        for route in ("/signin", "/change-password", "/workspace", "/admin", "/status", "/security", "/developer"):
+        for route in ("/signin", "/change-password", "/workspace", "/dashboard", "/chat", "/admin", "/status", "/security", "/developer", "/about"):
             self.assertIn(f'"{route}"', js)
         self.assertIn('api("/v1/auth/login"', js)
         self.assertIn('api("/v1/me")', js)
         self.assertIn('api("/v1/admin/overview")', js)
         self.assertIn('api("/v1/conversations")', js)
         self.assertIn("administrator permission", js.lower())
+        shell = (WEB / "assets/app-shell.js").read_text(encoding="utf-8")
+        self.assertIn('"/about"', shell)
+        self.assertIn('"/dashboard"', shell)
+        self.assertIn('"/chat"', shell)
+        self.assertIn("app-sidebar", shell)
+        self.assertIn("app-shell-footer", shell)
 
     def test_no_fake_metrics_or_demo_credentials(self):
         combined = "\n".join(p.read_text(encoding="utf-8") for p in WEB.rglob("*") if p.is_file() and (p.suffix in {".html", ".css", ".js"} or p.name == ".htaccess"))
