@@ -2,7 +2,7 @@
   "use strict";
 
   const path = window.location.pathname.replace(/\/$/, "") || "/";
-  const aliases = { "/login": "/signin", "/dashboard": "/workspace", "/chat": "/workspace", "/home": "/", "/welcome": "/" };
+  const aliases = { "/login": "/signin", "/home": "/", "/welcome": "/" };
   if (aliases[path]) {
     window.history.replaceState({}, "", aliases[path] + window.location.search + window.location.hash);
   }
@@ -21,7 +21,7 @@
   const current = aliases[path] || path;
   const publicRoutes = new Set(["/", "/about", "/security", "/developer", "/status"]);
   const authRoutes = new Set(["/signin", "/change-password"]);
-  const appRoutes = new Set(["/workspace", "/admin"]);
+  const appRoutes = new Set(["/workspace", "/dashboard", "/chat", "/admin"]);
   const main = document.querySelector("main");
 
   function addPublicNavigation() {
@@ -114,7 +114,7 @@
       ];
       items.forEach(([label, href, glyph]) => {
         const item = anchor("", href, "app-nav-item");
-        if ((current === "/admin" && href === "/admin") || (current === "/workspace" && href === "/workspace" && label === "AI Chat")) item.classList.add("is-active");
+        if ((current === "/admin" && href === "/admin") || ((current === "/workspace" || current === "/chat") && href === "/chat")) item.classList.add("is-active");
         item.append(node("span", glyph, "app-nav-icon"), node("span", label));
         group.append(item);
       });
