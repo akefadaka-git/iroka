@@ -52,6 +52,10 @@ function db(): PDO {
     $dsn = 'mysql:host=' . $host . ';port=' . (env_value('DB_PORT', '3306')) . ';dbname=' . $name . ';charset=utf8mb4';
     $pdo = new PDO($dsn, $user, $pass, $options);
     $pdo->exec("SET time_zone = '+00:00'");
+    if ($production) {
+        $tls = $pdo->query("SHOW SESSION STATUS LIKE 'Ssl_cipher'")->fetch();
+        if (!$tls || empty($tls['Value'])) throw new RuntimeException('database_tls_not_active');
+    }
     return $pdo;
 }
 function json_response(array $body, int $status = 200, array $headers = []): never {
@@ -193,8 +197,11 @@ function route(): void {
     if (preg_match('#^/v1/conversations/([0-9a-fA-F-]{36})/messages$#',$path,$m)) {
         $cid=id_param($m[1]); $u=principal(false);
         if($method==='GET') {
-            $q=db()->prepare('SELECT id,role,content,created_at FROM messages WHERE conversation_id=? AND EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id=?) ORDER BY created_at ASC LIMIT 500');
-            $q->execute([$cid,$cid,$u['id']]); json_response(['items'=>$q->fetchAll()]);
+            $owner=db()->prepare('SELECT 1 FROM conversations WHERE id=? AND owner_id=?');
+            $owner->execute([$cid,$u['id']]);
+            if(!$owner->fetchColumn()) fail(404,'conversation_not_found');
+            $q=db()->prepare('SELECT id,role,content,created_at FROM messages WHERE conversation_id=? ORDER BY created_at ASC LIMIT 500');
+            $q->execute([$cid]); json_response(['items'=>$q->fetchAll()]);
         }
         if($method==='POST') {
             require_origin(); $in=body(); $content=trim((string)($in['content']??''));
