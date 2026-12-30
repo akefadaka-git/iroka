@@ -81,6 +81,15 @@ jobs:
           DB_USER: iroka_migrator
           DB_PASSWORD: iroka_migrator
         run: php bin/migrate.php
+      - name: Verify idempotent DDL retry after migration-ledger boundary
+        env:
+          IROKA_ENV: test
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_NAME: iroka_test
+          DB_USER: iroka_migrator
+          DB_PASSWORD: iroka_migrator
+        run: php tests/reapply-migration.php
       - name: Configure table and column scoped runtime identity
         env:
           DB_HOST: 127.0.0.1
