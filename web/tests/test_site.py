@@ -62,8 +62,8 @@ class IrokaPleskTests(unittest.TestCase):
         manifest = (ROOT / "deploy/plesk/site-files.txt").read_text(encoding="utf-8").splitlines()
         allowed = {line.strip() for line in manifest if line.strip() and not line.lstrip().startswith("#")}
         expected = {
-            "web/index.html", "web/.htaccess", "web/assets/app-shell.css", "web/assets/app-shell.js",
-            "web/assets/iroka.css", "web/assets/iroka.js", "api/index.php", "api/.htaccess",
+            "index.html", ".htaccess", "assets/app-shell.css", "assets/app-shell.js",
+            "assets/iroka.css", "assets/iroka.js", "api/index.php", "api/.htaccess",
             "bin/.htaccess", "bin/migrate.php", "bin/bootstrap-owner.php",
             "migrations/.htaccess", "migrations/0001_initial.php",
         }
