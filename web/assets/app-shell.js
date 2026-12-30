@@ -21,7 +21,8 @@
   const current = aliases[path] || path;
   const publicRoutes = new Set(["/", "/about", "/security", "/developer", "/status"]);
   const authRoutes = new Set(["/signin", "/change-password"]);
-  const appRoutes = new Set(["/workspace", "/dashboard", "/chat", "/admin", "/profile", "/settings"]);
+  const plannedRoutes = ["/knowledge", "/memory", "/files", "/projects", "/agents", "/orchestration", "/models", "/integrations", "/governance", "/notifications", "/activity", "/sessions"];
+  const appRoutes = new Set(["/workspace", "/dashboard", "/chat", "/admin", "/profile", "/settings", ...plannedRoutes]);
   const main = document.querySelector("main");
 
   function addPublicNavigation() {
