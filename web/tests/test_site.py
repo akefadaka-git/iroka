@@ -58,6 +58,12 @@ class IrokaPleskTests(unittest.TestCase):
         self.assertIn("users_single_owner_unique", schema)
         self.assertIn("BINARY(32)", schema)
         self.assertIn("schema_migrations", (ROOT / "bin/migrate.php").read_text(encoding="utf-8"))
+        self.assertIn("Africa/Addis_Ababa", api)
+        workflow = (ROOT / ".github/workflows/iroka-w1-api.yml").read_text(encoding="utf-8")
+        self.assertIn("image: mysql:8.0.32", workflow)
+        self.assertNotIn("postgres", workflow.lower())
+        for doc in (ROOT / "services/iroka-api/README.md", ROOT / "deploy/plesk/README.md"):
+            self.assertNotIn("postgres", doc.read_text(encoding="utf-8").lower())
 
     def test_plesk_allowlist_builds_complete_php_site_without_secrets(self):
         manifest = (ROOT / "deploy/plesk/site-files.txt").read_text(encoding="utf-8").splitlines()
