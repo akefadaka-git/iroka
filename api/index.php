@@ -70,7 +70,7 @@ function db(): PDO {
     $pdo->exec("SET time_zone = '+00:00'");
     $serverVersion = (string)$pdo->query('SELECT VERSION()')->fetchColumn();
     $numericVersion = preg_replace('/[^0-9.].*$/', '', $serverVersion);
-    if (stripos($serverVersion, 'MariaDB') !== false || !$numericVersion || version_compare($numericVersion, '8.0.32', '<')) {
+    if (stripos($serverVersion, 'MariaDB') !== false || $numericVersion !== '8.0.32') {
         throw new RuntimeException('mysql_8_0_32_required');
     }
     if ($production) {
