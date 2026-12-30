@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /*
- * MySQL 8.0.16+ / InnoDB schema. CREATE TABLE IF NOT EXISTS makes an
+ * MySQL 8.0.32 / InnoDB schema. CREATE TABLE IF NOT EXISTS makes an
  * interrupted DDL run safe to retry; MySQL DDL implicitly commits.
  */
 return static function (PDO $pdo): void {
