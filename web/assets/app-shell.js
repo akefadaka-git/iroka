@@ -98,7 +98,8 @@
     const topActions = node("div", undefined, "app-top-actions");
     topActions.append(node("span", "Governed workspace", "app-top-status"));
     topActions.append(anchor("Public site ↗", "/", "app-public-link"));
-    const account = node("div", undefined, "app-account");
+    if (appRoutes.has(current)) {
+      const account = node("div", undefined, "app-account");
     const accountToggle = node("button", "Account ▾", "app-account-toggle");
     accountToggle.type = "button";
     accountToggle.setAttribute("aria-haspopup", "true");
@@ -146,7 +147,8 @@
       }
     });
     account.append(accountToggle, accountMenu);
-    topActions.append(account);
+      topActions.append(account);
+    }
     header.append(topActions);
 
     const body = node("div", undefined, "app-body");
