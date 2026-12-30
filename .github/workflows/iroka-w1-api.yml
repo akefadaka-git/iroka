@@ -28,7 +28,7 @@ concurrency:
 jobs:
   verify-api:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:16
@@ -68,6 +68,12 @@ jobs:
         run: node --check web/assets/iroka.js
       - name: Frontend site tests
         run: python3 -m unittest discover -s web/tests -v
+      - name: Install browser test runtime
+        run: |
+          python3 -m pip install --disable-pip-version-check playwright==1.56.0
+          python3 -m playwright install --with-deps chromium
+      - name: Run browser-level route and Admin smoke tests
+        run: python3 -m unittest discover -s web/tests -p 'test_browser_smoke.py' -v
       - name: Build release binary
         working-directory: services/iroka-api
         run: cargo build --release
