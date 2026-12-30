@@ -31,13 +31,13 @@ The public deployment branch includes API PHP and operator scripts because the h
 
 1. Create the IROKA subdomain with a separate document root and PHP 8.3.37 handler. Keep all ARNA domains and vhosts unchanged.
 2. Enable the IROKA SSL certificate, HTTPS redirect, Apache mod_rewrite, and .htaccess processing.
-3. Create a dedicated IROKA MySQL database. The compatibility baseline is MySQL 8.0.32 (required and CI-validated schema baseline MySQL 8.0.32). Confirm the actual server version in Plesk/provider information.
+3. Create a dedicated IROKA MySQL database. Use MySQL 8.0.32; other server versions are not yet validated. Confirm the actual server version in Plesk/provider information.
 4. Create two database users: a migration/operator identity with DDL privileges and an application runtime identity. Do not reuse ARNA's database or account.
 5. Obtain the provider's MySQL TLS hostname and trusted CA certificate. The runtime fails closed unless certificate verification succeeds and MySQL reports an active TLS cipher.
 6. Add the GitHub remote repository in Plesk, select deploy/plesk-site, and set the deployment target to the IROKA document root. Use manual deployment first. Back up the current IROKA document root before publishing.
 7. Pull and deploy. Confirm BUILD-MANIFEST.txt has the exact approved source SHA.
 8. In File Manager, create <subscription-root>/private/iroka.env outside httpdocs. Populate it from deploy/api.env.example; replace all placeholders. Store the trusted CA outside httpdocs too and set DB_SSL_CA to its absolute path. Restrict file permissions to the IROKA subscription account.
-9. Create a temporary migration environment file containing the migration DB username/password and the same verified TLS settings. Use Plesk Scheduled Tasks to run httpdocs/bin/migrate.php once as the IROKA subscription account. Inspect task output and verify the schema_migrations record. Do not run migrations from a web request.
+9. Create <subscription-root>/private/iroka-migrator.env from deploy/api-migrator.env.example with the migration DB credentials and verified TLS settings. Use Plesk Scheduled Tasks to run httpdocs/bin/migrate.php once as the IROKA subscription account; the script reads that private file automatically. Inspect task output and verify the schema_migrations record. Do not run migrations from a web request.
 10. Apply deploy/mysql-runtime-grants.sql through Plesk's database privilege interface or an authorized DB administrator. The runtime account must have only the table/column privileges shown. It must not have schema DDL, DELETE, global privileges or access to schema_migrations.
 11. Test /health/live, /health/ready, unauthenticated /v1/me (JSON 401), sign-in, logout, forced password change, role restrictions and owner-scoped conversations. Confirm HTTPS cookie attributes.
 12. Create <subscription-root>/private/iroka-bootstrap.env from deploy/api-bootstrap.env.example only after database and API readiness are confirmed. It contains the migration identity plus IROKA_BOOTSTRAP_ADMIN_EMAIL and IROKA_BOOTSTRAP_ADMIN_PASSWORD. Run httpdocs/bin/bootstrap-owner.php once via Plesk Scheduled Tasks. The password must be at least 14 characters. Remove the bootstrap file/task immediately after successful creation.
@@ -55,7 +55,7 @@ MySQL DDL implicitly commits. A multi-statement DDL migration is not one transac
 
 Use deploy/api.env.example as the key reference. The actual private file must be outside the public document root, normally <subscription-root>/private/iroka.env.
 
-Required runtime keys: IROKA_ENV, APP_TIMEZONE, PUBLIC_ORIGIN, DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD, DB_SSL_CA. Migration and bootstrap operator files are separate. SESSION_TTL_HOURS is optional and clamped to 1–24. Use a database hostname matching the trusted CA certificate; do not assume localhost if it does not match the certificate. Production PDO connections require CA validation, server certificate verification and a non-empty Ssl_cipher.
+Required runtime keys: IROKA_ENV, APP_TIMEZONE, PUBLIC_ORIGIN, DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD, DB_SSL_CA. Use deploy/api-migrator.env.example and deploy/api-bootstrap.env.example for the separate operator files. Migration and bootstrap operator files are separate. SESSION_TTL_HOURS is optional and clamped to 1–24. Use a database hostname matching the trusted CA certificate; do not assume localhost if it does not match the certificate. Production PDO connections require CA validation, server certificate verification and a non-empty Ssl_cipher.
 
 Never put a production password, CA, connection string or bootstrap variable in Git, the Plesk public document root, deployment logs or ChatGPT.
 
