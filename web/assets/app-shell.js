@@ -107,8 +107,8 @@
       const group = node("div", undefined, "app-nav-group");
       group.append(node("span", "WORKSPACE", "app-nav-label"));
       const items = [
-        ["Overview", "/workspace", "⌂"],
-        ["AI Chat", "/workspace", "✳"],
+        ["Overview", "/dashboard", "⌂"],
+        ["AI Chat", "/chat", "✳"],
         ["Administration", "/admin", "⚙"],
         ["About IROKA", "/about", "◇"]
       ];
