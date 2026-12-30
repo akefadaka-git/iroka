@@ -22,7 +22,7 @@ permissions:
 
 concurrency:
   group: iroka-web-foundation-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ github.event_name }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   verify:
@@ -41,10 +41,12 @@ jobs:
           node --check web/assets/app-shell.js
           node --check web/assets/iroka.js
       - name: Install browser test runtime
+        if: github.event_name == 'pull_request'
         run: |
           python3 -m pip install --disable-pip-version-check playwright==1.56.0
           python3 -m playwright install --with-deps chromium
       - name: Run browser-level route and Admin smoke tests
+        if: github.event_name == 'pull_request'
         run: python3 -m unittest discover -s web/tests -p 'test_browser_smoke.py' -v
       - name: Check patch whitespace
         run: git diff --check

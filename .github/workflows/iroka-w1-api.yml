@@ -1,5 +1,5 @@
 name: IROKA W1 API verification
-# Browser smoke checks run in iroka-web-foundation.yml on the same exact SHA. Pin the API/release runner to Ubuntu 24.04.
+# Pull-request browser smoke checks run in iroka-web-foundation.yml on this exact SHA; push only publishes the validated static branch. Pin API/release runner to Ubuntu 24.04.
 
 on:
   push:
