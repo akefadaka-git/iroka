@@ -2,7 +2,7 @@ name: IROKA W1 PHP-MySQL exact-SHA verification
 
 on:
   push:
-    branches: [feat/iroka-w1-mysql, main]
+    branches: [__mysql_validation_hold__, main]
     paths:
       - "api/**"
       - "bin/**"
