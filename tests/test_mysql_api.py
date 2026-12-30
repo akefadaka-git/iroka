@@ -77,7 +77,7 @@ class MySqlApiIntegrationTests(unittest.TestCase):
         self.jar = http.cookiejar.CookieJar()
         self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
 
-    def request(self, path, method="GET", payload=None, expected=200):
+    def request_with(self, client, path, method="GET", payload=None, expected=200):
         headers = {"Origin": ORIGIN, "Accept": "application/json"}
         data = None
         if payload is not None:
@@ -85,7 +85,7 @@ class MySqlApiIntegrationTests(unittest.TestCase):
             data = json.dumps(payload).encode()
         req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
         try:
-            response = self.client.open(req, timeout=5)
+            response = client.open(req, timeout=5)
         except urllib.error.HTTPError as error:
             response = error
         raw = response.read()
@@ -93,6 +93,9 @@ class MySqlApiIntegrationTests(unittest.TestCase):
         if response.headers.get_content_type() == "application/json":
             return json.loads(raw or b"{}"), response.headers
         self.fail("API response was not JSON")
+
+    def request(self, path, method="GET", payload=None, expected=200):
+        return self.request_with(self.client, path, method, payload, expected)
 
     def login(self, email, password):
         return self.request("/v1/auth/login", "POST", {"email": email, "password": password})
@@ -123,7 +126,11 @@ class MySqlApiIntegrationTests(unittest.TestCase):
         created, _ = self.request("/v1/admin/users", "POST", {
             "email": "member@example.test", "display_name": "Test Member",
             "role": "user", "temporary_password": TEMP_PASSWORD}, expected=201)
+        second, _ = self.request("/v1/admin/users", "POST", {
+            "email": "member2@example.test", "display_name": "Second Member",
+            "role": "user", "temporary_password": TEMP_PASSWORD}, expected=201)
         self.assertTrue(created["must_change_password"])
+        self.assertTrue(second["must_change_password"])
         self.request("/v1/auth/logout", "POST", {})
         self.login("member@example.test", TEMP_PASSWORD)
         me, _ = self.request("/v1/me")
@@ -141,16 +148,26 @@ class MySqlApiIntegrationTests(unittest.TestCase):
         self.assertEqual(messages["items"][0]["content"], "A test message")
         self.assertRegex(messages["items"][0]["created_at"], r"\+03:00$")
         self.request("/v1/admin/overview", expected=403)
-        self.request("/v1/auth/logout", "POST", {})
-        self.login(OWNER_EMAIL, OWNER_PASSWORD)
-        self.request("/v1/admin/users/" + created["id"] + "/role", "PATCH", {"role": "auditor"})
-        self.request("/v1/admin/users/" + created["id"] + "/status", "PATCH", {"status": "suspended"})
-        self.request("/v1/admin/users/" + created["id"] + "/sessions/revoke", "POST", {})
-        directory, _ = self.request("/v1/admin/users")
+
+        other_jar = http.cookiejar.CookieJar()
+        other_client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(other_jar))
+        self.request_with(other_client, "/v1/auth/login", "POST", {"email": "member2@example.test", "password": TEMP_PASSWORD})
+        self.request_with(other_client, "/v1/auth/change-password", "POST", {
+            "current_password": TEMP_PASSWORD, "new_password": "Second-Member-Password-2026!"})
+        self.request_with(other_client, "/v1/conversations/" + conversation["id"] + "/messages", expected=404)
+
+        owner_jar = http.cookiejar.CookieJar()
+        owner_client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(owner_jar))
+        self.request_with(owner_client, "/v1/auth/login", "POST", {"email": OWNER_EMAIL, "password": OWNER_PASSWORD})
+        self.request_with(owner_client, "/v1/admin/users/" + created["id"] + "/role", "PATCH", {"role": "auditor"})
+        self.request("/v1/me", expected=401)
+        self.request_with(owner_client, "/v1/admin/users/" + created["id"] + "/status", "PATCH", {"status": "suspended"})
+        self.request_with(owner_client, "/v1/admin/users/" + created["id"] + "/sessions/revoke", "POST", {})
+        directory, _ = self.request_with(owner_client, "/v1/admin/users")
         member = next(item for item in directory["items"] if item["id"] == created["id"])
         self.assertEqual(member["role"], "auditor")
         self.assertEqual(member["status"], "suspended")
-        audit, _ = self.request("/v1/admin/audit")
+        audit, _ = self.request_with(owner_client, "/v1/admin/audit")
         self.assertTrue(any(item["action"] == "admin.user.role.change" for item in audit["items"]))
 
     def test_single_owner_constraint_is_enforced_by_mysql(self):
