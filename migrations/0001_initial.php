@@ -12,8 +12,7 @@ return static function (PDO $pdo): void {
             email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
             display_name VARCHAR(120) NOT NULL,
             password_hash VARCHAR(255) NOT NULL,
-            `role` ENUM('owner','admin','user','auditor') NOT NULL DEFAULT 'user',
-            owner_guard VARCHAR(5) GENERATED ALWAYS AS (CASE WHEN `role`='owner' THEN 'owner' ELSE NULL END) STORED,
+            `role` ENUM('admin','user','auditor') NOT NULL DEFAULT 'user',
             status ENUM('active','suspended','invited') NOT NULL DEFAULT 'active',
             must_change_password TINYINT(1) NOT NULL DEFAULT 0,
             created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -72,30 +71,16 @@ return static function (PDO $pdo): void {
             KEY login_attempts_email_time_idx (email_hash, attempted_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
     ];
+    $ddl[] = "CREATE TABLE IF NOT EXISTS owner_identity (
+        singleton_id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+        user_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+        created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+        CONSTRAINT owner_identity_singleton_check CHECK (singleton_id=1),
+        CONSTRAINT owner_identity_user_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci";
     foreach ($ddl as $statement) $pdo->exec($statement);
 
-    // Triggers bind Owner creation to the dedicated migration identity (the trigger definer).
-    // USER() is the connected account; CURRENT_USER() is the trigger definer.
-    $triggers = [
-        'iroka_users_owner_insert_guard' => "CREATE TRIGGER iroka_users_owner_insert_guard
-            BEFORE INSERT ON users FOR EACH ROW
-            BEGIN
-                IF NEW.`role`='owner' AND SUBSTRING_INDEX(USER(),'@',1) <> SUBSTRING_INDEX(CURRENT_USER(),'@',1) THEN
-                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='owner_creation_requires_migration_identity';
-                END IF;
-            END",
-        'iroka_users_owner_update_guard' => "CREATE TRIGGER iroka_users_owner_update_guard
-            BEFORE UPDATE ON users FOR EACH ROW
-            BEGIN
-                IF ((NEW.`role`='owner' AND OLD.`role`<>'owner') OR (OLD.`role`='owner' AND NEW.`role`<>'owner') OR (OLD.`role`='owner' AND NEW.status<>OLD.status))
-                   AND SUBSTRING_INDEX(USER(),'@',1) <> SUBSTRING_INDEX(CURRENT_USER(),'@',1) THEN
-                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='owner_identity_is_immutable';
-                END IF;
-            END"
-    ];
-    foreach ($triggers as $name => $sql) {
-        $check=$pdo->prepare('SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME=?');
-        $check->execute([$name]);
-        if ((int)$check->fetchColumn()===0) $pdo->exec($sql);
-    }
+    // Owner identity is represented by one protected singleton row, not a trigger.
+    // The runtime identity receives SELECT only; only the migration identity can insert it.
+
 };
