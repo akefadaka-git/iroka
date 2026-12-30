@@ -155,6 +155,7 @@ class MySqlApiIntegrationTests(unittest.TestCase):
 
     def test_single_owner_constraint_is_enforced_by_mysql(self):
         run_php("tests/mysql-constraints.php", env=self.env)
+        run_php("tests/mysql-unique-owner.php", env={**self.env, "DB_USER": os.environ["MIGRATOR_DB_USER"], "DB_PASSWORD": os.environ["MIGRATOR_DB_PASSWORD"]})
         run_php("tests/runtime-grants.php", env=self.env)
 
 if __name__ == "__main__":
