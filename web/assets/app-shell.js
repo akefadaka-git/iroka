@@ -175,11 +175,13 @@
       workspaceGroup.append(makeNavItem("Overview", "/dashboard", "⌂"), makeNavItem("AI Chat", "/chat", "✳"));
       const accountGroup = makeNavGroup("YOUR ACCOUNT");
       accountGroup.append(makeNavItem("Profile", "/profile", "◉"), makeNavItem("Preferences", "/settings", "⚙"));
+      const intelligenceGroup = makeNavGroup("INTELLIGENCE · PLANNED");
+      [["Knowledge","/knowledge","▤"],["Memory","/memory","◉"],["Files","/files","▧"],["Projects","/projects","▦"],["Agents","/agents","✳"],["Orchestration","/orchestration","⌘"],["Models","/models","◇"],["Integrations","/integrations","↔"],["Governance","/governance","⛨"],["Notifications","/notifications","♧"],["Activity","/activity","◷"],["Sessions","/sessions","◎"]].forEach(([label,href,glyph]) => intelligenceGroup.append(makeNavItem(label,href,glyph)));
       const controlGroup = makeNavGroup("CONTROL");
       const adminItem = makeNavItem("Administration", "/admin", "⛨");
       adminItem.hidden = true;
       controlGroup.append(adminItem);
-      sidebar.append(workspaceGroup, accountGroup, controlGroup);
+      sidebar.append(workspaceGroup, accountGroup, intelligenceGroup, controlGroup);
       fetch("/v1/me", { credentials: "same-origin" }).then((response) => {
         if (!response.ok) throw new Error("identity_unavailable");
         return response.json();
