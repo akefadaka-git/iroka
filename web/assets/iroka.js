@@ -117,8 +117,15 @@
     const newConversation = el("button", "+ New conversation", "button button-primary workspace-new");
     newConversation.type = "button";
     const historyHeading = el("div", "RECENT CONVERSATIONS", "workspace-history-label");
+    const historySearch = el("input");
+    historySearch.type = "search";
+    historySearch.placeholder = "Find a conversation…";
+    historySearch.setAttribute("aria-label", "Search conversation history");
+    historySearch.className = "conversation-search";
     const conversationList = el("div", undefined, "conversation-list");
-    sidebar.append(newConversation, historyHeading, conversationList);
+    const historyNoMatches = el("p", "No conversations match this search.", "conversation-history-empty");
+    historyNoMatches.hidden = true;
+    sidebar.append(newConversation, historyHeading, historySearch, conversationList, historyNoMatches);
 
     const panel = el("section", undefined, "conversation-panel");
     panel.setAttribute("aria-label", "Conversation");
@@ -142,12 +149,13 @@
     input.setAttribute("aria-label", "Message IROKA");
     input.placeholder = "Message IROKA…";
     const composerFooter = el("div", undefined, "composer-footer");
-    const hint = el("span", "Enter to send · Shift + Enter for a new line", "composer-hint");
+    const hint = el("span", readPreference("chat.enterToSend", true) ? "Enter to send · Shift + Enter for a new line" : "Enter for a new line · Send with the button", "composer-hint");
+    const characterCount = el("span", "0 / 20000", "composer-count");
     const send = el("button", "↑", "button button-primary composer-send");
     send.type = "submit";
     send.setAttribute("aria-label", "Send message");
     send.title = "Send message";
-    composerFooter.append(hint, send);
+    composerFooter.append(hint, characterCount, send);
     form.append(input, composerFooter);
     const feedback = el("div", undefined, "workspace-feedback");
     panel.append(conversationHeader, providerState, messages, emptyState, feedback, form);
@@ -158,6 +166,7 @@
     let conversations = [];
     const updateComposer = () => {
       send.disabled = !activeId || !input.value.trim();
+      characterCount.textContent = input.value.length.toLocaleString() + " / 20000";
       input.style.height = "auto";
       input.style.height = Math.min(input.scrollHeight, 220) + "px";
     };
@@ -186,12 +195,28 @@
         const item = el("article", undefined, "chat-message chat-" + role);
         item.append(el("span", role === "user" ? user.display_name : "IROKA", "chat-message-author"));
         item.append(el("p", message.content));
+        if (message.created_at) {
+          const time = el("time", new Date(message.created_at).toLocaleString(), "chat-message-time");
+          time.dateTime = message.created_at;
+          item.append(time);
+        }
         messages.append(item);
       });
       if (!data.items.length) emptyState.hidden = false;
       messages.scrollTop = messages.scrollHeight;
       updateComposer();
     };
+    const filterConversationHistory = () => {
+      const term = historySearch.value.trim().toLocaleLowerCase();
+      let visible = 0;
+      conversationList.querySelectorAll("[data-conversation-id]").forEach((item) => {
+        const match = item.textContent.toLocaleLowerCase().includes(term);
+        item.hidden = !match;
+        if (match) visible += 1;
+      });
+      historyNoMatches.hidden = !term || visible > 0 || conversations.length === 0;
+    };
+    historySearch.addEventListener("input", filterConversationHistory);
     const loadConversations = async () => {
       const data = await api("/v1/conversations");
       conversations = data.items || [];
@@ -206,6 +231,7 @@
         });
         conversationList.append(item);
       });
+      filterConversationHistory();
       if (!conversations.length) {
         const emptyHistory = el("p", "Your saved conversations will appear here.", "conversation-history-empty");
         conversationList.append(emptyHistory);
@@ -235,7 +261,7 @@
     });
     input.addEventListener("input", updateComposer);
     input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && readPreference("chat.enterToSend", true)) {
         event.preventDefault();
         if (!send.disabled) form.requestSubmit();
       }
@@ -267,6 +293,90 @@
       if (error.status === 401) window.location.assign("/signin");
       else setFeedback("Workspace service is unavailable. Please retry in a moment.", true);
     }
+  }
+
+  const readPreference = (key, fallback = false) => {
+    try { const value = window.localStorage.getItem("iroka." + key); return value === null ? fallback : value === "true"; }
+    catch { return fallback; }
+  };
+  const writePreference = (key, value) => {
+    try { window.localStorage.setItem("iroka." + key, String(value)); return true; }
+    catch { return false; }
+  };
+  const applyUiPreferences = () => {
+    document.body.classList.toggle("iroka-compact", readPreference("ui.compact"));
+    document.body.classList.toggle("iroka-reduced-motion", readPreference("ui.reducedMotion"));
+  };
+
+  async function profile() {
+    document.title = "Profile · IROKA";
+    const section = shell("YOUR ACCOUNT", "Account profile", "Identity details are read from the authenticated IROKA account record.");
+    let user;
+    try { user = (await api("/v1/me")).user; }
+    catch (error) { if (error.status === 401) return window.location.assign("/signin"); throw error; }
+    if (user.must_change_password) return window.location.assign("/change-password");
+    const card = el("section", undefined, "profile-card");
+    const avatar = el("span", (user.display_name || "I").trim().slice(0, 1).toUpperCase(), "profile-avatar");
+    const identity = el("div", undefined, "profile-identity");
+    identity.append(el("h2", user.display_name), el("p", user.email));
+    card.append(avatar, identity);
+    const details = el("dl", undefined, "profile-details");
+    [["Display name", user.display_name], ["Email address", user.email], ["Account role", user.role], ["Account ID", user.id]].forEach(([label, value]) => {
+      details.append(el("dt", label), el("dd", value));
+    });
+    section.append(card, details);
+    section.append(link("Change password", "/change-password"));
+    section.append(el("p", "Profile editing, recovery contacts and multi-factor authentication are not available in this release.", "app-muted"));
+  }
+
+  async function settings() {
+    document.title = "Preferences · IROKA";
+    const section = shell("YOUR ACCOUNT", "Workspace preferences", "These presentation and composer preferences are stored in this browser only. They do not change server policy, account security or model configuration.");
+    try {
+      const user = (await api("/v1/me")).user;
+      if (user.must_change_password) return window.location.assign("/change-password");
+    } catch (error) {
+      if (error.status === 401) return window.location.assign("/signin");
+      notice(section, "Account information is unavailable. Preferences cannot be saved until the account is verified.", true);
+      return;
+    }
+    applyUiPreferences();
+    const form = el("form", undefined, "settings-form");
+    const toggles = [];
+    const addToggle = (title, description, key, defaultValue = false) => {
+      const row = el("label", undefined, "settings-toggle");
+      const checkbox = el("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = readPreference(key, defaultValue);
+      const copy = el("span", undefined, "settings-toggle-copy");
+      copy.append(el("strong", title), el("small", description));
+      row.append(checkbox, copy);
+      form.append(row);
+      toggles.push({ checkbox, key });
+    };
+    addToggle("Compact workspace", "Reduce spacing in supported workspace panels.", "ui.compact");
+    addToggle("Reduce motion", "Limit decorative transitions and movement.", "ui.reducedMotion");
+    addToggle("Enter sends messages", "When disabled, Enter inserts a new line and the send button submits.", "chat.enterToSend", true);
+    const info = el("div", undefined, "settings-info-grid");
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Browser default";
+    [["Language", "English interface · Amharic translation planned"], ["Time zone", timezone], ["Appearance", "Dark interface"], ["Preference scope", "This browser only"]].forEach(([label, value]) => {
+      const item = el("div", undefined, "settings-info");
+      item.append(el("span", label), el("strong", value));
+      info.append(item);
+    });
+    const feedback = el("div");
+    const save = button("Save preferences");
+    form.append(info, save, feedback);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      let saved = true;
+      toggles.forEach(({ checkbox, key }) => { if (!writePreference(key, checkbox.checked)) saved = false; });
+      applyUiPreferences();
+      if (saved) notice(feedback, "Preferences saved in this browser.");
+      else notice(feedback, "Your browser blocked local preference storage. Changes may not persist.", true);
+    });
+    section.append(form);
+    section.append(el("p", "Provider credentials, memory retention, permissions and governance policies are intentionally not configured from this preferences page.", "app-muted"));
   }
 
   async function dashboard() {
@@ -457,6 +567,8 @@
   else if (path === "/workspace") workspace().catch(() => {});
   else if (path === "/dashboard") dashboard().catch(() => {});
   else if (path === "/admin") admin().catch(() => {});
+  else if (path === "/profile") profile().catch(() => {});
+  else if (path === "/settings") settings().catch(() => {});
   else if (path === "/status") statusPage().catch(() => {});
   else if (staticRoutes[path]) {
     const [title, eyebrow, heading, body] = staticRoutes[path];
