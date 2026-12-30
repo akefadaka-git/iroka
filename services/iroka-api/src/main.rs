@@ -519,7 +519,7 @@ async fn admin_create_user(
     let id = Uuid::new_v4();
     let mut tx = state.db.begin().await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
-    let inserted = sqlx::query("INSERT INTO users (id,email,display_name,password_hash,role,status,must_change_password) VALUES ($1,$2,$3,$4,$5,'active',true) ON CONFLICT (email) DO NOTHING")
+    let inserted = sqlx::query("INSERT INTO users (id,email,display_name,password_hash,role,status,must_change_password) VALUES ($1,$2,$3,$4,$5,'active',true) ON CONFLICT DO NOTHING")
         .bind(id).bind(&email).bind(display_name).bind(hash).bind(&input.role)
         .execute(&mut *tx).await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
@@ -669,8 +669,8 @@ async fn admin_audit(State(state): State<AppState>, headers: HeaderMap) -> ApiRe
 async fn bootstrap_owner(db: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
     let email = env::var("IROKA_BOOTSTRAP_ADMIN_EMAIL")?.trim().to_lowercase();
     let password = env::var("IROKA_BOOTSTRAP_ADMIN_PASSWORD")?;
-    if email.is_empty() || password.chars().count() < 14 {
-        return Err("bootstrap email required and password must be at least 14 characters".into());
+    if !valid_email(&email) || password.chars().count() < 14 || password.len() > 1024 {
+        return Err("valid bootstrap email required and password must be 14-1024 characters".into());
     }
     let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role='owner'")
         .fetch_one(db).await?;
