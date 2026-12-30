@@ -21,7 +21,7 @@
   const current = aliases[path] || path;
   const publicRoutes = new Set(["/", "/about", "/security", "/developer", "/status"]);
   const authRoutes = new Set(["/signin", "/change-password"]);
-  const appRoutes = new Set(["/workspace", "/dashboard", "/chat", "/admin"]);
+  const appRoutes = new Set(["/workspace", "/dashboard", "/chat", "/admin", "/profile", "/settings"]);
   const main = document.querySelector("main");
 
   function addPublicNavigation() {
@@ -98,27 +98,97 @@
     const topActions = node("div", undefined, "app-top-actions");
     topActions.append(node("span", "Governed workspace", "app-top-status"));
     topActions.append(anchor("Public site ↗", "/", "app-public-link"));
+    const account = node("div", undefined, "app-account");
+    const accountToggle = node("button", "Account ▾", "app-account-toggle");
+    accountToggle.type = "button";
+    accountToggle.setAttribute("aria-haspopup", "true");
+    accountToggle.setAttribute("aria-expanded", "false");
+    const accountMenu = node("div", undefined, "app-account-menu");
+    accountMenu.hidden = true;
+    const accountIdentity = node("div", "Loading identity…", "app-account-identity");
+    const accountEmail = node("div", "", "app-account-email");
+    accountMenu.append(accountIdentity, accountEmail);
+    accountMenu.append(anchor("Profile", "/profile", "app-account-link"));
+    accountMenu.append(anchor("Preferences", "/settings", "app-account-link"));
+    accountMenu.append(anchor("Security model", "/security", "app-account-link"));
+    const signOut = node("button", "Sign out", "app-account-signout");
+    signOut.type = "button";
+    const signOutFeedback = node("span", "", "app-account-feedback");
+    accountMenu.append(signOut, signOutFeedback);
+    accountToggle.addEventListener("click", () => {
+      const open = accountMenu.hidden;
+      accountMenu.hidden = !open;
+      accountToggle.setAttribute("aria-expanded", String(open));
+    });
+    document.addEventListener("click", (event) => {
+      if (!account.contains(event.target)) {
+        accountMenu.hidden = true;
+        accountToggle.setAttribute("aria-expanded", "false");
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !accountMenu.hidden) {
+        accountMenu.hidden = true;
+        accountToggle.setAttribute("aria-expanded", "false");
+        accountToggle.focus();
+      }
+    });
+    signOut.addEventListener("click", async () => {
+      signOut.disabled = true;
+      signOutFeedback.textContent = "";
+      try {
+        const response = await fetch("/v1/auth/logout", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" });
+        if (!response.ok) throw new Error("logout_failed");
+        window.location.assign("/signin");
+      } catch {
+        signOutFeedback.textContent = "Sign-out failed. Please retry.";
+        signOut.disabled = false;
+      }
+    });
+    account.append(accountToggle, accountMenu);
+    topActions.append(account);
     header.append(topActions);
 
     const body = node("div", undefined, "app-body");
     if (appRoutes.has(current)) {
       const sidebar = node("aside", undefined, "app-sidebar");
       sidebar.setAttribute("aria-label", "Workspace navigation");
-      const group = node("div", undefined, "app-nav-group");
-      group.append(node("span", "WORKSPACE", "app-nav-label"));
-      const items = [
-        ["Overview", "/dashboard", "⌂"],
-        ["AI Chat", "/chat", "✳"],
-        ["Administration", "/admin", "⚙"],
-        ["About IROKA", "/about", "◇"]
-      ];
-      items.forEach(([label, href, glyph]) => {
+      const makeNavGroup = (label) => {
+        const group = node("div", undefined, "app-nav-group");
+        group.append(node("span", label, "app-nav-label"));
+        return group;
+      };
+      const makeNavItem = (label, href, glyph) => {
         const item = anchor("", href, "app-nav-item");
-        if ((current === "/admin" && href === "/admin") || (current === "/dashboard" && href === "/dashboard") || ((current === "/workspace" || current === "/chat") && href === "/chat")) item.classList.add("is-active");
+        if (current === href || ((current === "/workspace" || current === "/chat") && href === "/chat")) {
+          item.classList.add("is-active");
+          item.setAttribute("aria-current", "page");
+        }
         item.append(node("span", glyph, "app-nav-icon"), node("span", label));
-        group.append(item);
+        return item;
+      };
+      const workspaceGroup = makeNavGroup("WORKSPACE");
+      workspaceGroup.append(makeNavItem("Overview", "/dashboard", "⌂"), makeNavItem("AI Chat", "/chat", "✳"));
+      const accountGroup = makeNavGroup("YOUR ACCOUNT");
+      accountGroup.append(makeNavItem("Profile", "/profile", "◉"), makeNavItem("Preferences", "/settings", "⚙"));
+      const controlGroup = makeNavGroup("CONTROL");
+      const adminItem = makeNavItem("Administration", "/admin", "⛨");
+      adminItem.hidden = true;
+      controlGroup.append(adminItem);
+      sidebar.append(workspaceGroup, accountGroup, controlGroup);
+      fetch("/v1/me", { credentials: "same-origin" }).then((response) => {
+        if (!response.ok) throw new Error("identity_unavailable");
+        return response.json();
+      }).then((data) => {
+        const user = data.user || {};
+        accountToggle.textContent = (user.display_name || "Account") + " ▾";
+        accountIdentity.textContent = user.display_name || "Signed-in account";
+        accountEmail.textContent = user.email || "";
+        adminItem.hidden = !(user.role === "owner" || user.role === "admin");
+      }).catch(() => {
+        accountIdentity.textContent = "Account details unavailable";
+        accountEmail.textContent = "";
       });
-      sidebar.append(group);
       const sidebarFoot = node("div", undefined, "app-sidebar-foot");
       sidebarFoot.append(node("span", "MODEL EXECUTION", "app-nav-label"), node("p", "Provider connection is managed separately. The interface will report availability from the service.", "app-sidebar-note"));
       sidebar.append(sidebarFoot);
