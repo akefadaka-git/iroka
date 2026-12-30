@@ -11,6 +11,9 @@ on:
       - "docs/constitutional/IGACMS-A3-IMPLEMENTATION-RECORD.md"
       - "docs/testing/POSTGRES-INTEGRATION.md"
       - "docs/architecture/G01-P2-POSTGRES-SHARED-STORE-CONTRACT.md"
+      - "docs/architecture/a3/G01-G02-T4.0-EVIDENCE-MAPPING-v1.0.0.md"
+      - "docs/architecture/a3/g01-g02-t4-0-conformance-v1.0.0.json"
+      - "scripts/g01_g02_t4_0_contract_audit.py"
       - "scripts/g01_v1_1_contract_audit.py"
       - ".github/workflows/rust-kernel.yml"
   pull_request:
@@ -24,6 +27,9 @@ on:
       - "docs/constitutional/IGACMS-A3-IMPLEMENTATION-RECORD.md"
       - "docs/testing/POSTGRES-INTEGRATION.md"
       - "docs/architecture/G01-P2-POSTGRES-SHARED-STORE-CONTRACT.md"
+      - "docs/architecture/a3/G01-G02-T4.0-EVIDENCE-MAPPING-v1.0.0.md"
+      - "docs/architecture/a3/g01-g02-t4-0-conformance-v1.0.0.json"
+      - "scripts/g01_g02_t4_0_contract_audit.py"
       - "scripts/g01_v1_1_contract_audit.py"
       - ".github/workflows/rust-kernel.yml"
 
@@ -119,6 +125,8 @@ jobs:
 
       - name: Audit G01 v1.1.0 schemas and conformance vectors
         run: python3 scripts/g01_v1_1_contract_audit.py
+      - name: Audit G01/G02 T4.0 evidence mapping and negative vectors
+        run: python3 scripts/g01_g02_t4_0_contract_audit.py
 
       - name: Run PostgreSQL security-store integration tests
         run: cargo test -p iroka-kernel --features postgres-integration --test postgres_security_store --locked

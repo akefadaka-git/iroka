@@ -29,6 +29,7 @@ pub struct TenantContext {
     subject: String,
     tenant_id: String,
     membership_version: u64,
+    membership_digest: [u8; 32],
     resolved_at: u64,
 }
 
@@ -43,6 +44,10 @@ impl TenantContext {
 
     pub fn membership_version(&self) -> u64 {
         self.membership_version
+    }
+
+    pub fn membership_digest(&self) -> &[u8; 32] {
+        &self.membership_digest
     }
 
     pub fn resolved_at(&self) -> u64 {
@@ -83,7 +88,7 @@ impl TenantMembershipResolver {
             return Err(TenantResolutionError::Malformed);
         }
 
-        let (active, version, updated_at) = self
+        let (active, version, updated_at, membership_digest) = self
             .store
             .tenant_membership(subject, requested_tenant_id)?
             .ok_or(TenantResolutionError::MembershipMissing)?;
@@ -99,6 +104,7 @@ impl TenantMembershipResolver {
             subject: subject.to_owned(),
             tenant_id: requested_tenant_id.to_owned(),
             membership_version: version,
+            membership_digest,
             resolved_at: now,
         })
     }
@@ -204,6 +210,38 @@ mod tests {
             .unwrap();
         assert_eq!(context.subject(), "principal:alice");
         assert_eq!(context.tenant_id(), "tenant:alpha");
+        assert_eq!(context.membership_version(), 1);
+        assert_eq!(context.membership_digest().len(), 32);
+        assert_ne!(context.membership_digest(), &[0u8; 32]);
+    }
+
+    #[test]
+    fn membership_versions_are_digest_bound_and_idempotent() {
+        let (signer, owner, resolver, principal) = fixture();
+        owner
+            .apply_security_command(
+                &command(&signer, "membership-v1-first", true, 1, 1_100),
+                1_200,
+            )
+            .unwrap();
+        owner
+            .apply_security_command(
+                &command(&signer, "membership-v1-retry", true, 1, 1_201),
+                1_201,
+            )
+            .expect("same version and canonical content is idempotent");
+        assert!(
+            owner
+                .apply_security_command(
+                    &command(&signer, "membership-v1-conflict", false, 1, 1_202),
+                    1_202,
+                )
+                .is_err(),
+            "same version with different canonical content must conflict"
+        );
+        let context = resolver
+            .resolve(&principal, "tenant:alpha", 1_202, 600)
+            .unwrap();
         assert_eq!(context.membership_version(), 1);
     }
 

@@ -8,8 +8,31 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use sha2::{Digest, Sha256};
 
 use crate::identity_crypto::{RevocationChecker, RevocationError};
+
+/// Persisted tenant-membership state and its canonical content digest.
+pub type TenantMembershipRecord = (bool, u64, u64, [u8; 32]);
+
+/// Canonical digest for the current membership state, independent of command
+/// envelope metadata such as command ID, reason and signing timestamp.
+pub(crate) fn tenant_membership_record_digest(
+    subject: &str,
+    tenant_id: &str,
+    active: bool,
+    version: u64,
+) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(b"IROKA:G01:TENANT-MEMBERSHIP:V1|");
+    for value in [subject, tenant_id] {
+        hash.update((value.len() as u64).to_be_bytes());
+        hash.update(value.as_bytes());
+    }
+    hash.update([u8::from(active)]);
+    hash.update(version.to_be_bytes());
+    hash.finalize().into()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecurityStoreError {
@@ -295,9 +318,46 @@ impl SqliteSecurityStore {
                subject TEXT NOT NULL, tenant_id TEXT NOT NULL,
                active INTEGER NOT NULL CHECK(active IN (0,1)), version INTEGER NOT NULL CHECK(version > 0),
                updated_at INTEGER NOT NULL, command_id TEXT NOT NULL,
+               record_digest BLOB NOT NULL CHECK(length(record_digest)=32),
                PRIMARY KEY(subject, tenant_id)
              );"
         ).map_err(|_| SecurityStoreError::Unavailable)?;
+        // Upgrade existing local stores without treating a missing digest as valid.
+        let has_digest: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tenant_memberships') WHERE name='record_digest')",
+            [], |row| row.get(0),
+        ).map_err(|_| SecurityStoreError::Unavailable)?;
+        if !has_digest {
+            connection
+                .execute_batch("ALTER TABLE tenant_memberships ADD COLUMN record_digest BLOB;")
+                .map_err(|_| SecurityStoreError::Unavailable)?;
+        }
+        let legacy_rows: Vec<(String, String, bool, i64)> = {
+            let mut statement = connection.prepare(
+                "SELECT subject,tenant_id,active,version FROM tenant_memberships WHERE record_digest IS NULL"
+            ).map_err(|_| SecurityStoreError::Unavailable)?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get::<_, i64>(2)? == 1,
+                        row.get(3)?,
+                    ))
+                })
+                .map_err(|_| SecurityStoreError::Unavailable)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| SecurityStoreError::Unavailable)?;
+            rows
+        };
+        for (subject, tenant_id, active, version) in legacy_rows {
+            let version = u64::try_from(version).map_err(|_| SecurityStoreError::Unavailable)?;
+            let digest = tenant_membership_record_digest(&subject, &tenant_id, active, version);
+            connection.execute(
+                "UPDATE tenant_memberships SET record_digest=?1 WHERE subject=?2 AND tenant_id=?3 AND record_digest IS NULL",
+                params![digest.as_slice(), subject, tenant_id],
+            ).map_err(|_| SecurityStoreError::Unavailable)?;
+        }
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -595,18 +655,38 @@ impl SqliteSecurityStore {
             } => {
                 let version_i =
                     i64::try_from(version).map_err(|_| SecurityStoreError::InvalidVersion)?;
-                let current: Option<i64> = tx
-                    .query_row(
-                        "SELECT version FROM tenant_memberships WHERE subject=?1 AND tenant_id=?2",
-                        params![subject, tenant_id],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .map_err(|_| SecurityStoreError::Unavailable)?;
-                if current.is_some_and(|v| version_i <= v) {
-                    return Err(SecurityStoreError::Rollback);
+                let record_digest =
+                    tenant_membership_record_digest(&subject, &tenant_id, active, version);
+                let current: Option<(i64, Vec<u8>)> = tx.query_row(
+                    "SELECT version,record_digest FROM tenant_memberships WHERE subject=?1 AND tenant_id=?2",
+                    params![subject, tenant_id], |row| Ok((row.get(0)?, row.get(1)?)),
+                ).optional().map_err(|_| SecurityStoreError::Unavailable)?;
+                if let Some((current_version, current_digest)) = current {
+                    if version_i < current_version {
+                        return Err(SecurityStoreError::Rollback);
+                    }
+                    if version_i == current_version {
+                        if current_digest.as_slice() != &record_digest[..] {
+                            return Err(SecurityStoreError::ConflictingVersion);
+                        }
+                    } else {
+                        let changed = tx.execute(
+                            "UPDATE tenant_memberships SET active=?1,version=?2,updated_at=?3,command_id=?4,record_digest=?5 WHERE subject=?6 AND tenant_id=?7 AND version=?8",
+                            params![if active{1_i64}else{0_i64},version_i,i64::try_from(at).map_err(|_| SecurityStoreError::InvalidVersion)?,command_id,record_digest.as_slice(),subject,tenant_id,current_version],
+                        ).map_err(|_| SecurityStoreError::Unavailable)?;
+                        if changed != 1 {
+                            return Err(SecurityStoreError::Unavailable);
+                        }
+                    }
+                } else {
+                    let changed = tx.execute(
+                        "INSERT INTO tenant_memberships(subject,tenant_id,active,version,updated_at,command_id,record_digest) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                        params![subject,tenant_id,if active{1_i64}else{0_i64},version_i,i64::try_from(at).map_err(|_| SecurityStoreError::InvalidVersion)?,command_id,record_digest.as_slice()],
+                    ).map_err(|_| SecurityStoreError::Unavailable)?;
+                    if changed != 1 {
+                        return Err(SecurityStoreError::Unavailable);
+                    }
                 }
-                tx.execute("INSERT INTO tenant_memberships(subject,tenant_id,active,version,updated_at,command_id) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(subject,tenant_id) DO UPDATE SET active=excluded.active,version=excluded.version,updated_at=excluded.updated_at,command_id=excluded.command_id WHERE excluded.version>tenant_memberships.version",params![subject,tenant_id,if active{1_i64}else{0_i64},version_i,i64::try_from(at).map_err(|_| SecurityStoreError::InvalidVersion)?,command_id]).map_err(|_| SecurityStoreError::Unavailable)?;
             }
         }
         tx.execute(
@@ -653,24 +733,34 @@ impl SqliteSecurityStore {
         &self,
         subject: &str,
         tenant_id: &str,
-    ) -> Result<Option<(bool, u64, u64)>, SecurityStoreError> {
+    ) -> Result<Option<TenantMembershipRecord>, SecurityStoreError> {
         let c = self
             .connection
             .lock()
             .map_err(|_| SecurityStoreError::Unavailable)?;
-        let row: Option<(i64, i64, i64)> = c
+        let row: Option<(i64, i64, i64, Vec<u8>)> = c
             .query_row(
-                "SELECT active,version,updated_at FROM tenant_memberships WHERE subject=?1 AND tenant_id=?2",
+                "SELECT active,version,updated_at,record_digest FROM tenant_memberships WHERE subject=?1 AND tenant_id=?2",
                 params![subject, tenant_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()
             .map_err(|_| SecurityStoreError::Unavailable)?;
-        row.map(|(active, version, updated_at)| {
+        row.map(|(active, version, updated_at, digest)| {
+            let version = u64::try_from(version).map_err(|_| SecurityStoreError::Unavailable)?;
+            let active = active == 1;
+            let expected = tenant_membership_record_digest(subject, tenant_id, active, version);
+            if digest.as_slice() != &expected[..] {
+                return Err(SecurityStoreError::Unavailable);
+            }
+            let digest: [u8; 32] = digest
+                .try_into()
+                .map_err(|_| SecurityStoreError::Unavailable)?;
             Ok((
-                active == 1,
-                u64::try_from(version).map_err(|_| SecurityStoreError::Unavailable)?,
+                active,
+                version,
                 u64::try_from(updated_at).map_err(|_| SecurityStoreError::Unavailable)?,
+                digest,
             ))
         })
         .transpose()

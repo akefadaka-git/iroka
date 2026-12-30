@@ -7,7 +7,7 @@
 use crate::identity_crypto::{RevocationChecker, RevocationError};
 use crate::security_store::{
     ApprovalConsumptionError, ApprovalReceipt, AuthorityCheckpointStore, RevocationTarget,
-    SecurityStoreError, SqliteSecurityStore,
+    SecurityStoreError, SqliteSecurityStore, TenantMembershipRecord,
 };
 
 /// Complete persistence port for the Kernel's security-critical state.
@@ -40,7 +40,7 @@ pub trait SecurityStore: RevocationChecker + AuthorityCheckpointStore + Send + S
         &self,
         subject: &str,
         tenant_id: &str,
-    ) -> Result<Option<(bool, u64, u64)>, SecurityStoreError>;
+    ) -> Result<Option<TenantMembershipRecord>, SecurityStoreError>;
     fn apply_signed_revocation(
         &self,
         command_id: &str,
@@ -108,7 +108,7 @@ impl SecurityStore for SqliteSecurityStore {
         &self,
         subject: &str,
         tenant_id: &str,
-    ) -> Result<Option<(bool, u64, u64)>, SecurityStoreError> {
+    ) -> Result<Option<TenantMembershipRecord>, SecurityStoreError> {
         SqliteSecurityStore::tenant_membership(self, subject, tenant_id)
     }
 

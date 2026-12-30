@@ -54,9 +54,9 @@ pub use g01_lineage::{
 pub(crate) use governance::{
     validate_approval_scope, ApprovalError, ApprovalEvidence, ApprovalVerifier,
 };
-pub use identity::VerifiedPrincipal;
 #[cfg(test)]
 pub(crate) use identity::{authenticate, IdentityAssertion, IdentityError, IdentityVerifier};
+pub use identity::{VerifiedCredentialEvidence, VerifiedPrincipal};
 #[cfg(any(test, feature = "dev-no-revocations"))]
 pub use identity_crypto::NoRevocations;
 pub use identity_crypto::{
@@ -73,6 +73,7 @@ pub use igacms::{
     ValidatedGenome, VerifiedGenesis,
 };
 pub use persistence::SecurityStore;
+pub use security_store::TenantMembershipRecord;
 #[cfg(feature = "postgres-integration")]
 mod postgres_security_store;
 pub use owner_approval::{

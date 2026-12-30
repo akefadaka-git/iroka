@@ -16,8 +16,8 @@ use postgres_openssl::MakeTlsConnector;
 use crate::identity_crypto::{RevocationChecker, RevocationError};
 use crate::persistence::SecurityStore;
 use crate::security_store::{
-    ApprovalConsumptionError, ApprovalReceipt, AuthorityCheckpointStore, RevocationTarget,
-    SecurityStoreError,
+    tenant_membership_record_digest, ApprovalConsumptionError, ApprovalReceipt,
+    AuthorityCheckpointStore, RevocationTarget, SecurityStoreError, TenantMembershipRecord,
 };
 
 const SECURITY_WRITE_LOCK: i64 = 0x0049_524f_4b41_534b;
@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS tenant_memberships (
     subject TEXT NOT NULL, tenant_id TEXT NOT NULL,
     active BOOLEAN NOT NULL, version BIGINT NOT NULL CHECK (version > 0),
     updated_at BIGINT NOT NULL, command_id TEXT NOT NULL,
+    record_digest BYTEA NOT NULL CHECK (octet_length(record_digest) = 32),
     PRIMARY KEY (subject, tenant_id)
 );
 CREATE TABLE IF NOT EXISTS authority_registry_checkpoints (
@@ -103,6 +104,28 @@ impl PostgresSecurityStore {
         tx.batch_execute(&format!("SET LOCAL search_path TO \"{schema}\""))
             .map_err(|_| SecurityStoreError::Unavailable)?;
         tx.batch_execute(SCHEMA)
+            .map_err(|_| SecurityStoreError::Unavailable)?;
+        tx.batch_execute(
+            "ALTER TABLE tenant_memberships ADD COLUMN IF NOT EXISTS record_digest BYTEA;",
+        )
+        .map_err(|_| SecurityStoreError::Unavailable)?;
+        let legacy = tx.query(
+            "SELECT subject,tenant_id,active,version FROM tenant_memberships WHERE record_digest IS NULL",
+            &[],
+        ).map_err(|_| SecurityStoreError::Unavailable)?;
+        for row in legacy {
+            let subject: String = row.get(0);
+            let tenant_id: String = row.get(1);
+            let active: bool = row.get(2);
+            let version_i: i64 = row.get(3);
+            let version = u64::try_from(version_i).map_err(|_| SecurityStoreError::Unavailable)?;
+            let digest = tenant_membership_record_digest(&subject, &tenant_id, active, version);
+            tx.execute(
+                "UPDATE tenant_memberships SET record_digest=$1 WHERE subject=$2 AND tenant_id=$3 AND record_digest IS NULL",
+                &[&&digest[..], &subject, &tenant_id],
+            ).map_err(|_| SecurityStoreError::Unavailable)?;
+        }
+        tx.batch_execute("ALTER TABLE tenant_memberships ALTER COLUMN record_digest SET NOT NULL;")
             .map_err(|_| SecurityStoreError::Unavailable)?;
         tx.commit().map_err(|_| SecurityStoreError::Unavailable)
     }
@@ -529,25 +552,40 @@ impl SecurityStore for PostgresSecurityStore {
                     return Err(SecurityStoreError::InvalidVersion);
                 }
                 let version = as_i64(version)?;
+                let record_digest =
+                    tenant_membership_record_digest(&subject, &tenant_id, active, version as u64);
                 let current = tx.query_opt(
-                    "SELECT version FROM tenant_memberships WHERE subject = $1 AND tenant_id = $2 FOR UPDATE",
+                    "SELECT version,record_digest FROM tenant_memberships WHERE subject = $1 AND tenant_id = $2 FOR UPDATE",
                     &[&subject, &tenant_id],
                 ).map_err(|_| SecurityStoreError::Unavailable)?;
-                if current.is_some_and(|row| {
+                if let Some(row) = current {
                     let current_version: i64 = row.get(0);
-                    version <= current_version
-                }) {
-                    return Err(SecurityStoreError::Rollback);
+                    let current_digest: Vec<u8> = row.get(1);
+                    if version < current_version {
+                        return Err(SecurityStoreError::Rollback);
+                    }
+                    if version == current_version {
+                        if current_digest.as_slice() != &record_digest[..] {
+                            return Err(SecurityStoreError::ConflictingVersion);
+                        }
+                    } else {
+                        let changed = tx.execute(
+                            "UPDATE tenant_memberships SET active=$1,version=$2,updated_at=$3,command_id=$4,record_digest=$5 WHERE subject=$6 AND tenant_id=$7 AND version=$8",
+                            &[&active,&version,&at,&command_id,&&record_digest[..],&subject,&tenant_id,&current_version],
+                        ).map_err(|_| SecurityStoreError::Unavailable)?;
+                        if changed != 1 {
+                            return Err(SecurityStoreError::Unavailable);
+                        }
+                    }
+                } else {
+                    let changed = tx.execute(
+                        "INSERT INTO tenant_memberships(subject,tenant_id,active,version,updated_at,command_id,record_digest) VALUES($1,$2,$3,$4,$5,$6,$7)",
+                        &[&subject,&tenant_id,&active,&version,&at,&command_id,&&record_digest[..]],
+                    ).map_err(|_| SecurityStoreError::Unavailable)?;
+                    if changed != 1 {
+                        return Err(SecurityStoreError::Unavailable);
+                    }
                 }
-                tx.execute(
-                    "INSERT INTO tenant_memberships(subject, tenant_id, active, version, updated_at, command_id)
-                     VALUES($1, $2, $3, $4, $5, $6)
-                     ON CONFLICT(subject, tenant_id) DO UPDATE SET
-                       active = EXCLUDED.active, version = EXCLUDED.version,
-                       updated_at = EXCLUDED.updated_at, command_id = EXCLUDED.command_id
-                     WHERE EXCLUDED.version > tenant_memberships.version",
-                    &[&subject, &tenant_id, &active, &version, &at, &command_id],
-                ).map_err(|_| SecurityStoreError::Unavailable)?;
             }
         }
         tx.execute(
@@ -610,23 +648,33 @@ impl SecurityStore for PostgresSecurityStore {
         &self,
         subject: &str,
         tenant_id: &str,
-    ) -> Result<Option<(bool, u64, u64)>, SecurityStoreError> {
+    ) -> Result<Option<TenantMembershipRecord>, SecurityStoreError> {
         if subject.trim().is_empty() || tenant_id.trim().is_empty() {
             return Err(SecurityStoreError::InvalidVersion);
         }
         let mut client = self.lock_client()?;
         let row = client.query_opt(
-            "SELECT active, version, updated_at FROM tenant_memberships WHERE subject = $1 AND tenant_id = $2",
+            "SELECT active, version, updated_at, record_digest FROM tenant_memberships WHERE subject = $1 AND tenant_id = $2",
             &[&subject, &tenant_id],
         ).map_err(|_| SecurityStoreError::Unavailable)?;
         row.map(|row| {
             let active: bool = row.get(0);
             let version: i64 = row.get(1);
             let updated_at: i64 = row.get(2);
+            let digest: Vec<u8> = row.get(3);
+            let version = u64::try_from(version).map_err(|_| SecurityStoreError::Unavailable)?;
+            let expected = tenant_membership_record_digest(subject, tenant_id, active, version);
+            if digest.as_slice() != &expected[..] {
+                return Err(SecurityStoreError::Unavailable);
+            }
+            let digest: [u8; 32] = digest
+                .try_into()
+                .map_err(|_| SecurityStoreError::Unavailable)?;
             Ok((
                 active,
-                u64::try_from(version).map_err(|_| SecurityStoreError::Unavailable)?,
+                version,
                 u64::try_from(updated_at).map_err(|_| SecurityStoreError::Unavailable)?,
+                digest,
             ))
         })
         .transpose()
