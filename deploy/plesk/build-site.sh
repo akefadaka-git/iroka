@@ -23,7 +23,7 @@ product=IROKA
 profile=plesk-php83-mysql
 source_sha=$SOURCE_SHA
 api_runtime=php-8.3
-database=mysql-8.0.16+
+database=mysql-8.0.32
 api_included=true
 secrets_included=false
 EOF
