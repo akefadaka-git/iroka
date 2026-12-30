@@ -107,3 +107,17 @@
 .iroka-compact .dashboard-card,.iroka-compact .settings-toggle{padding:13px}
 .iroka-reduced-motion *, .iroka-reduced-motion *::before, .iroka-reduced-motion *::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 @media(max-width:650px){.app-account-toggle{padding:8px 9px;font-size:10px}.app-account-menu{right:0;width:min(240px,calc(100vw - 30px))}.profile-details{grid-template-columns:1fr}.profile-details dt{padding-bottom:5px;border-bottom:0}.profile-details dd{padding-top:5px}.settings-info-grid{grid-template-columns:1fr}}
+
+
+/* Admin console and explicit backend-readiness states */
+.admin-section-nav{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 30px;padding-bottom:15px;border-bottom:1px solid #263950}
+.admin-section-link{display:inline-flex;align-items:center;padding:9px 12px;border:1px solid #2a4059;border-radius:8px;background:#101d2d;color:#c8d5e6;font-size:11px}
+.admin-section-link:hover,.admin-section-link:focus-visible{border-color:#62c8d8;color:#fff}
+.admin-search{display:block;width:min(100%,520px);box-sizing:border-box;margin:14px 0;padding:11px 13px;border:1px solid #34465f;border-radius:8px;background:#0c1625;color:#eef5ff;font:inherit;font-size:12px}
+.admin-search:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.admin-table tr[hidden]{display:none}
+.module-readiness-state{margin:22px 0;padding:14px 16px;border:1px solid #6a5535;border-radius:9px;background:#211b13;color:#e8c78e;font-size:11px;line-height:1.7}
+.module-dependency-card{max-width:760px;padding:22px;border:1px solid #2a4059;border-radius:12px;background:#101d2d}
+.module-dependency-card h2{margin:0 0 10px;font-size:17px}
+.module-dependency-card p{color:#9aabc2;font-size:12px;line-height:1.8}
+@media(max-width:650px){.admin-section-nav{gap:6px}.admin-section-link{font-size:10px;padding:8px 9px}}
