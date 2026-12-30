@@ -134,7 +134,9 @@
     footer.append(node("span", "Human authority · Governed capability · Evidence", "app-footer-note"));
     shell.append(footer);
     document.body.classList.add("iroka-app-mode");
-    const skipLink = document.querySelector(".skip-link");\n    if (skipLink && skipLink.nextSibling) document.body.insertBefore(shell, skipLink.nextSibling);\n    else document.body.append(shell);
+    const skipLink = document.querySelector(".skip-link");
+    if (skipLink && skipLink.nextSibling) document.body.insertBefore(shell, skipLink.nextSibling);
+    else document.body.append(shell);
   }
 
   if (current === "/about") aboutPage();
