@@ -1,0 +1,52 @@
+import pathlib
+import unittest
+from html.parser import HTMLParser
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+WEB = ROOT / "web"
+
+class SiteParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.assets = []
+        self.ids = set()
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if "id" in attrs:
+            self.ids.add(attrs["id"])
+        for key in ("src", "href"):
+            value = attrs.get(key, "")
+            if value.startswith("/assets/"):
+                self.assets.append(value.lstrip("/"))
+
+class WebFoundationTests(unittest.TestCase):
+    def test_entry_document_and_assets_exist(self):
+        parser = SiteParser()
+        parser.feed((WEB / "index.html").read_text(encoding="utf-8"))
+        self.assertIn("main", parser.ids)
+        self.assertIn("assets/iroka.css", parser.assets)
+        self.assertIn("assets/iroka.js", parser.assets)
+        for asset in parser.assets:
+            self.assertTrue((WEB / asset).is_file(), asset)
+
+    def test_routes_are_explicit_and_fail_closed(self):
+        js = (WEB / "assets/iroka.js").read_text(encoding="utf-8")
+        for route in ("/signin", "/workspace", "/admin", "/status", "/security", "/developer"):
+            self.assertIn(f'"{route}"', js)
+        self.assertIn("ADMIN ACCESS BLOCKED", js)
+        self.assertIn("LIVE STATUS UNKNOWN", js)
+        self.assertIn("AUTHENTICATION NOT AVAILABLE", js)
+
+    def test_no_fake_metrics_or_demo_credentials(self):
+        combined = "\n".join(p.read_text(encoding="utf-8") for p in WEB.rglob("*") if p.is_file() and (p.suffix in {".html", ".css", ".js"} or p.name == ".htaccess"))
+        for forbidden in ("demo@example.com", "password123", "99.9% uptime", "1,248 active users"):
+            self.assertNotIn(forbidden, combined)
+
+    def test_static_hosting_security_and_fallback(self):
+        rules = (WEB / ".htaccess").read_text(encoding="utf-8")
+        self.assertIn("Options -Indexes", rules)
+        self.assertIn("X-Content-Type-Options", rules)
+        self.assertIn("RewriteRule ^ index.html [L]", rules)
+
+if __name__ == "__main__":
+    unittest.main()
