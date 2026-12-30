@@ -62,7 +62,7 @@ Example operator commands (replace names with the actual dedicated IROKA values)
 
 ```sh
 psql -X -1 -v ON_ERROR_STOP=1 "$IROKA_MIGRATOR_DATABASE_URL" -f services/iroka-api/migrations/0001_initial.sql
-psql -X -v ON_ERROR_STOP=1 "$IROKA_MIGRATOR_DATABASE_URL" -1 -f services/iroka-api/migrations/0002_owner_admin_controls.sql
+psql -X -1 -v ON_ERROR_STOP=1 "$IROKA_MIGRATOR_DATABASE_URL" -f services/iroka-api/migrations/0002_owner_admin_controls.sql
 psql -X -v ON_ERROR_STOP=1 -v database_name=iroka -v runtime_role=iroka_runtime "$IROKA_MIGRATOR_DATABASE_URL" -f deploy/plesk/postgres-runtime-grants.sql
 ```
 
