@@ -78,3 +78,8 @@ Target: `iroka.maalearna.com.et` on the existing ARNA Plesk host, as confirmed b
 Keep the previous static site contents and API binary available for rollback. Revert the IROKA subdomain document-root release and stop/disable only `iroka-api.service` if health checks fail; do not touch ARNA services. Database rollback must follow the separately reviewed backup/recovery procedure—do not blindly drop tables or reverse migrations.
 
 This handoff is deployment preparation, not production acceptance. Before public activation require independent review of DB role grants, TLS CA/hostname validation, backup and data residency, retention/disposition, monitoring, WAF/rate limits, recovery, audit integrity and account lifecycle controls. No production migration, credential provisioning, owner bootstrap or Plesk change has been performed by this repository change.
+
+
+## Plesk GitHub deployment
+
+Use `deploy/plesk/README.md` as the canonical Plesk deployment guide. The generated `deploy/plesk-site` branch contains only the allowlisted public frontend files and is the only repository branch that should be connected to a public Plesk document root. The API binary remains a separate exact-SHA Actions artifact and must be installed and run outside the document root by a host-supported persistent service manager. Do not publish the repository root, Rust sources, migrations, environment templates or the API binary through the public Git deployment.
