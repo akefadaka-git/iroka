@@ -26,7 +26,7 @@ Conversations are owner-scoped. W1 does not invoke an external model provider; m
 - PHP-FPM configured for the IROKA subdomain.
 - HTTPS enabled.
 
-The API is request/response PHP and needs no always-on process. PHP-FPM handles API requests in the same hosting model as ARNA's PHP application.
+The API is request/response PHP and needs no always-on process. API timestamps are stored in UTC and serialized using APP_TIMEZONE=Africa/Addis_Ababa by default. PHP-FPM handles API requests in the same hosting model as ARNA's PHP application.
 
 ## MySQL isolation and migration
 
@@ -52,10 +52,11 @@ Use the provider's MySQL hostname and trusted CA certificate. Production connect
 
 Do not disable TLS or use an unverified connection to make deployment pass. If the hosting provider does not support MySQL TLS for this database endpoint, stop and obtain a secure supported connection method before production activation.
 
-Place the real environment file outside the document root at <subscription-root>/private/iroka.env. The runtime and operator scripts resolve this default location; alternatively set IROKA_ENV_FILE to an absolute path in Plesk PHP settings. Use File Manager to create the file and restrict its permissions to the subscription account. Never upload it into httpdocs, Git, the deployment artifact or chat.
+Place the real environment file outside the document root at <subscription-root>/private/iroka.env. The web runtime reads this file. The migration runner separately reads <subscription-root>/private/iroka-migrator.env, and the one-time Owner bootstrap reads <subscription-root>/private/iroka-bootstrap.env. Both operator files must contain the dedicated migration identity and verified TLS settings; the bootstrap file additionally contains the initial Owner email/password. Alternatively set IROKA_ENV_FILE to an absolute path in Plesk PHP settings when the task interface supports environment variables. Use File Manager to create the file and restrict its permissions to the subscription account. Never upload it into httpdocs, Git, the deployment artifact or chat.
 
 Required values:
 - IROKA_ENV=production
+- APP_TIMEZONE=Africa/Addis_Ababa
 - PUBLIC_ORIGIN=https://iroka.maalearna.com.et
 - DB_HOST=<Plesk MySQL hostname matching the TLS certificate>
 - DB_PORT=3306
@@ -71,15 +72,15 @@ The private file is a simple KEY=value format. Do not use shell export prefixes.
 
 1. Create the IROKA subdomain iroka.maalearna.com.et with its own document root and PHP 8.3 handler. Do not change ARNA domains, document roots or PHP settings.
 2. Enable HTTPS and Apache rewrite/.htaccess processing for IROKA.
-3. Create a dedicated empty IROKA MySQL database. Confirm the server is MySQL 8.0.32 or another supported MySQL 8.0.32 version. Obtain the provider's TLS hostname and CA certificate.
+3. Create a dedicated empty IROKA MySQL database. Confirm the server is MySQL 8.0.32 (other versions are not yet validated). Obtain the provider's TLS hostname and CA certificate.
 4. Create the separate migration and runtime database users in Plesk. Do not reuse ARNA credentials.
 5. Connect the IROKA Plesk Git extension to the IROKA repository, branch deploy/plesk-site, and select the IROKA document root. Start with manual deployment. Back up the current IROKA document root before publishing.
 6. Pull/deploy the generated branch. It contains only the allowlisted frontend, PHP API front controller, protected migration/owner scripts, and schema migration. It does not contain secrets or SQL grants.
 7. In Plesk File Manager, create <subscription-root>/private/iroka.env outside httpdocs. Add the required settings and the runtime DB credentials. Keep the CA certificate outside the document root too.
-8. Open Plesk Scheduled Tasks and create a one-time task running the PHP script httpdocs/bin/migrate.php under the IROKA subscription account. Use the migration DB credentials in a temporary private environment file for this task. Inspect task output and the schema_migrations ledger. Do not use the runtime identity for DDL.
+8. Create <subscription-root>/private/iroka-migrator.env from deploy/api-migrator.env.example with the migration DB credentials and verified TLS settings. Open Plesk Scheduled Tasks and create a one-time PHP task for httpdocs/bin/migrate.php under the IROKA subscription account. The script reads iroka-migrator.env automatically. Inspect task output and the schema_migrations ledger. Do not use the runtime identity for DDL.
 9. Apply the table/column grants in deploy/mysql-runtime-grants.sql using Plesk's database privilege UI or an authorized DB administrator. Confirm the runtime user cannot read schema_migrations, delete audit rows, or alter schema.
 10. Test /health/live and /health/ready; both must return JSON. Test unauthenticated /v1/me returns JSON 401, not the welcome page. Test sign-in, password change, owner-only controls and conversation isolation over HTTPS.
-11. Only after API and MySQL readiness checks pass, create the first Owner with a one-time Plesk Scheduled Task for httpdocs/bin/bootstrap-owner.php. Add IROKA_BOOTSTRAP_ADMIN_EMAIL and IROKA_BOOTSTRAP_ADMIN_PASSWORD temporarily to a protected bootstrap-only private file, run once, then remove those variables immediately. Do not send credentials to ChatGPT or put them in Git.
+11. Only after API and MySQL readiness checks pass, create <subscription-root>/private/iroka-bootstrap.env from deploy/api-bootstrap.env.example. Use the migration identity plus IROKA_BOOTSTRAP_ADMIN_EMAIL and IROKA_BOOTSTRAP_ADMIN_PASSWORD. Run httpdocs/bin/bootstrap-owner.php once through Plesk Scheduled Tasks; the script reads this file automatically. Remove the bootstrap file and task immediately after successful creation. Do not send credentials to ChatGPT or put them in Git.
 12. Confirm exactly one Owner exists and the bootstrap task and temporary credentials are removed.
 
 Plesk Scheduled Tasks may invoke PHP scripts without interactive SSH. If this hosting plan does not permit PHP CLI scheduled tasks, do not expose migration or bootstrap scripts over HTTP; ask the provider for a supported secure operator execution mechanism.
