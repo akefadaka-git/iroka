@@ -6,9 +6,12 @@ $pdo=new PDO('mysql:host='.getenv('DB_HOST').';port='.(getenv('DB_PORT')?:'3306'
 $runtimePassword='Iroka-CI-Runtime-Only-2026!';
 $pdo->exec("CREATE USER IF NOT EXISTS 'iroka_runtime'@'%' IDENTIFIED BY '".$runtimePassword."'");
 $grants=[
-"GRANT SELECT, INSERT, UPDATE ON ".$dbName.".users TO 'iroka_runtime'@'%'",
-"GRANT SELECT, INSERT, UPDATE ON ".$dbName.".sessions TO 'iroka_runtime'@'%'",
-"GRANT SELECT, INSERT, UPDATE ON ".$dbName.".conversations TO 'iroka_runtime'@'%'",
+"GRANT SELECT, INSERT ON ".$dbName.".users TO 'iroka_runtime'@'%'",
+"GRANT UPDATE (password_hash,must_change_password,updated_at,role,status) ON ".$dbName.".users TO 'iroka_runtime'@'%'",
+"GRANT SELECT, INSERT ON ".$dbName.".sessions TO 'iroka_runtime'@'%'",
+"GRANT UPDATE (revoked_at) ON ".$dbName.".sessions TO 'iroka_runtime'@'%'",
+"GRANT SELECT, INSERT ON ".$dbName.".conversations TO 'iroka_runtime'@'%'",
+"GRANT UPDATE (updated_at) ON ".$dbName.".conversations TO 'iroka_runtime'@'%'",
 "GRANT SELECT, INSERT ON ".$dbName.".messages TO 'iroka_runtime'@'%'",
 "GRANT SELECT, INSERT ON ".$dbName.".audit_events TO 'iroka_runtime'@'%'",
 "GRANT SELECT, INSERT ON ".$dbName.".login_attempts TO 'iroka_runtime'@'%'"
