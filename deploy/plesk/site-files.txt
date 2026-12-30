@@ -1,10 +1,10 @@
-# Explicit Plesk deployment allowlist. API PHP and operator scripts are isolated by .htaccess.
-web/index.html
-web/.htaccess
-web/assets/app-shell.css
-web/assets/app-shell.js
-web/assets/iroka.css
-web/assets/iroka.js
+# Explicit Plesk document-root allowlist. Frontend files are copied from web/ to the root.
+index.html
+.htaccess
+assets/app-shell.css
+assets/app-shell.js
+assets/iroka.css
+assets/iroka.js
 api/index.php
 api/.htaccess
 bin/.htaccess
