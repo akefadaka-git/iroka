@@ -20,7 +20,7 @@ Conversations are owner-scoped. W1 does not invoke an external model provider; m
 
 - PHP 8.3.x; target host evidence: PHP 8.3.37.
 - Required PHP extensions: pdo_mysql, mbstring, Argon2id password hashing.
-- MySQL 8.0.32 baseline from the ARNA host inventory; schema requires MySQL 8.0.16+ for generated-column and check semantics. MariaDB is not the validated target.
+- MySQL 8.0.32 baseline from the ARNA host inventory; schema requires MySQL 8.0.32 for the generated-column and utf8mb4_0900_ai_ci features used here. MariaDB is not the validated target.
 - InnoDB, utf8mb4, UTC session timezone.
 - Apache mod_rewrite and .htaccess processing enabled.
 - PHP-FPM configured for the IROKA subdomain.
@@ -71,7 +71,7 @@ The private file is a simple KEY=value format. Do not use shell export prefixes.
 
 1. Create the IROKA subdomain iroka.maalearna.com.et with its own document root and PHP 8.3 handler. Do not change ARNA domains, document roots or PHP settings.
 2. Enable HTTPS and Apache rewrite/.htaccess processing for IROKA.
-3. Create a dedicated empty IROKA MySQL database. Confirm the server is MySQL 8.0.32 or another supported MySQL 8.0.16+ version. Obtain the provider's TLS hostname and CA certificate.
+3. Create a dedicated empty IROKA MySQL database. Confirm the server is MySQL 8.0.32 or another supported MySQL 8.0.32 version. Obtain the provider's TLS hostname and CA certificate.
 4. Create the separate migration and runtime database users in Plesk. Do not reuse ARNA credentials.
 5. Connect the IROKA Plesk Git extension to the IROKA repository, branch deploy/plesk-site, and select the IROKA document root. Start with manual deployment. Back up the current IROKA document root before publishing.
 6. Pull/deploy the generated branch. It contains only the allowlisted frontend, PHP API front controller, protected migration/owner scripts, and schema migration. It does not contain secrets or SQL grants.
