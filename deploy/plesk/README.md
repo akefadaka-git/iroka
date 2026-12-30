@@ -79,9 +79,9 @@ The commands below assume the extracted W1 handoff artifact root, which contains
 Example operator commands (replace names with the actual dedicated IROKA values):
 
 ```sh
-psql -X -1 -v ON_ERROR_STOP=1 "$IROKA_MIGRATOR_DATABASE_URL" -f services/iroka-api/migrations/0001_initial.sql
-psql -X -1 -v ON_ERROR_STOP=1 "$IROKA_MIGRATOR_DATABASE_URL" -f services/iroka-api/migrations/0002_owner_admin_controls.sql
-psql -X -v ON_ERROR_STOP=1 -v database_name=iroka -v runtime_role=iroka_runtime "$IROKA_MIGRATOR_DATABASE_URL" -f deploy/plesk/postgres-runtime-grants.sql
+psql -X -1 -v ON_ERROR_STOP=1 "$IROKA_MIGRATOR_DATABASE_URL" -f migrations/0001_initial.sql
+psql -X -1 -v ON_ERROR_STOP=1 "$IROKA_MIGRATOR_DATABASE_URL" -f migrations/0002_owner_admin_controls.sql
+psql -X -v ON_ERROR_STOP=1 -v database_name=iroka -v runtime_role=iroka_runtime "$IROKA_MIGRATOR_DATABASE_URL" -f deploy/postgres-runtime-grants.sql
 ```
 
 Do not copy real connection strings into shell history, tickets, GitHub, this chat or website files. The example variable names above are placeholders.
