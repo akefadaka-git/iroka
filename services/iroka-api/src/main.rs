@@ -531,7 +531,7 @@ async fn admin_create_user(
     if inserted.rows_affected() == 0 {
         return Err(ApiError(StatusCode::CONFLICT, "email_already_exists"));
     }
-    audit(&mut *tx, Some(actor.id), "admin.user.create", "user", Some(&id.to_string()), "allowed")
+    audit_in_tx(&mut tx, Some(actor.id), "admin.user.create", "user", Some(&id.to_string()), "allowed")
         .await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
     tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
     Ok((StatusCode::CREATED, Json(serde_json::json!({"id":id,"email":email,"role":input.role,"status":"active","must_change_password":true}))))
@@ -565,7 +565,7 @@ async fn admin_update_role(
     sqlx::query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL")
         .bind(target_id).execute(&mut *tx).await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "session_revocation_failed"))?;
-    audit(&mut *tx, Some(actor.id), "admin.user.role.change", "user", Some(&target_id.to_string()), "allowed")
+    audit_in_tx(&mut tx, Some(actor.id), "admin.user.role.change", "user", Some(&target_id.to_string()), "allowed")
         .await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
     tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
     Ok(Json(serde_json::json!({"ok":true,"id":target_id,"role":input.role})))
@@ -601,7 +601,7 @@ async fn admin_update_status(
             .bind(target_id).execute(&mut *tx).await
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "session_revocation_failed"))?;
     }
-    audit(&mut *tx, Some(actor.id), "admin.user.status.change", "user", Some(&target_id.to_string()), "allowed")
+    audit_in_tx(&mut tx, Some(actor.id), "admin.user.status.change", "user", Some(&target_id.to_string()), "allowed")
         .await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
     tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
     Ok(Json(serde_json::json!({"ok":true,"id":target_id,"status":input.status})))
@@ -624,7 +624,7 @@ async fn admin_revoke_sessions(
     let result = sqlx::query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL")
         .bind(target_id).execute(&mut *tx).await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "session_revocation_failed"))?;
-    audit(&mut *tx, Some(actor.id), "admin.user.sessions.revoke", "user", Some(&target_id.to_string()), "allowed")
+    audit_in_tx(&mut tx, Some(actor.id), "admin.user.sessions.revoke", "user", Some(&target_id.to_string()), "allowed")
         .await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
     tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
     Ok(Json(serde_json::json!({"ok":true,"revoked_sessions":result.rows_affected()})))
