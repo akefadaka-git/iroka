@@ -116,7 +116,7 @@ function session_token(): ?string {
 function principal(bool $allow_password_change = true): array {
     $token = session_token();
     if (!$token) fail(401, 'authentication_required');
-    $q = db()->prepare("SELECT u.id,u.email,u.display_name,u.role,u.status,u.must_change_password FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(6) AND u.status='active' LIMIT 1");
+    $q = db()->prepare("SELECT u.id,u.email,u.display_name,u.`role`,u.status,u.must_change_password FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(6) AND u.status='active' LIMIT 1");
     $q->execute([token_digest($token)]); $user = $q->fetch();
     if (!$user) fail(401, 'invalid_or_expired_session');
     $user['must_change_password'] = (bool)$user['must_change_password'];
@@ -169,7 +169,7 @@ function route(): void {
         $email = strtolower(trim((string)($in['email'] ?? ''))); $password = (string)($in['password'] ?? '');
         if (strlen($email)>254 || strlen($password)>1024) fail(400, 'invalid_credentials');
         if (limited($email)) fail(429, 'too_many_sign_in_attempts');
-        $q = db()->prepare("SELECT id,email,display_name,password_hash,role,must_change_password FROM users WHERE email=? AND status='active' LIMIT 1");
+        $q = db()->prepare("SELECT id,email,display_name,password_hash,`role`,must_change_password FROM users WHERE email=? AND status='active' LIMIT 1");
         $q->execute([$email]); $u = $q->fetch();
         if (!$u || !password_verify($password, $u['password_hash'])) {
             record_attempt($email, false); fail(401, 'invalid_email_or_password');
@@ -240,7 +240,7 @@ function route(): void {
             $owner=db()->prepare('SELECT 1 FROM conversations WHERE id=? AND owner_id=?');
             $owner->execute([$cid,$u['id']]);
             if(!$owner->fetchColumn()) fail(404,'conversation_not_found');
-            $q=db()->prepare('SELECT id,role,content,created_at FROM messages WHERE conversation_id=? ORDER BY created_at ASC LIMIT 500');
+            $q=db()->prepare('SELECT id,`role`,content,created_at FROM messages WHERE conversation_id=? ORDER BY created_at ASC LIMIT 500');
             $q->execute([$cid]); $items=$q->fetchAll();
             foreach($items as &$item) $item['created_at']=iso_timestamp($item['created_at']);
             unset($item); json_response(['items'=>$items]);
@@ -252,7 +252,7 @@ function route(): void {
             try {
                 $q=$pdo->prepare('SELECT id FROM conversations WHERE id=? AND owner_id=? FOR UPDATE'); $q->execute([$cid,$u['id']]);
                 if(!$q->fetch()) { $pdo->rollBack(); fail(404,'conversation_not_found'); }
-                $mid=uuid(); $q=$pdo->prepare("INSERT INTO messages(id,conversation_id,sender_id,role,content,created_at) VALUES(?,?,?,'user',?,UTC_TIMESTAMP(6))"); $q->execute([$mid,$cid,$u['id'],$content]);
+                $mid=uuid(); $q=$pdo->prepare("INSERT INTO messages(id,conversation_id,sender_id,`role`,content,created_at) VALUES(?,?,?,'user',?,UTC_TIMESTAMP(6))"); $q->execute([$mid,$cid,$u['id'],$content]);
                 $q=$pdo->prepare('UPDATE conversations SET updated_at=UTC_TIMESTAMP(6) WHERE id=?'); $q->execute([$cid]); $pdo->commit();
                 json_response(['message'=>['id'=>$mid,'role'=>'user','content'=>$content],'assistant'=>null,'assistant_status'=>'provider_not_configured'],201);
             } catch(Throwable $e) { if($pdo->inTransaction())$pdo->rollBack(); throw $e; }
@@ -267,7 +267,7 @@ function route(): void {
     }
     if ($method === 'GET' && $path === '/v1/admin/users') {
         $u=principal(false); require_admin($u);
-        $items=db()->query('SELECT id,email,display_name,role,status,must_change_password,created_at FROM users ORDER BY created_at DESC LIMIT 200')->fetchAll();
+        $items=db()->query('SELECT id,email,display_name,`role`,status,must_change_password,created_at FROM users ORDER BY created_at DESC LIMIT 200')->fetchAll();
         foreach($items as &$item) { $item['must_change_password']=(bool)$item['must_change_password']; $item['created_at']=iso_timestamp($item['created_at']); }
         unset($item);
         audit($u['id'],'admin.users.read','users',null); json_response(['items'=>$items]);
@@ -284,7 +284,7 @@ function route(): void {
         if(!valid_email($email)||$display===''||mb_strlen($display)>120||!in_array($role,['admin','user','auditor'],true)||mb_strlen($temp)<14||strlen($temp)>1024)fail(400,'user_input_policy_failed');
         $id=uuid(); $hash=password_hash_iroka($temp); $pdo=db(); $pdo->beginTransaction();
         try {
-            $q=$pdo->prepare("INSERT INTO users(id,email,display_name,password_hash,role,status,must_change_password,created_at,updated_at) VALUES(?,?,?,?,?,'active',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+            $q=$pdo->prepare("INSERT INTO users(id,email,display_name,password_hash,`role`,status,must_change_password,created_at,updated_at) VALUES(?,?,?,?,?,'active',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
             $q->execute([$id,$email,$display,$hash,$role]); audit_tx($pdo,$actor['id'],'admin.user.create','user',$id); $pdo->commit();
         } catch(PDOException $e) { if($pdo->inTransaction())$pdo->rollBack(); if((string)$e->getCode()==='23000')fail(409,'email_already_exists'); throw $e; }
         json_response(['id'=>$id,'email'=>$email,'role'=>$role,'status'=>'active','must_change_password'=>true],201);
@@ -294,9 +294,9 @@ function route(): void {
         if($target===$actor['id']||!in_array($role,['admin','user','auditor'],true))fail(400,'role_change_not_allowed');
         $pdo=db(); $pdo->beginTransaction();
         try {
-            $q=$pdo->prepare('SELECT role FROM users WHERE id=? FOR UPDATE'); $q->execute([$target]); $old=$q->fetch();
+            $q=$pdo->prepare('SELECT `role` FROM users WHERE id=? FOR UPDATE'); $q->execute([$target]); $old=$q->fetch();
             if(!$old)fail(404,'user_not_found'); if($old['role']==='owner')fail(403,'owner_role_is_immutable');
-            $q=$pdo->prepare('UPDATE users SET role=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?'); $q->execute([$role,$target]);
+            $q=$pdo->prepare('UPDATE users SET `role`=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?'); $q->execute([$role,$target]);
             $q=$pdo->prepare('UPDATE sessions SET revoked_at=UTC_TIMESTAMP(6) WHERE user_id=? AND revoked_at IS NULL'); $q->execute([$target]);
             audit_tx($pdo,$actor['id'],'admin.user.role.change','user',$target); $pdo->commit();
         } catch(Throwable $e) { if($pdo->inTransaction())$pdo->rollBack(); throw $e; }
@@ -307,7 +307,7 @@ function route(): void {
         if($target===$actor['id']||!in_array($status,['active','suspended'],true))fail(400,'status_change_not_allowed');
         $pdo=db(); $pdo->beginTransaction();
         try {
-            $q=$pdo->prepare('SELECT role FROM users WHERE id=? FOR UPDATE'); $q->execute([$target]); $old=$q->fetch();
+            $q=$pdo->prepare('SELECT `role` FROM users WHERE id=? FOR UPDATE'); $q->execute([$target]); $old=$q->fetch();
             if(!$old)fail(404,'user_not_found'); if($old['role']==='owner')fail(403,'owner_status_is_immutable');
             $q=$pdo->prepare('UPDATE users SET status=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?'); $q->execute([$status,$target]);
             if($status==='suspended') { $q=$pdo->prepare('UPDATE sessions SET revoked_at=UTC_TIMESTAMP(6) WHERE user_id=? AND revoked_at IS NULL'); $q->execute([$target]); }
@@ -318,7 +318,7 @@ function route(): void {
     if (preg_match('#^/v1/admin/users/([0-9a-fA-F-]{36})/sessions/revoke$#',$path,$m) && $method==='POST') {
         require_origin(); $actor=principal(false); require_owner($actor); $target=id_param($m[1]); $pdo=db(); $pdo->beginTransaction();
         try {
-            $q=$pdo->prepare("SELECT id FROM users WHERE id=? AND role<>'owner' FOR UPDATE"); $q->execute([$target]); if(!$q->fetch())fail(404,'managed_user_not_found');
+            $q=$pdo->prepare("SELECT id FROM users WHERE id=? AND `role`<>'owner' FOR UPDATE"); $q->execute([$target]); if(!$q->fetch())fail(404,'managed_user_not_found');
             $q=$pdo->prepare('UPDATE sessions SET revoked_at=UTC_TIMESTAMP(6) WHERE user_id=? AND revoked_at IS NULL'); $q->execute([$target]); $count=$q->rowCount();
             audit_tx($pdo,$actor['id'],'admin.user.sessions.revoke','user',$target); $pdo->commit();
         } catch(Throwable $e) { if($pdo->inTransaction())$pdo->rollBack(); throw $e; }
@@ -334,9 +334,9 @@ if (PHP_SAPI === 'cli' && in_array('--bootstrap-owner', $argv ?? [], true)) {
     if(!valid_email($email)||mb_strlen($password)<14||strlen($password)>1024) { fwrite(STDERR,"Valid IROKA_BOOTSTRAP_ADMIN_EMAIL and a 14-1024 character IROKA_BOOTSTRAP_ADMIN_PASSWORD are required.\n"); exit(2); }
     $pdo=db(); $pdo->beginTransaction();
     try {
-        $pdo->query("SELECT id FROM users WHERE role='owner' FOR UPDATE");
+        $pdo->query("SELECT id FROM users WHERE `role`='owner' FOR UPDATE");
         $ownerId=uuid();
-        $q=$pdo->prepare("INSERT INTO users(id,email,display_name,password_hash,role,status,must_change_password,created_at,updated_at) VALUES(?,?,?,?,'owner','active',0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        $q=$pdo->prepare("INSERT INTO users(id,email,display_name,password_hash,`role`,status,must_change_password,created_at,updated_at) VALUES(?,?,?,?,'owner','active',0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
         $q->execute([$ownerId,$email,explode('@',$email)[0],password_hash_iroka($password)]);
         audit_tx($pdo,$ownerId,'identity.owner.bootstrap','user',$ownerId);
         $pdo->commit(); fwrite(STDOUT,"IROKA owner account created. Remove bootstrap variables immediately.\n"); exit(0);
