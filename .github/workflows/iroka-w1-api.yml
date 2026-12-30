@@ -1,124 +1,170 @@
-name: IROKA W1 API verification
-# Pull-request browser smoke checks run in iroka-web-foundation.yml on this exact SHA; push only publishes the validated static branch. Pin API/release runner to Ubuntu 24.04.
+name: IROKA W1 PHP-MySQL exact-SHA verification
 
 on:
   push:
-    branches: [feat/w1-application-api-foundation]
+    branches: [feat/iroka-w1-mysql]
     paths:
+      - "api/**"
+      - "bin/**"
+      - "migrations/**"
+      - "deploy/**"
       - "services/iroka-api/**"
       - "web/**"
-      - "deploy/plesk/**"
-      - "Cargo.toml"
+      - "tests/**"
       - ".github/workflows/iroka-w1-api.yml"
   pull_request:
     branches: [main]
     paths:
+      - "api/**"
+      - "bin/**"
+      - "migrations/**"
+      - "deploy/**"
       - "services/iroka-api/**"
       - "web/**"
-      - "deploy/plesk/**"
-      - "Cargo.toml"
+      - "tests/**"
       - ".github/workflows/iroka-w1-api.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: iroka-w1-api-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: iroka-w1-mysql-\${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
 
 jobs:
-  verify-api:
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 30
     services:
-      postgres:
-        image: postgres:16
+      mysql:
+        image: mysql:8.0.32
         env:
-          POSTGRES_USER: iroka_test
-          POSTGRES_PASSWORD: iroka_test
-          POSTGRES_DB: iroka_test
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: iroka_test
+          MYSQL_USER: iroka_migrator
+          MYSQL_PASSWORD: iroka_migrator
         ports:
-          - 5432:5432
+          - 3306:3306
         options: >-
-          --health-cmd "pg_isready -U iroka_test -d iroka_test"
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot --silent"
           --health-interval 5s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 20
     steps:
-      - name: Checkout exact triggering revision
+      - name: Checkout exact triggering SHA
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: \${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: Compile
-        working-directory: services/iroka-api
-        run: cargo check
-      - name: Unit tests
-        working-directory: services/iroka-api
-        env:
-          DATABASE_URL: postgres://iroka_test:iroka_test@localhost:5432/iroka_test
-        run: cargo test
-      - name: Clippy
-        working-directory: services/iroka-api
-        run: cargo clippy --all-targets -- -D warnings
-      - name: Frontend JavaScript syntax
-        run: node --check web/assets/iroka.js
-      - name: Frontend site tests
-        run: python3 -m unittest discover -s web/tests -v
-      - name: Install static Linux build target
+      - name: Install PHP 8.3 and required extensions
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools
-          rustup target add x86_64-unknown-linux-musl
-      - name: Build static Linux x86_64 API
-        working-directory: services/iroka-api
+          sudo apt-get install -y php8.3-cli php8.3-mysql php8.3-mbstring zip unzip
+          php -v
+          php -m | grep -E '^(PDO|pdo_mysql|mbstring)$'
+          php -r 'if (!in_array("argon2id", password_algos(), true)) { fwrite(STDERR, "Argon2id is unavailable\n"); exit(1); }'
+      - name: PHP syntax validation
+        run: |
+          find api bin migrations tests -type f -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Frontend and Plesk package tests
+        run: |
+          node --check web/assets/app-shell.js
+          node --check web/assets/iroka.js
+          python3 -m unittest discover -s web/tests -v
+      - name: Apply idempotent schema with migration identity
         env:
-          CC_x86_64_unknown_linux_musl: musl-gcc
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
-        run: cargo build --release --target x86_64-unknown-linux-musl
-      - name: Assemble Plesk handoff package
+          IROKA_ENV: test
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_NAME: iroka_test
+          DB_USER: iroka_migrator
+          DB_PASSWORD: iroka_migrator
+        run: php bin/migrate.php
+      - name: Configure table and column scoped runtime identity
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_NAME: iroka_test
+          DB_USER: root
+          DB_PASSWORD: root
+        run: php tests/configure-runtime-user.php
+      - name: Run PHP API integration and authorization tests against MySQL 8.0.32
+        env:
+          IROKA_ENV: test
+          PUBLIC_ORIGIN: http://127.0.0.1:8876
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_NAME: iroka_test
+          DB_USER: iroka_runtime
+          DB_PASSWORD: Iroka-CI-Runtime-Only-2026!
+          MIGRATOR_DB_USER: iroka_migrator
+          MIGRATOR_DB_PASSWORD: iroka_migrator
+        run: python3 -m unittest discover -s tests -p 'test_mysql_api.py' -v
+      - name: Assemble and inspect exact-SHA Plesk PHP package
         run: |
           set -euo pipefail
-          mkdir -p dist/iroka-w1/{api,web,migrations,deploy}
-          cp services/iroka-api/target/x86_64-unknown-linux-musl/release/iroka-api dist/iroka-w1/api/iroka-api
-          file dist/iroka-w1/api/iroka-api | tee dist/iroka-w1/API-BINARY-INFO.txt
-          file dist/iroka-w1/api/iroka-api | grep -Eqi "statically linked|static-pie linked"
-          cp web/index.html web/.htaccess dist/iroka-w1/web/
-          mkdir -p dist/iroka-w1/web/assets
-          cp web/assets/app-shell.js web/assets/app-shell.css web/assets/iroka.js web/assets/iroka.css dist/iroka-w1/web/assets/
-          cp services/iroka-api/migrations/*.sql dist/iroka-w1/migrations/
-          cp services/iroka-api/iroka-api.service.example dist/iroka-w1/deploy/
-          cp services/iroka-api/README.md dist/iroka-w1/deploy/
-          cp deploy/plesk/* dist/iroka-w1/deploy/
           SOURCE_SHA="$(git rev-parse HEAD)"
-          printf 'source_sha=%s\n' "${SOURCE_SHA}" > dist/iroka-w1/BUILD-MANIFEST.txt
-          printf 'target=x86_64-unknown-linux-musl\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
-          printf 'api_included=true\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
-          printf 'migrations_included=true\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
-          printf 'secrets_included=false\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
-          rustc --version >> dist/iroka-w1/BUILD-MANIFEST.txt
-          tar -czf "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" -C dist iroka-w1
-          if tar -tzf "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" | grep -E '(__pycache__|/tests/|\.pyc$)'; then
-            echo "Unexpected test or bytecode files in release archive" >&2
-            exit 1
-          fi
-          (
-            cd dist
-            sha256sum "iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" > "iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz.sha256"
-            sha256sum -c "iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz.sha256"
-          )
-      - name: Upload Plesk handoff artifact
+          bash deploy/plesk/build-site.sh "\${RUNNER_TEMP}/iroka-plesk-site" "\${SOURCE_SHA}"
+          grep -Fx "source_sha=\${SOURCE_SHA}" "\${RUNNER_TEMP}/iroka-plesk-site/BUILD-MANIFEST.txt"
+          grep -Fx "api_runtime=php-8.3" "\${RUNNER_TEMP}/iroka-plesk-site/BUILD-MANIFEST.txt"
+          test -f "\${RUNNER_TEMP}/iroka-plesk-site/api/index.php"
+          test -f "\${RUNNER_TEMP}/iroka-plesk-site/bin/migrate.php"
+          test -f "\${RUNNER_TEMP}/iroka-plesk-site/migrations/0001_initial.php"
+          ! find "\${RUNNER_TEMP}/iroka-plesk-site" -type f | grep -E '(\.env$|\.pem$|\.key$|\.sql$|/tests?/|Cargo\.(toml|lock)$)'
+          cd "\${RUNNER_TEMP}"
+          zip -qr "iroka-w1-plesk-php83-mysql-\${SOURCE_SHA}.zip" iroka-plesk-site
+          sha256sum "iroka-w1-plesk-php83-mysql-\${SOURCE_SHA}.zip" > "iroka-w1-plesk-php83-mysql-\${SOURCE_SHA}.zip.sha256"
+          sha256sum -c "iroka-w1-plesk-php83-mysql-\${SOURCE_SHA}.zip.sha256"
+      - name: Upload verified Plesk package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: iroka-w1-plesk-linux-x86_64-musl-${{ github.event.pull_request.head.sha || github.sha }}
+          name: iroka-w1-plesk-php83-mysql-\${{ github.event.pull_request.head.sha || github.sha }}
           path: |
-            dist/iroka-w1-plesk-linux-x86_64-musl-${{ github.event.pull_request.head.sha || github.sha }}.tar.gz
-            dist/iroka-w1-plesk-linux-x86_64-musl-${{ github.event.pull_request.head.sha || github.sha }}.tar.gz.sha256
+            \${{ runner.temp }}/iroka-w1-plesk-php83-mysql-\${{ github.event.pull_request.head.sha || github.sha }}.zip
+            \${{ runner.temp }}/iroka-w1-plesk-php83-mysql-\${{ github.event.pull_request.head.sha || github.sha }}.zip.sha256
           if-no-files-found: error
           retention-days: 14
-      - name: Patch whitespace
+      - name: Check patch whitespace
         run: git diff --check
+
+  publish-plesk-branch:
+    if: github.event_name == 'push'
+    needs: verify
+    concurrency:
+      group: iroka-plesk-site-publish
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout validated source SHA
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: \${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Build the validated Plesk document root
+        run: bash deploy/plesk/build-site.sh "\${RUNNER_TEMP}/iroka-plesk-site" "\${GITHUB_SHA}"
+      - name: Publish deploy/plesk-site only after MySQL validation
+        env:
+          SITE_DIR: \${{ runner.temp }}/iroka-plesk-site
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch origin refs/heads/deploy/plesk-site:refs/remotes/origin/deploy/plesk-site 2>/dev/null; then
+            parent="$(git rev-parse --verify refs/remotes/origin/deploy/plesk-site)"
+          else
+            parent=""
+          fi
+          export GIT_INDEX_FILE="\${RUNNER_TEMP}/iroka-plesk-site.index"
+          git read-tree --empty
+          git --git-dir="\${GITHUB_WORKSPACE}/.git" --work-tree="\${SITE_DIR}" add -A
+          tree="$(git write-tree)"
+          if [[ -n "\${parent}" ]]; then
+            commit="$(printf 'Publish IROKA PHP-MySQL Plesk site from %s\n' "\${GITHUB_SHA}" | git commit-tree "\${tree}" -p "\${parent}")"
+          else
+            commit="$(printf 'Publish IROKA PHP-MySQL Plesk site from %s\n' "\${GITHUB_SHA}" | git commit-tree "\${tree}")"
+          fi
+          git push origin "\${commit}:refs/heads/deploy/plesk-site"
+          echo "Published deploy/plesk-site commit \${commit} from validated source \${GITHUB_SHA}"
