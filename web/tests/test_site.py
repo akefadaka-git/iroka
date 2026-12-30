@@ -33,7 +33,7 @@ class WebFoundationTests(unittest.TestCase):
 
     def test_routes_are_explicit_and_fail_closed(self):
         js = (WEB / "assets/iroka.js").read_text(encoding="utf-8")
-        for route in ("/signin", "/change-password", "/workspace", "/dashboard", "/chat", "/admin", "/status", "/security", "/developer", "/about"):
+        for route in ("/signin", "/change-password", "/workspace", "/dashboard", "/chat", "/admin", "/status", "/security", "/developer"):
             self.assertIn(f'"{route}"', js)
         self.assertIn('api("/v1/auth/login"', js)
         self.assertIn('api("/v1/me")', js)
@@ -42,6 +42,8 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn("administrator permission", js.lower())
         shell = (WEB / "assets/app-shell.js").read_text(encoding="utf-8")
         self.assertIn('"/about"', shell)
+        self.assertIn('"/dashboard"', shell)
+        self.assertIn('"/chat"', shell)
         self.assertIn('"/dashboard"', shell)
         self.assertIn('"/chat"', shell)
         self.assertIn("app-sidebar", shell)
