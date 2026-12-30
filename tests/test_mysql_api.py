@@ -121,7 +121,7 @@ class MySqlApiIntegrationTests(unittest.TestCase):
         self.assertEqual(message["assistant_status"], "provider_not_configured")
         messages, _ = self.request("/v1/conversations/" + conversation["id"] + "/messages")
         self.assertEqual(messages["items"][0]["content"], "A test message")
-        self.assertRegex(messages["items"][0]["created_at"], r"\\+03:00$")
+        self.assertRegex(messages["items"][0]["created_at"], r"\+03:00$")
         self.request("/v1/admin/overview", expected=403)
 
     def test_single_owner_constraint_is_enforced_by_mysql(self):
