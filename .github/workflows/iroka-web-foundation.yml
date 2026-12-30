@@ -5,6 +5,11 @@ on:
     branches: [feat/iroka-modular-frontend, main]
     paths:
       - "web/**"
+      - "api/**"
+      - "bin/**"
+      - "migrations/**"
+      - "tests/**"
+      - "services/iroka-api/**"
       - "deploy/plesk/**"
       - "docs/product/IROKA-WEB-PLATFORM-SCOPE.md"
       - ".github/workflows/iroka-web-foundation.yml"
@@ -13,6 +18,11 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      - "api/**"
+      - "bin/**"
+      - "migrations/**"
+      - "tests/**"
+      - "services/iroka-api/**"
       - "deploy/plesk/**"
       - "docs/product/IROKA-WEB-PLATFORM-SCOPE.md"
       - ".github/workflows/iroka-web-foundation.yml"
@@ -51,44 +61,3 @@ jobs:
       - name: Check patch whitespace
         run: git diff --check
 
-  publish-plesk-site:
-    if: github.event_name == 'push'
-    concurrency:
-      group: iroka-plesk-site-publish
-      cancel-in-progress: false
-    needs: verify
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout exact source revision
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: true
-      - name: Build the allowlisted public site
-        run: bash deploy/plesk/build-site.sh "${RUNNER_TEMP}/iroka-plesk-site" "${GITHUB_SHA}"
-      - name: Publish deployment-only branch
-        env:
-          SITE_DIR: ${{ runner.temp }}/iroka-plesk-site
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git fetch origin refs/heads/deploy/plesk-site:refs/remotes/origin/deploy/plesk-site 2>/dev/null; then
-            parent="$(git rev-parse --verify refs/remotes/origin/deploy/plesk-site)"
-          else
-            parent=""
-          fi
-          export GIT_INDEX_FILE="${RUNNER_TEMP}/iroka-plesk-site.index"
-          git read-tree --empty
-          git --git-dir="${GITHUB_WORKSPACE}/.git" --work-tree="${SITE_DIR}" add -A
-          tree="$(git write-tree)"
-          if [[ -n "${parent}" ]]; then
-            commit="$(printf 'Publish IROKA Plesk site from %s\n' "${GITHUB_SHA}" | git commit-tree "${tree}" -p "${parent}")"
-          else
-            commit="$(printf 'Publish IROKA Plesk site from %s\n' "${GITHUB_SHA}" | git commit-tree "${tree}")"
-          fi
-          git push origin "${commit}:refs/heads/deploy/plesk-site"
-          echo "Published deploy/plesk-site commit ${commit} from source ${GITHUB_SHA}"
