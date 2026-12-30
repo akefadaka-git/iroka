@@ -1,5 +1,7 @@
 product=IROKA
-profile=plesk-static-site
-source_sha=5e6f9403920e904fc6b9bf5c416d5be5821fba71
-api_included=false
+profile=plesk-php83-mysql
+source_sha=ebd433ee399c186c35f31c872a30d208b7136c98
+api_runtime=php-8.3
+database=mysql-8.0.32
+api_included=true
 secrets_included=false
