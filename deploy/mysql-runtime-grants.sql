@@ -1,6 +1,7 @@
 -- IROKA W1 least-privilege MySQL runtime grants.
 -- Replace IROKA_DB and the account/host with the dedicated values created in Plesk.
 -- Never run against ARNA. Apply only after the reviewed IROKA schema exists.
+-- Keep the separate migration identity: it is the definer of the Owner guard triggers.
 -- Runtime access is column-scoped where writes are needed.
 
 GRANT SELECT, INSERT ON `IROKA_DB`.`users` TO 'iroka_runtime'@'localhost';
