@@ -46,7 +46,7 @@ return static function (PDO $pdo): void {
             id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
             conversation_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
             sender_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
-            role ENUM('user','assistant','system') NOT NULL,
+            `role` ENUM('user','assistant','system') NOT NULL,
             content TEXT NOT NULL,
             created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
             KEY messages_conversation_created_idx (conversation_id, created_at),
@@ -87,7 +87,7 @@ return static function (PDO $pdo): void {
         'iroka_users_owner_update_guard' => "CREATE TRIGGER iroka_users_owner_update_guard
             BEFORE UPDATE ON users FOR EACH ROW
             BEGIN
-                IF ((NEW.role='owner' AND OLD.`role`<>'owner') OR (OLD.role='owner' AND NEW.role<>'owner') OR (OLD.role='owner' AND NEW.status<>OLD.status))
+                IF ((NEW.`role`='owner' AND OLD.`role`<>'owner') OR (OLD.`role`='owner' AND NEW.`role`<>'owner') OR (OLD.`role`='owner' AND NEW.status<>OLD.status))
                    AND SUBSTRING_INDEX(USER(),'@',1) <> SUBSTRING_INDEX(CURRENT_USER(),'@',1) THEN
                     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='owner_identity_is_immutable';
                 END IF;
