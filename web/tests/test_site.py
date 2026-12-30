@@ -47,7 +47,7 @@ class IrokaPleskTests(unittest.TestCase):
     def test_php_runtime_is_native_mysql_and_keeps_security_contract(self):
         api = (ROOT / "api/index.php").read_text(encoding="utf-8")
         for item in ("PDO", "mysql:", "PDO::MYSQL_ATTR_SSL_CA", "PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT",
-                     "database_tls_not_active", "PASSWORD_ARGON2ID", "token_digest", "require_origin",
+                     "database_tls_not_active", "mysql_8_0_32_required", "PASSWORD_ARGON2ID", "token_digest", "require_origin",
                      "owner_permission_required", "provider_not_configured"):
             self.assertIn(item, api)
         self.assertNotIn("pgsql:", api.lower())
