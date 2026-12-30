@@ -31,7 +31,7 @@ The public deployment branch includes API PHP and operator scripts because the h
 
 1. Create the IROKA subdomain with a separate document root and PHP 8.3.37 handler. Keep all ARNA domains and vhosts unchanged.
 2. Enable the IROKA SSL certificate, HTTPS redirect, Apache mod_rewrite, and .htaccess processing.
-3. Create a dedicated IROKA MySQL database. The compatibility baseline is MySQL 8.0.32 (minimum supported schema baseline MySQL 8.0.16+). Confirm the actual server version in Plesk/provider information.
+3. Create a dedicated IROKA MySQL database. The compatibility baseline is MySQL 8.0.32 (minimum supported schema baseline MySQL 8.0.32). Confirm the actual server version in Plesk/provider information.
 4. Create two database users: a migration/operator identity with DDL privileges and an application runtime identity. Do not reuse ARNA's database or account.
 5. Obtain the provider's MySQL TLS hostname and trusted CA certificate. The runtime fails closed unless certificate verification succeeds and MySQL reports an active TLS cipher.
 6. Add the GitHub remote repository in Plesk, select deploy/plesk-site, and set the deployment target to the IROKA document root. Use manual deployment first. Back up the current IROKA document root before publishing.
