@@ -56,6 +56,8 @@ class IrokaPleskTests(unittest.TestCase):
         self.assertIn("ENGINE=InnoDB", schema)
         self.assertIn("owner_guard", schema)
         self.assertIn("users_single_owner_unique", schema)
+        self.assertIn("iroka_users_owner_insert_guard", schema)
+        self.assertIn("iroka_users_owner_update_guard", schema)
         self.assertIn("BINARY(32)", schema)
         self.assertIn("schema_migrations", (ROOT / "bin/migrate.php").read_text(encoding="utf-8"))
         self.assertIn("Africa/Addis_Ababa", api)
