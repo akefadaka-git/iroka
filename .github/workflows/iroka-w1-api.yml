@@ -1,4 +1,5 @@
 name: IROKA W1 API verification
+# Pull-request browser smoke checks run in iroka-web-foundation.yml on this exact SHA; push only publishes the validated static branch. Pin API/release runner to Ubuntu 24.04.
 
 on:
   push:
@@ -23,12 +24,12 @@ permissions:
 
 concurrency:
   group: iroka-w1-api-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   verify-api:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:16
@@ -68,31 +69,55 @@ jobs:
         run: node --check web/assets/iroka.js
       - name: Frontend site tests
         run: python3 -m unittest discover -s web/tests -v
-      - name: Build release binary
+      - name: Install static Linux build target
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add x86_64-unknown-linux-musl
+      - name: Build static Linux x86_64 API
         working-directory: services/iroka-api
-        run: cargo build --release
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+        run: cargo build --release --target x86_64-unknown-linux-musl
       - name: Assemble Plesk handoff package
         run: |
           set -euo pipefail
           mkdir -p dist/iroka-w1/{api,web,migrations,deploy}
-          cp services/iroka-api/target/release/iroka-api dist/iroka-w1/api/iroka-api
-          cp -a web/. dist/iroka-w1/web/
+          cp services/iroka-api/target/x86_64-unknown-linux-musl/release/iroka-api dist/iroka-w1/api/iroka-api
+          file dist/iroka-w1/api/iroka-api | tee dist/iroka-w1/API-BINARY-INFO.txt
+          file dist/iroka-w1/api/iroka-api | grep -Eqi "statically linked|static-pie linked"
+          cp web/index.html web/.htaccess dist/iroka-w1/web/
+          mkdir -p dist/iroka-w1/web/assets
+          cp web/assets/app-shell.js web/assets/app-shell.css web/assets/iroka.js web/assets/iroka.css dist/iroka-w1/web/assets/
           cp services/iroka-api/migrations/*.sql dist/iroka-w1/migrations/
           cp services/iroka-api/iroka-api.service.example dist/iroka-w1/deploy/
           cp services/iroka-api/README.md dist/iroka-w1/deploy/
           cp deploy/plesk/* dist/iroka-w1/deploy/
-          printf 'source_sha=%s\n' "${GITHUB_SHA}" > dist/iroka-w1/BUILD-MANIFEST.txt
-          printf 'target=x86_64-unknown-linux-gnu\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          printf 'source_sha=%s\n' "${SOURCE_SHA}" > dist/iroka-w1/BUILD-MANIFEST.txt
+          printf 'target=x86_64-unknown-linux-musl\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
+          printf 'api_included=true\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
+          printf 'migrations_included=true\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
+          printf 'secrets_included=false\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
           rustc --version >> dist/iroka-w1/BUILD-MANIFEST.txt
-          tar -czf "dist/iroka-w1-plesk-linux-x86_64-${GITHUB_SHA}.tar.gz" -C dist iroka-w1
-          sha256sum "dist/iroka-w1-plesk-linux-x86_64-${GITHUB_SHA}.tar.gz" > "dist/iroka-w1-plesk-linux-x86_64-${GITHUB_SHA}.tar.gz.sha256"
+          tar -czf "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" -C dist iroka-w1
+          if tar -tzf "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" | grep -E '(__pycache__|/tests/|\.pyc$)'; then
+            echo "Unexpected test or bytecode files in release archive" >&2
+            exit 1
+          fi
+          (
+            cd dist
+            sha256sum "iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" > "iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz.sha256"
+            sha256sum -c "iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz.sha256"
+          )
       - name: Upload Plesk handoff artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: iroka-w1-plesk-linux-x86_64-${{ github.sha }}
+          name: iroka-w1-plesk-linux-x86_64-musl-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
-            dist/iroka-w1-plesk-linux-x86_64-${{ github.sha }}.tar.gz
-            dist/iroka-w1-plesk-linux-x86_64-${{ github.sha }}.tar.gz.sha256
+            dist/iroka-w1-plesk-linux-x86_64-musl-${{ github.event.pull_request.head.sha || github.sha }}.tar.gz
+            dist/iroka-w1-plesk-linux-x86_64-musl-${{ github.event.pull_request.head.sha || github.sha }}.tar.gz.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Patch whitespace

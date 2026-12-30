@@ -1,0 +1,8 @@
+# Public files copied from web/ into the Plesk-only deployment branch.
+# Keep this list explicit: never publish source, tests, migrations, binaries or secrets.
+index.html
+.htaccess
+assets/app-shell.css
+assets/app-shell.js
+assets/iroka.css
+assets/iroka.js

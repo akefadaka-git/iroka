@@ -2,15 +2,18 @@ name: IROKA web foundation verification
 
 on:
   push:
-    branches: [feat/iroka-web-platform-foundation]
+    branches: [feat/iroka-modular-frontend, main]
     paths:
       - "web/**"
+      - "deploy/plesk/**"
       - "docs/product/IROKA-WEB-PLATFORM-SCOPE.md"
       - ".github/workflows/iroka-web-foundation.yml"
+      - ".github/workflows/iroka-w1-api.yml"
   pull_request:
     branches: [main]
     paths:
       - "web/**"
+      - "deploy/plesk/**"
       - "docs/product/IROKA-WEB-PLATFORM-SCOPE.md"
       - ".github/workflows/iroka-web-foundation.yml"
 
@@ -18,22 +21,74 @@ permissions:
   contents: read
 
 concurrency:
-  group: iroka-web-foundation-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  group: iroka-web-foundation-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ github.event_name }}
+  cancel-in-progress: true
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Checkout exact triggering revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Validate HTML, static assets and route contracts
+      - name: Validate HTML, static assets and deployment allowlist
         run: python3 -m unittest discover -s web/tests -v
       - name: Validate JavaScript syntax
-        run: node --check web/assets/iroka.js
+        run: |
+          node --check web/assets/app-shell.js
+          node --check web/assets/iroka.js
+      - name: Install browser test runtime
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 -m pip install --disable-pip-version-check playwright==1.56.0
+          python3 -m playwright install --with-deps chromium
+      - name: Run browser-level route and Admin smoke tests
+        if: github.event_name == 'pull_request'
+        run: python3 -m unittest discover -s web/tests -p 'test_browser_smoke.py' -v
       - name: Check patch whitespace
         run: git diff --check
+
+  publish-plesk-site:
+    if: github.event_name == 'push'
+    concurrency:
+      group: iroka-plesk-site-publish
+      cancel-in-progress: false
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Build the allowlisted public site
+        run: bash deploy/plesk/build-site.sh "${RUNNER_TEMP}/iroka-plesk-site" "${GITHUB_SHA}"
+      - name: Publish deployment-only branch
+        env:
+          SITE_DIR: ${{ runner.temp }}/iroka-plesk-site
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch origin refs/heads/deploy/plesk-site:refs/remotes/origin/deploy/plesk-site 2>/dev/null; then
+            parent="$(git rev-parse --verify refs/remotes/origin/deploy/plesk-site)"
+          else
+            parent=""
+          fi
+          export GIT_INDEX_FILE="${RUNNER_TEMP}/iroka-plesk-site.index"
+          git read-tree --empty
+          git --git-dir="${GITHUB_WORKSPACE}/.git" --work-tree="${SITE_DIR}" add -A
+          tree="$(git write-tree)"
+          if [[ -n "${parent}" ]]; then
+            commit="$(printf 'Publish IROKA Plesk site from %s\n' "${GITHUB_SHA}" | git commit-tree "${tree}" -p "${parent}")"
+          else
+            commit="$(printf 'Publish IROKA Plesk site from %s\n' "${GITHUB_SHA}" | git commit-tree "${tree}")"
+          fi
+          git push origin "${commit}:refs/heads/deploy/plesk-site"
+          echo "Published deploy/plesk-site commit ${commit} from source ${GITHUB_SHA}"
