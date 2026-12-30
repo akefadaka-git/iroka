@@ -7,6 +7,7 @@ $runtimePassword='Iroka-CI-Runtime-Only-2026!';
 $pdo->exec("CREATE USER IF NOT EXISTS 'iroka_runtime'@'%' IDENTIFIED BY '".$runtimePassword."'");
 $grants=[
 "GRANT SELECT, INSERT ON ".$dbName.".users TO 'iroka_runtime'@'%'",
+"GRANT SELECT ON ".$dbName.".owner_identity TO 'iroka_runtime'@'%'",
 "GRANT UPDATE (password_hash,must_change_password,updated_at,role,status) ON ".$dbName.".users TO 'iroka_runtime'@'%'",
 "GRANT SELECT, INSERT ON ".$dbName.".sessions TO 'iroka_runtime'@'%'",
 "GRANT UPDATE (revoked_at) ON ".$dbName.".sessions TO 'iroka_runtime'@'%'",
