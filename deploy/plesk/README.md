@@ -41,7 +41,7 @@ Plesk remote Git hosting supports SSH authentication for private GitHub reposito
 
 ## API service delivery and routing
 
-The API binary is produced by `.github/workflows/iroka-w1-api.yml` for the exact triggering commit as a statically linked `x86_64-unknown-linux-musl` executable. This avoids a runtime glibc version dependency; the target host must still be Linux x86-64. Use the artifact named `iroka-w1-plesk-linux-x86_64-musl-<source-sha>` and verify the embedded `BUILD-MANIFEST.txt` and `.sha256` file before installation. The artifact is a private operational handoff, not website content.
+The API binary is produced by `.github/workflows/iroka-w1-api.yml` for the exact triggering commit as a statically linked `x86_64-unknown-linux-musl` executable. This avoids a runtime glibc version dependency; the target host must still be Linux x86-64. The accompanying SHA-256 file is generated and verified from the artifact directory, so it can be checked after download. Use the artifact named `iroka-w1-plesk-linux-x86_64-musl-<source-sha>` and verify the embedded `BUILD-MANIFEST.txt` and `.sha256` file before installation. The artifact is a private operational handoff, not website content.
 
 Install the binary under a non-public application directory (the systemd example uses `/opt/iroka/api/iroka-api`). These operations require host-level systemd/root capability; Plesk Git deployment alone does not provide them. If your plan does not permit a persistent service, stop at static staging and arrange a compatible API host.
 
@@ -74,7 +74,7 @@ If the host does not permit a persistent service or a supported reverse proxy, s
 - Apply `deploy/postgres-runtime-grants.sql` as the database owner, supplying the actual database and runtime-role names. The runtime role receives only the table operations used by W1; it is not a schema owner and cannot mutate audit/login history. Create it as `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`, and do not make it a member of the migration-owner role or any privileged role.
 - Keep `IROKA_AUTO_MIGRATE=false` permanently for this deployment flow. The reviewed SQL files, not an application startup hook, are the production schema handoff.
 
-The commands below assume the extracted W1 handoff artifact root, which contains `api/`, `migrations/` and `deploy/`. If running from a source checkout instead, the migration files are under `services/iroka-api/migrations/` and the grants template is under `deploy/plesk/`.
+The commands below assume the extracted W1 handoff artifact root, which contains `api/`, `migrations/` and `deploy/`. Before extraction, run `sha256sum -c iroka-w1-plesk-linux-x86_64-musl-[source-sha].tar.gz.sha256` in the directory containing the downloaded tarball and checksum file. If running from a source checkout instead, the migration files are under `services/iroka-api/migrations/` and the grants template is under `deploy/plesk/`.
 
 Example operator commands (replace names with the actual dedicated IROKA values):
 

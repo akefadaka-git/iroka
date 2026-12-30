@@ -79,6 +79,9 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn("target=x86_64-unknown-linux-musl", workflow)
         self.assertIn("target/x86_64-unknown-linux-musl/release/iroka-api", workflow)
         self.assertIn("iroka-w1-plesk-linux-x86_64-musl-", workflow)
+        self.assertIn("sha256sum -c", workflow)
+        self.assertIn("migrations_included=true", workflow)
+        self.assertIn("secrets_included=false", workflow)
         self.assertNotIn("iroka-w1-plesk-linux-x86_64-" + "$" + "{SOURCE_SHA}.tar.gz", workflow)
 
     def test_plesk_static_site_is_allowlisted_and_secret_free(self):

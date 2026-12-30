@@ -103,13 +103,20 @@ jobs:
           SOURCE_SHA="$(git rev-parse HEAD)"
           printf 'source_sha=%s\n' "${SOURCE_SHA}" > dist/iroka-w1/BUILD-MANIFEST.txt
           printf 'target=x86_64-unknown-linux-musl\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
+          printf 'api_included=true\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
+          printf 'migrations_included=true\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
+          printf 'secrets_included=false\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
           rustc --version >> dist/iroka-w1/BUILD-MANIFEST.txt
           tar -czf "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" -C dist iroka-w1
           if tar -tzf "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" | grep -E '(__pycache__|/tests/|\.pyc$)'; then
             echo "Unexpected test or bytecode files in release archive" >&2
             exit 1
           fi
-          sha256sum "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" > "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz.sha256"
+          (
+            cd dist
+            sha256sum "iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" > "iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz.sha256"
+            sha256sum -c "iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz.sha256"
+          )
       - name: Upload Plesk handoff artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
