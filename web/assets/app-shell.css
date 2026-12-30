@@ -51,3 +51,17 @@
 @media(max-width:850px){.app-sidebar{width:190px;flex-basis:190px}.about-gene-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:650px){.app-topbar{height:64px;flex-basis:64px;padding:0 15px}.app-top-status{display:none}.app-body{display:block}.app-sidebar{width:auto;display:block;padding:9px 10px;border-right:0;border-bottom:1px solid #203149}.app-nav-group{display:flex;overflow-x:auto;gap:5px}.app-nav-label,.app-sidebar-foot{display:none}.app-nav-item{flex:0 0 auto;padding:9px 10px;font-size:10px}.app-content .app-page{padding-top:32px}.app-shell-footer{align-items:flex-start;flex-direction:column;gap:4px;padding:13px 18px}.about-page{padding-top:65px;padding-bottom:65px}.about-grid{grid-template-columns:1fr}.about-gene-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.about-actions{align-items:flex-start;flex-direction:column;gap:16px}.auth-content{padding:15px}.auth-content .app-page{padding-top:30px}.auth-content .app-page h1{font-size:35px}}
 @media(prefers-reduced-motion:reduce){.app-nav-item{transition:none}}
+
+/* Account-scoped dashboard */
+.dashboard-welcome{padding:25px 27px;margin:24px 0 18px;border:1px solid #2b425c;border-radius:13px;background:linear-gradient(110deg,#14283d,#101c2c)}
+.dashboard-welcome h2{font-size:clamp(27px,4vw,38px);letter-spacing:-.04em;margin:10px 0 4px}
+.dashboard-welcome .app-page-copy{font-size:12px;margin:0}
+.dashboard-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin:18px 0 28px}
+.dashboard-card{display:flex;flex-direction:column;align-items:flex-start;min-height:220px;padding:21px;border:1px solid #293e57;border-radius:12px;background:linear-gradient(145deg,#111e30,#0d1726);transition:transform .18s,border-color .18s}
+.dashboard-card:hover{transform:translateY(-3px);border-color:#54849a}
+.dashboard-card-icon{display:grid;place-items:center;width:38px;height:38px;border:1px solid #376176;border-radius:10px;color:var(--cyan);font-size:19px}
+.dashboard-card h3{font-size:15px;margin:17px 0 5px}
+.dashboard-card p{font-size:11px;line-height:1.7;color:#9aabc2;margin:0 0 20px}
+.dashboard-card-link{margin-top:auto;font-size:9px;font-weight:800;letter-spacing:.12em;color:var(--cyan)}
+@media(max-width:850px){.dashboard-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:580px){.dashboard-cards{grid-template-columns:1fr}.dashboard-card{min-height:180px}.dashboard-welcome{padding:20px}}
