@@ -98,6 +98,14 @@ class WebFoundationTests(unittest.TestCase):
             self.assertFalse((output / "tests").exists())
             self.assertFalse((output / "services").exists())
 
+    def test_runtime_database_grants_are_least_privilege(self):
+        grants = (ROOT / "deploy" / "plesk" / "postgres-runtime-grants.sql").read_text(encoding="utf-8")
+        self.assertIn("\\\\set ON_ERROR_STOP on", grants)
+        self.assertIn("GRANT SELECT, INSERT, UPDATE ON TABLE users, sessions, conversations", grants)
+        self.assertIn("GRANT SELECT, INSERT ON TABLE messages, audit_events, login_attempts", grants)
+        self.assertIn("REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE audit_events, login_attempts", grants)
+        self.assertIn("REVOKE CREATE ON SCHEMA public FROM PUBLIC", grants)
+
     def test_static_hosting_security_and_fallback(self):
         rules = (WEB / ".htaccess").read_text(encoding="utf-8")
         self.assertIn("Options -Indexes", rules)
