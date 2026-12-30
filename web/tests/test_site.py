@@ -106,7 +106,7 @@ class IrokaPleskTests(unittest.TestCase):
     def test_runtime_grants_are_table_and_column_scoped(self):
         grants = (ROOT / "deploy/mysql-runtime-grants.sql").read_text(encoding="utf-8")
         self.assertIn("GRANT SELECT, INSERT ON", grants)
-        self.assertIn("GRANT UPDATE (password_hash,must_change_password,updated_at,role,status)", grants)
+        self.assertIn("GRANT UPDATE (password_hash,must_change_password,updated_at,`role`,status)", grants)
         self.assertIn("GRANT UPDATE (revoked_at)", grants)
         self.assertIn("schema_migrations is intentionally not granted", grants)
         self.assertNotIn("GRANT ALL", grants.upper())
