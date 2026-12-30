@@ -18,7 +18,6 @@ return static function (PDO $pdo): void {
             created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
             updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
             UNIQUE KEY users_email_unique (email),
-            UNIQUE KEY users_single_owner_unique (owner_guard),
             KEY users_created_idx (created_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
         "CREATE TABLE IF NOT EXISTS sessions (
