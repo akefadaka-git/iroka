@@ -73,8 +73,11 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin refs/heads/deploy/plesk-site:refs/remotes/origin/deploy/plesk-site || true
-          parent="$(git rev-parse refs/remotes/origin/deploy/plesk-site 2>/dev/null || true)"
+          if git fetch origin refs/heads/deploy/plesk-site:refs/remotes/origin/deploy/plesk-site 2>/dev/null; then
+            parent="$(git rev-parse --verify refs/remotes/origin/deploy/plesk-site)"
+          else
+            parent=""
+          fi
           export GIT_INDEX_FILE="${RUNNER_TEMP}/iroka-plesk-site.index"
           git read-tree --empty
           git --git-dir="${GITHUB_WORKSPACE}/.git" --work-tree="${SITE_DIR}" add -A
