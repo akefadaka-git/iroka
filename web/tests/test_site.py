@@ -34,7 +34,7 @@ class WebFoundationTests(unittest.TestCase):
 
     def test_routes_are_explicit_and_fail_closed(self):
         js = (WEB / "assets/iroka.js").read_text(encoding="utf-8")
-        for route in ("/signin", "/change-password", "/workspace", "/dashboard", "/chat", "/admin", "/status", "/security", "/developer"):
+        for route in ("/signin", "/change-password", "/workspace", "/dashboard", "/chat", "/admin", "/profile", "/settings", "/status", "/security", "/developer"):
             self.assertIn(f'"{route}"', js)
         self.assertIn('api("/v1/auth/login"', js)
         self.assertIn('api("/v1/me")', js)
@@ -48,12 +48,21 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn('"/dashboard"', shell)
         self.assertIn('"/chat"', shell)
         self.assertIn("app-sidebar", shell)
+        self.assertIn("app-account-menu", shell)
+        self.assertIn("aria-expanded", shell)
+        self.assertIn("user.role", shell)
+        self.assertIn("/profile", shell)
+        self.assertIn("/settings", shell)
         self.assertIn("app-shell-footer", shell)
         self.assertIn('["Overview", "/dashboard"', shell)
         self.assertIn('["AI Chat", "/chat"', shell)
         self.assertIn("is-active", shell)
         self.assertIn("Enter to send", js)
         self.assertIn("Shift + Enter", js)
+        self.assertIn("Find a conversation", js)
+        self.assertIn("chat.enterToSend", js)
+        self.assertIn("Save preferences", js)
+        self.assertIn("Account profile", js)
         self.assertIn("provider_not_configured", js)
         self.assertIn("retained; try again", js)
 
@@ -63,6 +72,9 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn("source_sha=%s", workflow)
         self.assertIn("github.event.pull_request.head.sha || github.sha", workflow)
         self.assertNotIn('"${GITHUB_SHA}"', workflow)
+        self.assertIn("cp web/index.html web/.htaccess", workflow)
+        self.assertIn("cp web/assets/app-shell.js", workflow)
+        self.assertIn("Unexpected test or bytecode files", workflow)
 
     def test_no_fake_metrics_or_demo_credentials(self):
         combined = "\n".join(p.read_text(encoding="utf-8") for p in WEB.rglob("*") if p.is_file() and (p.suffix in {".html", ".css", ".js"} or p.name == ".htaccess"))
