@@ -12,8 +12,8 @@ return static function (PDO $pdo): void {
             email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
             display_name VARCHAR(120) NOT NULL,
             password_hash VARCHAR(255) NOT NULL,
-            role ENUM('owner','admin','user','auditor') NOT NULL DEFAULT 'user',
-            owner_guard VARCHAR(5) GENERATED ALWAYS AS (CASE WHEN role='owner' THEN 'owner' ELSE NULL END) STORED,
+            `role` ENUM('owner','admin','user','auditor') NOT NULL DEFAULT 'user',
+            owner_guard VARCHAR(5) GENERATED ALWAYS AS (CASE WHEN `role`='owner' THEN 'owner' ELSE NULL END) STORED,
             status ENUM('active','suspended','invited') NOT NULL DEFAULT 'active',
             must_change_password TINYINT(1) NOT NULL DEFAULT 0,
             created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -80,14 +80,14 @@ return static function (PDO $pdo): void {
         'iroka_users_owner_insert_guard' => "CREATE TRIGGER iroka_users_owner_insert_guard
             BEFORE INSERT ON users FOR EACH ROW
             BEGIN
-                IF NEW.role='owner' AND SUBSTRING_INDEX(USER(),'@',1) <> SUBSTRING_INDEX(CURRENT_USER(),'@',1) THEN
+                IF NEW.`role`='owner' AND SUBSTRING_INDEX(USER(),'@',1) <> SUBSTRING_INDEX(CURRENT_USER(),'@',1) THEN
                     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='owner_creation_requires_migration_identity';
                 END IF;
             END",
         'iroka_users_owner_update_guard' => "CREATE TRIGGER iroka_users_owner_update_guard
             BEFORE UPDATE ON users FOR EACH ROW
             BEGIN
-                IF ((NEW.role='owner' AND OLD.role<>'owner') OR (OLD.role='owner' AND NEW.role<>'owner') OR (OLD.role='owner' AND NEW.status<>OLD.status))
+                IF ((NEW.role='owner' AND OLD.`role`<>'owner') OR (OLD.role='owner' AND NEW.role<>'owner') OR (OLD.role='owner' AND NEW.status<>OLD.status))
                    AND SUBSTRING_INDEX(USER(),'@',1) <> SUBSTRING_INDEX(CURRENT_USER(),'@',1) THEN
                     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='owner_identity_is_immutable';
                 END IF;
