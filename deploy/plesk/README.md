@@ -41,7 +41,7 @@ Plesk remote Git hosting supports SSH authentication for private GitHub reposito
 
 ## API service delivery and routing
 
-The API binary is produced by `.github/workflows/iroka-w1-api.yml` for the exact triggering commit. Use the artifact named `iroka-w1-plesk-linux-x86_64-<source-sha>` and verify the embedded `BUILD-MANIFEST.txt` and `.sha256` file before installation. The artifact is a private operational handoff, not website content.
+The API binary is produced by `.github/workflows/iroka-w1-api.yml` for the exact triggering commit as a statically linked `x86_64-unknown-linux-musl` executable. This avoids a runtime glibc version dependency; the target host must still be Linux x86-64. Use the artifact named `iroka-w1-plesk-linux-x86_64-musl-<source-sha>` and verify the embedded `BUILD-MANIFEST.txt` and `.sha256` file before installation. The artifact is a private operational handoff, not website content.
 
 Install the binary under a non-public application directory (the systemd example uses `/opt/iroka/api/iroka-api`). Keep `/etc/iroka/api.env`, the PostgreSQL CA and logs outside all document roots. The service must run under a dedicated unprivileged `iroka` identity and bind only to `127.0.0.1:8787`. Do not expose port 8787 to the Internet.
 
