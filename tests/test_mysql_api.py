@@ -34,11 +34,12 @@ class MySqlApiIntegrationTests(unittest.TestCase):
             "DB_USER": os.environ["DB_USER"],
             "DB_PASSWORD": os.environ["DB_PASSWORD"],
         }
-        first = run_php("bin/migrate.php", env=cls.env)
-        second = run_php("bin/migrate.php", env=cls.env)
+        migrator = {**cls.env, "DB_USER": os.environ["MIGRATOR_DB_USER"], "DB_PASSWORD": os.environ["MIGRATOR_DB_PASSWORD"]}
+        first = run_php("bin/migrate.php", env=migrator)
+        second = run_php("bin/migrate.php", env=migrator)
         if "APPLIED 0001_initial.php" not in first.stdout or "SKIP 0001_initial.php" not in second.stdout:
             raise AssertionError("Migration ledger/idempotent retry contract failed")
-        run_php("bin/bootstrap-owner.php", env={**cls.env,
+        run_php("bin/bootstrap-owner.php", env={**migrator,
             "IROKA_BOOTSTRAP_ADMIN_EMAIL": OWNER_EMAIL,
             "IROKA_BOOTSTRAP_ADMIN_PASSWORD": OWNER_PASSWORD})
         cls.server = subprocess.Popen(
@@ -124,6 +125,7 @@ class MySqlApiIntegrationTests(unittest.TestCase):
 
     def test_single_owner_constraint_is_enforced_by_mysql(self):
         run_php("tests/mysql-constraints.php", env=self.env)
+        run_php("tests/runtime-grants.php", env=self.env)
 
 if __name__ == "__main__":
     unittest.main()
