@@ -47,6 +47,7 @@ struct Principal {
     email: String,
     display_name: String,
     role: String,
+    must_change_password: bool,
 }
 
 #[derive(Deserialize)]
@@ -171,7 +172,7 @@ async fn principal(headers: &HeaderMap, state: &AppState) -> ApiResult<Principal
     let token = session_token(headers)?;
     let digest = token_digest(&token);
     let row = sqlx::query(
-        r#"SELECT u.id, u.email, u.display_name, u.role
+        r#"SELECT u.id, u.email, u.display_name, u.role, u.must_change_password
            FROM sessions s JOIN users u ON u.id = s.user_id
            WHERE s.token_hash = $1 AND s.revoked_at IS NULL
              AND s.expires_at > now() AND u.status = 'active'"#,
@@ -187,7 +188,18 @@ async fn principal(headers: &HeaderMap, state: &AppState) -> ApiResult<Principal
         email: row.try_get("email").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?,
         display_name: row.try_get("display_name").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?,
         role: row.try_get("role").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?,
+        must_change_password: row.try_get("must_change_password").map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "identity_record_invalid"))?,
     })
+}
+
+fn password_access(user: &Principal) -> Result<(), StatusCode> {
+    if user.must_change_password { Err(StatusCode::PRECONDITION_REQUIRED) } else { Ok(()) }
+}
+
+async fn fully_authenticated_principal(headers: &HeaderMap, state: &AppState) -> ApiResult<Principal> {
+    let user = principal(headers, state).await?;
+    password_access(&user).map_err(|status| ApiError(status, "password_change_required"))?;
+    Ok(user)
 }
 
 fn require_admin(user: &Principal) -> ApiResult<()> {
@@ -380,7 +392,7 @@ async fn list_conversations(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let user = principal(&headers, &state).await?;
+    let user = fully_authenticated_principal(&headers, &state).await?;
     let rows = sqlx::query(
         "SELECT id, title, created_at, updated_at FROM conversations WHERE owner_id = $1 ORDER BY updated_at DESC LIMIT 100",
     )
@@ -403,7 +415,7 @@ async fn create_conversation(
     Json(input): Json<CreateConversation>,
 ) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
     require_same_origin(&headers, &state)?;
-    let user = principal(&headers, &state).await?;
+    let user = fully_authenticated_principal(&headers, &state).await?;
     let title = input.title.unwrap_or_else(|| "New conversation".to_owned()).trim().chars().take(120).collect::<String>();
     if title.is_empty() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "conversation_title_required"));
@@ -422,7 +434,7 @@ async fn list_messages(
     headers: HeaderMap,
     Path(conversation_id): Path<Uuid>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let user = principal(&headers, &state).await?;
+    let user = fully_authenticated_principal(&headers, &state).await?;
     let owns = sqlx::query("SELECT 1 FROM conversations WHERE id=$1 AND owner_id=$2")
         .bind(conversation_id).bind(user.id).fetch_optional(&state.db).await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "workspace_store_unavailable"))?;
@@ -444,7 +456,7 @@ async fn create_message(
     Json(input): Json<CreateMessage>,
 ) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
     require_same_origin(&headers, &state)?;
-    let user = principal(&headers, &state).await?;
+    let user = fully_authenticated_principal(&headers, &state).await?;
     let content = input.content.trim();
     if content.is_empty() || content.chars().count() > MAX_MESSAGE_CHARS {
         return Err(ApiError(StatusCode::BAD_REQUEST, "message_length_invalid"));
@@ -510,7 +522,7 @@ async fn admin_create_user(
     Json(input): Json<CreateUserInput>,
 ) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
     require_same_origin(&headers, &state)?;
-    let actor = principal(&headers, &state).await?;
+    let actor = fully_authenticated_principal(&headers, &state).await?;
     require_owner(&actor)?;
     let email = input.email.trim().to_lowercase();
     let display_name = input.display_name.trim();
@@ -544,7 +556,7 @@ async fn admin_update_role(
     Json(input): Json<UpdateRoleInput>,
 ) -> ApiResult<Json<serde_json::Value>> {
     require_same_origin(&headers, &state)?;
-    let actor = principal(&headers, &state).await?;
+    let actor = fully_authenticated_principal(&headers, &state).await?;
     require_owner(&actor)?;
     if actor.id == target_id || !valid_managed_role(&input.role) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "role_change_not_allowed"));
@@ -578,7 +590,7 @@ async fn admin_update_status(
     Json(input): Json<UpdateStatusInput>,
 ) -> ApiResult<Json<serde_json::Value>> {
     require_same_origin(&headers, &state)?;
-    let actor = principal(&headers, &state).await?;
+    let actor = fully_authenticated_principal(&headers, &state).await?;
     require_owner(&actor)?;
     if actor.id == target_id || !matches!(input.status.as_str(), "active" | "suspended") {
         return Err(ApiError(StatusCode::BAD_REQUEST, "status_change_not_allowed"));
@@ -613,7 +625,7 @@ async fn admin_revoke_sessions(
     Path(target_id): Path<Uuid>,
 ) -> ApiResult<Json<serde_json::Value>> {
     require_same_origin(&headers, &state)?;
-    let actor = principal(&headers, &state).await?;
+    let actor = fully_authenticated_principal(&headers, &state).await?;
     require_owner(&actor)?;
     let mut tx = state.db.begin().await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_store_unavailable"))?;
@@ -631,7 +643,7 @@ async fn admin_revoke_sessions(
 }
 
 async fn admin_overview(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
-    let user = principal(&headers, &state).await?;
+    let user = fully_authenticated_principal(&headers, &state).await?;
     require_admin(&user)?;
     let users: i64 = sqlx::query_scalar("SELECT count(*) FROM users").fetch_one(&state.db).await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_query_failed"))?;
@@ -643,7 +655,7 @@ async fn admin_overview(State(state): State<AppState>, headers: HeaderMap) -> Ap
 }
 
 async fn admin_users(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
-    let user = principal(&headers, &state).await?;
+    let user = fully_authenticated_principal(&headers, &state).await?;
     require_admin(&user)?;
     let rows = sqlx::query("SELECT id,email,display_name,role,status,must_change_password,created_at FROM users ORDER BY created_at DESC LIMIT 200")
         .fetch_all(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_query_failed"))?;
@@ -658,7 +670,7 @@ async fn admin_users(State(state): State<AppState>, headers: HeaderMap) -> ApiRe
 }
 
 async fn admin_audit(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
-    let user = principal(&headers, &state).await?;
+    let user = fully_authenticated_principal(&headers, &state).await?;
     require_admin(&user)?;
     let rows = sqlx::query("SELECT id,actor_id,action,target_type,target_id,outcome,created_at FROM audit_events ORDER BY created_at DESC LIMIT 200")
         .fetch_all(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "admin_query_failed"))?;
@@ -774,7 +786,7 @@ mod tests {
 
     #[test]
     fn admin_roles_are_explicit() {
-        let owner = Principal { id: Uuid::nil(), email: "owner".into(), display_name: "owner".into(), role: "owner".into() };
+        let owner = Principal { id: Uuid::nil(), email: "owner".into(), display_name: "owner".into(), role: "owner".into(), must_change_password: false };
         let admin = Principal { role: "admin".into(), ..owner.clone() };
         let user = Principal { role: "user".into(), ..owner };
         assert!(require_admin(&admin).is_ok());
@@ -785,6 +797,10 @@ mod tests {
         assert!(valid_managed_role("user"));
         assert!(valid_managed_role("auditor"));
         assert!(!valid_managed_role("owner"));
+        let forced = Principal { id: Uuid::nil(), email: "forced".into(), display_name: "forced".into(), role: "user".into(), must_change_password: true };
+        let ready = Principal { must_change_password: false, ..forced.clone() };
+        assert_eq!(password_access(&forced), Err(StatusCode::PRECONDITION_REQUIRED));
+        assert_eq!(password_access(&ready), Ok(()));
         assert!(valid_email("owner@example.org"));
         assert!(!valid_email("not-an-email"));
     }
