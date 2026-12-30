@@ -10,7 +10,7 @@ on:
       - "migrations/**"
       - "tests/**"
       - "services/iroka-api/**"
-      - "deploy/plesk/**"
+      - "deploy/**"
       - "docs/product/IROKA-WEB-PLATFORM-SCOPE.md"
       - ".github/workflows/iroka-web-foundation.yml"
       - ".github/workflows/iroka-w1-api.yml"
@@ -23,7 +23,7 @@ on:
       - "migrations/**"
       - "tests/**"
       - "services/iroka-api/**"
-      - "deploy/plesk/**"
+      - "deploy/**"
       - "docs/product/IROKA-WEB-PLATFORM-SCOPE.md"
       - ".github/workflows/iroka-web-foundation.yml"
 
