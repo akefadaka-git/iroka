@@ -28,6 +28,18 @@ function load_private_environment(): void {
         putenv($key . '=' . $value);
         $_ENV[$key] = $value;
     }
+    $timezone = env_value('APP_TIMEZONE', 'Africa/Addis_Ababa');
+    if ($timezone && in_array($timezone, DateTimeZone::listIdentifiers(), true)) date_default_timezone_set($timezone);
+}
+function iso_timestamp(?string $value): ?string {
+    if ($value === null || $value === '') return null;
+    try {
+        $utc = new DateTimeImmutable($value, new DateTimeZone('UTC'));
+        $zone = new DateTimeZone(env_value('APP_TIMEZONE', 'Africa/Addis_Ababa') ?? 'Africa/Addis_Ababa');
+        return $utc->setTimezone($zone)->format('Y-m-d\\TH:i:sP');
+    } catch (Throwable $e) {
+        return null;
+    }
 }
 function db(): PDO {
     static $pdo = null;
@@ -35,6 +47,9 @@ function db(): PDO {
     $host = env_value('DB_HOST'); $name = env_value('DB_NAME');
     $user = env_value('DB_USER'); $pass = env_value('DB_PASSWORD');
     if (!$host || !$name || !$user || $pass === null) throw new RuntimeException('database_configuration_missing');
+    if (!extension_loaded('pdo_mysql') || !extension_loaded('mbstring') || !in_array('argon2id', password_algos(), true)) {
+        throw new RuntimeException('required_php_extensions_missing');
+    }
     $production = env_value('IROKA_ENV', 'production') === 'production';
     $options = [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
@@ -201,7 +216,9 @@ function route(): void {
             $owner->execute([$cid,$u['id']]);
             if(!$owner->fetchColumn()) fail(404,'conversation_not_found');
             $q=db()->prepare('SELECT id,role,content,created_at FROM messages WHERE conversation_id=? ORDER BY created_at ASC LIMIT 500');
-            $q->execute([$cid]); json_response(['items'=>$q->fetchAll()]);
+            $q->execute([$cid]); $items=$q->fetchAll();
+            foreach($items as &$item) $item['created_at']=iso_timestamp($item['created_at']);
+            unset($item); json_response(['items'=>$items]);
         }
         if($method==='POST') {
             require_origin(); $in=body(); $content=trim((string)($in['content']??''));
@@ -226,12 +243,15 @@ function route(): void {
     if ($method === 'GET' && $path === '/v1/admin/users') {
         $u=principal(false); require_admin($u);
         $items=db()->query('SELECT id,email,display_name,role,status,must_change_password,created_at FROM users ORDER BY created_at DESC LIMIT 200')->fetchAll();
+        foreach($items as &$item) { $item['must_change_password']=(bool)$item['must_change_password']; $item['created_at']=iso_timestamp($item['created_at']); }
+        unset($item);
         audit($u['id'],'admin.users.read','users',null); json_response(['items'=>$items]);
     }
     if ($method === 'GET' && $path === '/v1/admin/audit') {
         $u=principal(false); require_admin($u);
         $items=db()->query('SELECT id,actor_id,action,target_type,target_id,outcome,created_at FROM audit_events ORDER BY created_at DESC LIMIT 200')->fetchAll();
-        json_response(['items'=>$items]);
+        foreach($items as &$item) $item['created_at']=iso_timestamp($item['created_at']);
+        unset($item); json_response(['items'=>$items]);
     }
     if ($method === 'POST' && $path === '/v1/admin/users') {
         require_origin(); $actor=principal(false); require_owner($actor); $in=body();
