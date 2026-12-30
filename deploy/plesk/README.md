@@ -32,7 +32,7 @@ The public deployment branch includes API PHP and operator scripts because the h
 1. Create the IROKA subdomain with a separate document root and PHP 8.3.37 handler. Keep all ARNA domains and vhosts unchanged.
 2. Enable the IROKA SSL certificate, HTTPS redirect, Apache mod_rewrite, and .htaccess processing.
 3. Create a dedicated IROKA MySQL database. Require exactly MySQL 8.0.32; other server versions are not validated by this release. Confirm the actual server version in Plesk/provider information.
-4. Create two distinct database users: a migration/operator identity with DDL, TRIGGER, SELECT and INSERT privileges limited to the dedicated IROKA database (Plesk's all-privileges option is acceptable only on that database), and an application runtime identity. Keep the migration account because it is the definer of the Owner guard triggers; remove temporary credential files after use, not the database account. Do not reuse ARNA's database or account.
+4. Create two distinct database users: a migration/operator identity with DDL, SELECT and INSERT privileges limited to the dedicated IROKA database (no TRIGGER privilege is required), and an application runtime identity. Keep the migration account for schema changes and one-time Owner bootstrap; remove temporary credential files after use, not the database account. Do not reuse ARNA's database or account.
 5. Obtain the provider's MySQL TLS hostname and trusted CA certificate. The runtime fails closed unless certificate verification succeeds and MySQL reports an active TLS cipher.
 6. In Plesk Git, add the HTTPS remote https://github.com/akefadaka-git/iroka.git, select branch deploy/plesk-site, and set the deployment target to the IROKA document root. This is a public repository; no server SSH shell or Git-over-SSH setup is required. Use manual deployment first. Back up the current IROKA document root before publishing.
 7. Pull and deploy. Confirm BUILD-MANIFEST.txt has the exact approved source SHA.
@@ -47,7 +47,7 @@ If Plesk Scheduled Tasks cannot execute PHP CLI scripts on this plan, stop and a
 
 ## Database and migration semantics
 
-migrations/0001_initial.php creates InnoDB tables, foreign keys, indexes, case-insensitive email uniqueness and a generated-column unique guard for exactly one Owner. Two database triggers restrict Owner creation and immutable Owner role/status changes to the migration identity. bin/migrate.php applies sorted migrations and records successful completion in schema_migrations. The application runtime cannot read or alter that ledger.
+migrations/0001_initial.php creates InnoDB tables, foreign keys, indexes and case-insensitive email uniqueness. Owner identity is stored in a singleton owner_identity table whose primary key/check constraint permits exactly one Owner. The migration identity alone can insert the singleton; the runtime identity receives SELECT only. The API derives the effective Owner role from this protected row, so the Owner cannot be promoted, demoted or reassigned through runtime user-role updates. bin/migrate.php applies sorted migrations and records successful completion in schema_migrations. The application runtime cannot read or alter that ledger.
 
 MySQL DDL implicitly commits. A multi-statement DDL migration is not one transaction. The current schema migration uses idempotent CREATE TABLE IF NOT EXISTS operations so an interrupted run can be safely retried after inspection. InnoDB data changes inside the API are transactional. Back up the dedicated IROKA database before production schema application.
 
@@ -63,6 +63,7 @@ Never put a production password, CA, connection string or bootstrap variable in 
 
 The runtime account needs:
 - users: SELECT/INSERT plus UPDATE only on password hash, first-login flag, updated timestamp, role and status;
+- owner_identity: SELECT only; no INSERT, UPDATE or DELETE;
 - sessions: SELECT/INSERT plus UPDATE only on revocation timestamp;
 - conversations: SELECT/INSERT plus UPDATE only on updated timestamp;
 - messages, audit_events, login_attempts: SELECT/INSERT;
