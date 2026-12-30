@@ -73,4 +73,29 @@ return static function (PDO $pdo): void {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
     ];
     foreach ($ddl as $statement) $pdo->exec($statement);
+
+    // Triggers bind Owner creation to the dedicated migration identity (the trigger definer).
+    // USER() is the connected account; CURRENT_USER() is the trigger definer.
+    $triggers = [
+        'iroka_users_owner_insert_guard' => "CREATE TRIGGER iroka_users_owner_insert_guard
+            BEFORE INSERT ON users FOR EACH ROW
+            BEGIN
+                IF NEW.role='owner' AND SUBSTRING_INDEX(USER(),'@',1) <> SUBSTRING_INDEX(CURRENT_USER(),'@',1) THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='owner_creation_requires_migration_identity';
+                END IF;
+            END",
+        'iroka_users_owner_update_guard' => "CREATE TRIGGER iroka_users_owner_update_guard
+            BEFORE UPDATE ON users FOR EACH ROW
+            BEGIN
+                IF ((NEW.role='owner' AND OLD.role<>'owner') OR (OLD.role='owner' AND NEW.role<>'owner') OR (OLD.role='owner' AND NEW.status<>OLD.status))
+                   AND SUBSTRING_INDEX(USER(),'@',1) <> SUBSTRING_INDEX(CURRENT_USER(),'@',1) THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='owner_identity_is_immutable';
+                END IF;
+            END"
+    ];
+    foreach ($triggers as $name => $sql) {
+        $check=$pdo->prepare('SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME=?');
+        $check->execute([$name]);
+        if ((int)$check->fetchColumn()===0) $pdo->exec($sql);
+    }
 };
