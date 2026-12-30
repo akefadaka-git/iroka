@@ -1,0 +1,26 @@
+[Unit]
+Description=IROKA API service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=iroka
+Group=iroka
+WorkingDirectory=/opt/iroka/api
+EnvironmentFile=/etc/iroka/api.env
+ExecStart=/opt/iroka/api/iroka-api
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/iroka
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=true
+MemoryDenyWriteExecute=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
