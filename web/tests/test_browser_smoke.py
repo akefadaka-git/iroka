@@ -75,7 +75,7 @@ class BrowserSmokeTests(unittest.TestCase):
         page.get_by_role("heading", name="IROKA administration").wait_for()
         page.get_by_role("heading", name="User directory").wait_for()
         self.assertTrue(page.get_by_role("navigation").is_visible())
-        self.assertTrue(page.get_by_role("link", name="Overview").is_visible())
+        self.assertTrue(page.get_by_role("link", name="Overview", exact=True).is_visible())
         self.assertTrue(page.get_by_role("link", name="AI Chat").is_visible())
         self.assertTrue(page.get_by_role("link", name="Knowledge").is_visible())
         self.assertEqual(page.locator(".app-sidebar").evaluate("(el) => getComputedStyle(el).display"), "flex")
