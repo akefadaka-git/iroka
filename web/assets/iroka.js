@@ -407,6 +407,11 @@
   async function admin() {
     document.title = "Administration · IROKA";
     const section = shell("CONTROL PLANE", "IROKA administration", "Live operational data. Mutating identity operations are restricted to the IROKA owner.");
+    section.id = "admin-overview";
+    const adminNav = el("nav", undefined, "admin-section-nav");
+    adminNav.setAttribute("aria-label", "Administration sections");
+    [["Overview","#admin-overview"],["User directory","#admin-users"],["Audit activity","#admin-audit"]].forEach(([label,href]) => adminNav.append(link(label,href,"admin-section-link")));
+    section.append(adminNav);
     let user;
     try { user = (await api("/v1/me")).user; }
     catch (error) { if (error.status === 401) return window.location.assign("/signin"); throw error; }
@@ -456,12 +461,20 @@
 
       const users = await api("/v1/admin/users");
       const userHeading = el("h2", "User directory");
+      userHeading.id = "admin-users";
+      const userSearch = el("input");
+      userSearch.type = "search";
+      userSearch.placeholder = "Search users by name, email, role or status";
+      userSearch.setAttribute("aria-label", "Search user directory");
+      userSearch.className = "admin-search";
       const userTable = el("table", undefined, "admin-table");
+      userTable.setAttribute("aria-label", "IROKA user directory");
       const userHead = el("tr");
       ["Name","Email","Role","Status","First sign-in","Owner actions"].forEach(label => userHead.append(el("th",label)));
       userTable.append(userHead);
       users.items.forEach(item => {
         const row = el("tr");
+        row.dataset.userRow = "true";
         [item.display_name,item.email,item.role,item.status,item.must_change_password ? "Password change required" : "Ready"].forEach(value => row.append(el("td",value)));
         const actions = el("td");
         if (user.role === "owner" && item.role !== "owner" && item.id !== user.id) {
@@ -492,10 +505,15 @@
         } else actions.append(el("span",item.role==="owner"?"Protected owner":"Read only","app-muted"));
         row.append(actions); userTable.append(row);
       });
-      section.append(userHeading,userTable);
+      section.append(userHeading,userSearch,userTable);
+      userSearch.addEventListener("input", () => {
+        const term = userSearch.value.trim().toLocaleLowerCase();
+        userTable.querySelectorAll("tr[data-user-row]").forEach(row => { row.hidden = !row.textContent.toLocaleLowerCase().includes(term); });
+      });
 
       const audit = await api("/v1/admin/audit");
       const auditHeading = el("h2","Recent audit activity");
+      auditHeading.id = "admin-audit";
       const auditTable = el("table",undefined,"admin-table");
       const auditHead = el("tr");
       ["Action","Target","Outcome","Recorded"].forEach(label=>auditHead.append(el("th",label)));
@@ -554,6 +572,34 @@
       "The versioned API is under development. Developer credentials, public API keys, usage metering and external integrations are not available in W1. Do not send production credentials to this site."]
   };
 
+  const plannedModules = {
+    "/knowledge": ["Knowledge", "Sources, collections, indexing and provenance", "Knowledge APIs, document storage, indexing jobs, source permissions and provenance records."],
+    "/memory": ["Memory", "Reviewable, purpose-bound personal memory", "Memory read/write APIs, user consent, source attribution, retention and deletion controls."],
+    "/files": ["Files", "Private files and governed document access", "Private object storage, upload/download authorization, malware scanning and indexing."],
+    "/projects": ["Projects", "Projects, tasks and deliverables", "Project/task APIs, ownership, collaboration permissions, status transitions and audit events."],
+    "/agents": ["Agents", "Specialized agents and capability boundaries", "Agent registry, versioned instructions, capability grants, tool allowlists and approval policy."],
+    "/orchestration": ["Orchestration", "Workflows, runs and human approvals", "Workflow definitions, execution state, run receipts, approval queues and cancellation APIs."],
+    "/models": ["Models", "Provider registry, model routing and budgets", "Provider adapters, secret custody, model catalog, routing policy, usage metering and spend limits."],
+    "/integrations": ["Integrations", "Connected services and scoped consent", "OAuth lifecycle, encrypted credential storage, scope review, revocation and integration health."],
+    "/governance": ["Governance", "Policies, risk decisions and assurance", "Policy registry, versioning, risk classification, approval decisions and immutable audit evidence."],
+    "/notifications": ["Notifications", "User alerts and delivery preferences", "Notification events, delivery channels, read state, preference APIs and quiet-hour scheduling."],
+    "/activity": ["Activity", "Account-scoped events and usage history", "Authorized activity events, usage aggregation, retention policy and account-scoped query APIs."],
+    "/sessions": ["Sessions", "Active sessions and device-level controls", "Session inventory, device metadata, revocation APIs, MFA and recovery flows."]
+  };
+
+  function plannedModulePage(path) {
+    const [name, purpose, dependencies] = plannedModules[path];
+    document.title = name + " · Planned · IROKA";
+    const section = shell("PLANNED MODULE · BACKEND REQUIRED", name, purpose);
+    const state = el("div", "NOT CONNECTED · This route is a navigation placeholder. No module data is loaded or changed.", "module-readiness-state");
+    state.setAttribute("role", "status");
+    const detail = el("section", undefined, "module-dependency-card");
+    detail.append(el("h2", "Backend implementation required"));
+    detail.append(el("p", dependencies));
+    detail.append(el("p", "This page is intentionally non-operational until the corresponding API, authorization rules, data model, audit events and acceptance tests are implemented."));
+    section.append(state, detail, link("Return to workspace", "/dashboard"));
+  }
+
   applyUiPreferences();
 
   if (path === "/signin") signIn().catch(() => {});
@@ -569,5 +615,5 @@
     document.title = title;
     const section = shell(eyebrow, heading, body);
     section.append(link("Back to welcome", "/"));
-  }
+  } else if (plannedModules[path]) plannedModulePage(path);
 })();
