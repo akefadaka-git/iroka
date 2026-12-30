@@ -13,6 +13,8 @@ on:
     branches: [main]
     paths:
       - "services/iroka-api/**"
+      - "web/**"
+      - "deploy/plesk/**"
       - "Cargo.toml"
       - ".github/workflows/iroka-w1-api.yml"
 
@@ -73,14 +75,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/iroka-w1/{api,web,migrations,deploy}
-          cp target/release/iroka-api dist/iroka-w1/api/iroka-api
+          cp services/iroka-api/target/release/iroka-api dist/iroka-w1/api/iroka-api
           cp -a web/. dist/iroka-w1/web/
           cp services/iroka-api/migrations/*.sql dist/iroka-w1/migrations/
           cp services/iroka-api/iroka-api.service.example dist/iroka-w1/deploy/
           cp services/iroka-api/README.md dist/iroka-w1/deploy/
           cp deploy/plesk/* dist/iroka-w1/deploy/
-          printf 'source_sha=%s\\n' "${GITHUB_SHA}" > dist/iroka-w1/BUILD-MANIFEST.txt
-          printf 'target=x86_64-unknown-linux-gnu\\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
+          printf 'source_sha=%s\n' "${GITHUB_SHA}" > dist/iroka-w1/BUILD-MANIFEST.txt
+          printf 'target=x86_64-unknown-linux-gnu\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
           rustc --version >> dist/iroka-w1/BUILD-MANIFEST.txt
           tar -czf "dist/iroka-w1-plesk-linux-x86_64-${GITHUB_SHA}.tar.gz" -C dist iroka-w1
           sha256sum "dist/iroka-w1-plesk-linux-x86_64-${GITHUB_SHA}.tar.gz" > "dist/iroka-w1-plesk-linux-x86_64-${GITHUB_SHA}.tar.gz.sha256"
