@@ -2,7 +2,7 @@ name: IROKA web foundation verification
 
 on:
   push:
-    branches: [feat/iroka-web-platform-foundation, feat/iroka-modular-frontend, main]
+    branches: [feat/iroka-modular-frontend, main]
     paths:
       - "web/**"
       - "deploy/plesk/**"
@@ -50,6 +50,9 @@ jobs:
 
   publish-plesk-site:
     if: github.event_name == 'push'
+    concurrency:
+      group: iroka-plesk-site-publish
+      cancel-in-progress: false
     needs: verify
     runs-on: ubuntu-24.04
     permissions:
