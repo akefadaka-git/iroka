@@ -91,97 +91,183 @@
   }
 
   async function workspace() {
-    document.title = "Workspace · IROKA";
-    const section = shell("PERSONAL WORKSPACE", "Your workspace", "Private conversations and work, scoped to your authenticated identity.");
+    document.title = "Chat · IROKA";
+    const section = shell("PERSONAL WORKSPACE", "Your conversations", "Private conversations are scoped to your authenticated identity. AI generation remains unavailable until a provider is separately configured.");
     let user;
     try { user = (await api("/v1/me")).user; }
     catch (error) { if (error.status === 401) return window.location.assign("/signin"); throw error; }
     if (user.must_change_password) return window.location.assign("/change-password");
 
     const top = el("div", undefined, "workspace-toolbar");
-    top.append(el("p", "Signed in as " + user.display_name + " · " + user.role));
+    const identity = el("p", "Signed in as " + user.display_name + " · " + user.role);
+    top.append(identity);
     const logout = el("button", "Sign out", "button button-quiet");
     logout.type = "button";
     logout.addEventListener("click", async () => {
-      try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } finally { window.location.assign("/signin"); }
+      logout.disabled = true;
+      try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); }
+      finally { window.location.assign("/signin"); }
     });
     top.append(logout);
     section.append(top);
 
     const layout = el("div", undefined, "workspace-layout");
     const sidebar = el("aside", undefined, "workspace-sidebar");
-    const newConversation = el("button", "+ New conversation", "button button-primary");
+    sidebar.setAttribute("aria-label", "Conversation history");
+    const newConversation = el("button", "+ New conversation", "button button-primary workspace-new");
     newConversation.type = "button";
+    const historyHeading = el("div", "RECENT CONVERSATIONS", "workspace-history-label");
     const conversationList = el("div", undefined, "conversation-list");
-    sidebar.append(newConversation, conversationList);
+    sidebar.append(newConversation, historyHeading, conversationList);
+
     const panel = el("section", undefined, "conversation-panel");
-    const title = el("h2", "Choose a conversation");
+    panel.setAttribute("aria-label", "Conversation");
+    const conversationHeader = el("div", undefined, "conversation-header");
+    const title = el("h2", "Start a conversation");
+    const conversationMeta = el("span", "PRIVATE · ACCOUNT-SCOPED", "conversation-meta");
+    conversationHeader.append(title, conversationMeta);
+    const providerState = el("div", undefined, "provider-state");
+    providerState.append(el("span", "●", "provider-state-dot"), el("span", "AI responses are not connected in this release. Your messages can still be saved."));
     const messages = el("div", undefined, "message-list");
+    messages.setAttribute("aria-live", "polite");
+    messages.setAttribute("aria-label", "Conversation messages");
+    const emptyState = el("div", undefined, "conversation-empty");
+    emptyState.append(el("span", "✳", "conversation-empty-mark"), el("h3", "A clear space to think."), el("p", "Start a conversation or select one from your history. Saved messages remain private to your account."));
     const form = el("form", undefined, "message-form");
     const input = el("textarea");
     input.name = "content";
     input.required = true;
     input.maxLength = 20000;
-    input.placeholder = "Write a message…";
-    const send = button("Send");
-    form.append(input, send);
-    panel.append(title, messages, form);
+    input.rows = 2;
+    input.setAttribute("aria-label", "Message IROKA");
+    input.placeholder = "Message IROKA…";
+    const composerFooter = el("div", undefined, "composer-footer");
+    const hint = el("span", "Enter to send · Shift + Enter for a new line", "composer-hint");
+    const send = el("button", "↑", "button button-primary composer-send");
+    send.type = "submit";
+    send.setAttribute("aria-label", "Send message");
+    send.title = "Send message";
+    composerFooter.append(hint, send);
+    form.append(input, composerFooter);
+    const feedback = el("div", undefined, "workspace-feedback");
+    panel.append(conversationHeader, providerState, messages, emptyState, feedback, form);
     layout.append(sidebar, panel);
     section.append(layout);
 
     let activeId = null;
+    let conversations = [];
+    const updateComposer = () => {
+      send.disabled = !activeId || !input.value.trim();
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 220) + "px";
+    };
+    const setFeedback = (message, bad = false) => {
+      feedback.replaceChildren();
+      if (message) notice(feedback, message, bad);
+    };
+    const markActiveConversation = () => {
+      conversationList.querySelectorAll("[data-conversation-id]").forEach((item) => {
+        const selected = item.dataset.conversationId === activeId;
+        item.classList.toggle("is-active", selected);
+        if (selected) item.setAttribute("aria-current", "true");
+        else item.removeAttribute("aria-current");
+      });
+    };
     const loadMessages = async (id, conversationTitle) => {
       activeId = id;
-      title.textContent = conversationTitle;
+      title.textContent = conversationTitle || "Conversation";
+      markActiveConversation();
       messages.replaceChildren();
+      emptyState.hidden = true;
+      setFeedback("");
       const data = await api("/v1/conversations/" + encodeURIComponent(id) + "/messages");
       data.items.forEach((message) => {
-        const item = el("article", undefined, "chat-message chat-" + message.role);
-        item.append(el("strong", message.role === "user" ? user.display_name : "IROKA"));
+        const role = message.role === "user" ? "user" : "assistant";
+        const item = el("article", undefined, "chat-message chat-" + role);
+        item.append(el("span", role === "user" ? user.display_name : "IROKA", "chat-message-author"));
         item.append(el("p", message.content));
         messages.append(item);
       });
+      if (!data.items.length) emptyState.hidden = false;
       messages.scrollTop = messages.scrollHeight;
+      updateComposer();
     };
     const loadConversations = async () => {
-      conversationList.replaceChildren();
       const data = await api("/v1/conversations");
-      data.items.forEach((conversation) => {
-        const item = el("button", conversation.title, "conversation-item");
+      conversations = data.items || [];
+      conversationList.replaceChildren();
+      conversations.forEach((conversation) => {
+        const item = el("button", conversation.title || "Untitled conversation", "conversation-item");
         item.type = "button";
-        item.addEventListener("click", () => loadMessages(conversation.id, conversation.title).catch(() => notice(panel, "Unable to load this conversation.", true)));
+        item.dataset.conversationId = conversation.id;
+        item.addEventListener("click", async () => {
+          try { await loadMessages(conversation.id, conversation.title); }
+          catch (error) { if (error.status === 401) window.location.assign("/signin"); else setFeedback("Unable to load this conversation. Please try again.", true); }
+        });
         conversationList.append(item);
       });
-      if (!activeId && data.items.length) await loadMessages(data.items[0].id, data.items[0].title);
+      if (!conversations.length) {
+        const emptyHistory = el("p", "Your saved conversations will appear here.", "conversation-history-empty");
+        conversationList.append(emptyHistory);
+        activeId = null;
+        title.textContent = "Start a conversation";
+        messages.replaceChildren();
+        emptyState.hidden = false;
+      } else if (!activeId || !conversations.some((item) => item.id === activeId)) {
+        await loadMessages(conversations[0].id, conversations[0].title);
+      } else {
+        markActiveConversation();
+      }
+      updateComposer();
     };
     newConversation.addEventListener("click", async () => {
+      newConversation.disabled = true;
+      setFeedback("");
       try {
         const data = await api("/v1/conversations", { method: "POST", body: JSON.stringify({ title: "New conversation" }) });
         activeId = data.id;
         await loadConversations();
         await loadMessages(data.id, data.title);
-      } catch { notice(panel, "Could not create a conversation.", true); }
+        input.focus();
+      } catch (error) {
+        setFeedback("Could not create a conversation. Please try again.", true);
+      } finally { newConversation.disabled = false; }
+    });
+    input.addEventListener("input", updateComposer);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        if (!send.disabled) form.requestSubmit();
+      }
     });
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (!activeId || !input.value.trim()) return;
+      const content = input.value.trim();
+      if (!activeId || !content) return;
+      const conversationId = activeId;
       send.disabled = true;
+      setFeedback("");
       try {
-        const data = await api("/v1/conversations/" + encodeURIComponent(activeId) + "/messages", {
-          method: "POST", body: JSON.stringify({ content: input.value })
+        const data = await api("/v1/conversations/" + encodeURIComponent(conversationId) + "/messages", {
+          method: "POST", body: JSON.stringify({ content })
         });
         input.value = "";
-        await loadMessages(activeId, title.textContent);
+        await loadMessages(conversationId, title.textContent);
         if (data.assistant_status === "provider_not_configured") {
-          notice(messages, "Your message is saved. AI response generation is not connected in this release.");
+          setFeedback("Your message is saved. IROKA did not generate a reply because no model provider is connected.");
         }
-      } catch { notice(panel, "Message could not be saved.", true); }
-      finally { send.disabled = false; }
+      } catch (error) {
+        if (error.status === 401) window.location.assign("/signin");
+        else setFeedback("Message could not be saved. Your draft has been retained; try again.", true);
+      } finally { updateComposer(); }
     });
+    updateComposer();
     try { await loadConversations(); }
-    catch (error) { if (error.status === 401) window.location.assign("/signin"); else notice(panel, "Workspace service is unavailable.", true); }
+    catch (error) {
+      if (error.status === 401) window.location.assign("/signin");
+      else setFeedback("Workspace service is unavailable. Please retry in a moment.", true);
+    }
   }
-
 
   async function dashboard() {
     document.title = "Dashboard · IROKA";
