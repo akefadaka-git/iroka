@@ -55,11 +55,13 @@ class MySqlApiIntegrationTests(unittest.TestCase):
         for _ in range(50):
             try:
                 urllib.request.urlopen(BASE + "/health/live", timeout=1).read()
+                urllib.request.urlopen("http://127.0.0.1:8877/health/live", timeout=1).read()
                 break
             except Exception:
                 time.sleep(0.1)
         else:
             cls.server.terminate()
+            cls.tls_server.terminate()
             raise AssertionError("PHP API test server did not start")
 
     @classmethod
