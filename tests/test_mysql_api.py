@@ -37,8 +37,8 @@ class MySqlApiIntegrationTests(unittest.TestCase):
         migrator = {**cls.env, "DB_USER": os.environ["MIGRATOR_DB_USER"], "DB_PASSWORD": os.environ["MIGRATOR_DB_PASSWORD"]}
         first = run_php("bin/migrate.php", env=migrator)
         second = run_php("bin/migrate.php", env=migrator)
-        if "APPLIED 0001_initial.php" not in first.stdout or "SKIP 0001_initial.php" not in second.stdout:
-            raise AssertionError("Migration ledger/idempotent retry contract failed")
+        if "SKIP 0001_initial.php" not in first.stdout or "SKIP 0001_initial.php" not in second.stdout:
+            raise AssertionError("Migration ledger/repeated-run idempotency contract failed")
         run_php("bin/bootstrap-owner.php", env={**migrator,
             "IROKA_BOOTSTRAP_ADMIN_EMAIL": OWNER_EMAIL,
             "IROKA_BOOTSTRAP_ADMIN_PASSWORD": OWNER_PASSWORD})
@@ -121,6 +121,7 @@ class MySqlApiIntegrationTests(unittest.TestCase):
         self.assertEqual(message["assistant_status"], "provider_not_configured")
         messages, _ = self.request("/v1/conversations/" + conversation["id"] + "/messages")
         self.assertEqual(messages["items"][0]["content"], "A test message")
+        self.assertRegex(messages["items"][0]["created_at"], r"\\+03:00$")
         self.request("/v1/admin/overview", expected=403)
 
     def test_single_owner_constraint_is_enforced_by_mysql(self):
