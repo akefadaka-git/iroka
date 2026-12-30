@@ -75,6 +75,10 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn("cp web/index.html web/.htaccess", workflow)
         self.assertIn("cp web/assets/app-shell.js", workflow)
         self.assertIn("Unexpected test or bytecode files", workflow)
+        self.assertIn("target=x86_64-unknown-linux-musl", workflow)
+        self.assertIn("target/x86_64-unknown-linux-musl/release/iroka-api", workflow)
+        self.assertIn("iroka-w1-plesk-linux-x86_64-musl-", workflow)
+        self.assertNotIn("iroka-w1-plesk-linux-x86_64-" + "$" + "{SOURCE_SHA}.tar.gz", workflow)
 
     def test_plesk_static_site_is_allowlisted_and_secret_free(self):
         manifest = (ROOT / "deploy" / "plesk" / "site-files.txt").read_text(encoding="utf-8").splitlines()
