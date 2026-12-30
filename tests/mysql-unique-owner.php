@@ -1,7 +1,6 @@
 <?php
 declare(strict_types=1);
 $pdo=new PDO('mysql:host='.getenv('DB_HOST').';port='.(getenv('DB_PORT')?:'3306').';dbname='.getenv('DB_NAME').';charset=utf8mb4',getenv('DB_USER'),getenv('DB_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
-$pdo->exec('SET @iroka_owner_bootstrap = 1');
 $id=sprintf('%s-%s-%s-%s-%s',bin2hex(random_bytes(4)),bin2hex(random_bytes(2)),bin2hex(random_bytes(2)),bin2hex(random_bytes(2)),bin2hex(random_bytes(6)));
 try {
  $q=$pdo->prepare("INSERT INTO users(id,email,display_name,password_hash,role,status) VALUES(?,?,?,'not-a-real-password-hash','owner','active')");
