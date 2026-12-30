@@ -100,7 +100,7 @@ class WebFoundationTests(unittest.TestCase):
 
     def test_runtime_database_grants_are_least_privilege(self):
         grants = (ROOT / "deploy" / "plesk" / "postgres-runtime-grants.sql").read_text(encoding="utf-8")
-        self.assertIn("\\\\set ON_ERROR_STOP on", grants)
+        self.assertIn("\\set ON_ERROR_STOP on", grants)
         self.assertIn("GRANT SELECT, INSERT, UPDATE ON TABLE users, sessions, conversations", grants)
         self.assertIn("GRANT SELECT, INSERT ON TABLE messages, audit_events, login_attempts", grants)
         self.assertIn("REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE audit_events, login_attempts", grants)
