@@ -90,10 +90,10 @@ jobs:
       - name: Upload Plesk handoff artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: iroka-w1-plesk-linux-x86_64-${{ github.sha }}
+          name: iroka-w1-plesk-linux-x86_64-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
-            dist/iroka-w1-plesk-linux-x86_64-${{ github.sha }}.tar.gz
-            dist/iroka-w1-plesk-linux-x86_64-${{ github.sha }}.tar.gz.sha256
+            dist/iroka-w1-plesk-linux-x86_64-${{ github.event.pull_request.head.sha || github.sha }}.tar.gz
+            dist/iroka-w1-plesk-linux-x86_64-${{ github.event.pull_request.head.sha || github.sha }}.tar.gz.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Patch whitespace
