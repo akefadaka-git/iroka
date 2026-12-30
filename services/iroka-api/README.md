@@ -1,0 +1,80 @@
+# IROKA API service (W1)
+
+A separately deployable Axum service for `https://iroka.maalearna.com.et`. It uses a dedicated IROKA PostgreSQL database and credentials; never reuse ARNA's database or credentials.
+
+## W1 API contract
+
+- Health: `GET /health/live`, `GET /health/ready`
+- Identity: `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/me`, `POST /v1/auth/change-password`
+- Workspace: `GET|POST /v1/conversations`, `GET|POST /v1/conversations/:id/messages`
+- Admin read: `GET /v1/admin/overview`, `GET /v1/admin/users`, `GET /v1/admin/audit`
+- Owner-only writes: `POST /v1/admin/users`, `PATCH /v1/admin/users/:id/role`, `PATCH /v1/admin/users/:id/status`, `POST /v1/admin/users/:id/sessions/revoke`
+
+Registration is closed. Bootstrap exactly one owner using the explicit one-time command. Admins may inspect the operational console; only the owner may provision accounts, change managed roles/statuses or revoke another user's sessions. The owner account itself cannot be modified through these endpoints. User roles are limited to `user`, `admin` and `auditor`; the owner role is not assignable through the console.
+
+Owner-created accounts receive a temporary password chosen at creation. The API marks those accounts `must_change_password=true`, and the login flow directs them to replace it before opening the workspace. Password changes revoke the user's other active sessions. Temporary passwords must be at least 14 characters. Deliver temporary credentials to users through a separate secure channel; do not place them in tickets, email logs or chat.
+
+Sessions use random opaque tokens; only SHA-256 token digests are stored. Cookies are HttpOnly, SameSite=Strict and Secure in production. Browser mutations require the configured exact Origin. Repeated failed sign-ins are throttled by a hashed email identifier; this does not replace edge/IP rate limiting and WAF protection.
+
+Conversation records are persisted and owner-scoped. No model provider is invoked in W1; user messages are stored and the API returns `assistant: null` until a separately authorized provider adapter is implemented.
+
+## Build and validation
+
+Requires Rust stable and PostgreSQL 14+. From this directory:
+
+```sh
+cargo build --release
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+The read-only GitHub Actions workflow verifies compilation, PostgreSQL-backed migration/isolation tests and Clippy. CI uses a disposable PostgreSQL service; it is not production database acceptance.
+
+## Database and migration controls
+
+Use a dedicated IROKA database and a dedicated least-privilege runtime identity. The runtime needs only the permissions required by the reviewed schema and API; do not grant superuser, database-owner, broad catalog or unrelated ARNA privileges.
+
+Set `IROKA_AUTO_MIGRATE=false` in production. The operator must inspect and apply the versioned SQL migrations as a separately authorized production change, with a tested backup and rollback/recovery plan. Migration 0002 adds first-login password state and uniqueness protections for normalized email and the single owner. Never run production migrations from a web request or application startup.
+
+For PostgreSQL TLS, configure the database connection with certificate and hostname verification using the database provider's trusted CA and a DNS name that matches the certificate. Do not use `sslmode=disable` or `require` as a substitute for peer and hostname verification. Keep the CA file and connection secret outside the web root, readable only by the service identity.
+
+## Runtime environment
+
+Required:
+- `DATABASE_URL` — dedicated IROKA database URL with verified TLS.
+- `PUBLIC_ORIGIN=https://iroka.maalearna.com.et`
+- `BIND_ADDR=127.0.0.1:8787`
+- `IROKA_ENV=production`
+- `IROKA_AUTO_MIGRATE=false`
+
+Optional:
+- `SESSION_TTL_HOURS=12` (clamped to 1–24)
+- `RUST_LOG=iroka_api=info,tower_http=info`
+
+The service environment file must be outside the document root and mode 0600. Never commit real credentials or bootstrap values.
+
+## One-time owner bootstrap
+
+Run only after the operator has separately reviewed and applied the schema migrations. Use a short-lived, root-owned environment file with mode 0600 containing `IROKA_BOOTSTRAP_ADMIN_EMAIL`, `IROKA_BOOTSTRAP_ADMIN_PASSWORD` and the dedicated `DATABASE_URL`. Execute the binary once with `--bootstrap-admin` under the restricted IROKA service identity, then securely remove the temporary file. The command refuses a second owner; the database also enforces a single-owner unique index. Do not place secrets in source control, the Plesk document root, logs or shell history. Do not create the owner in ARNA's database.
+
+## Plesk handoff — hostname fixed
+
+Target: `iroka.maalearna.com.et` on the existing ARNA Plesk host, as confirmed by the operator. This is a separate IROKA site and service; it must not replace or share ARNA's application root, database, credentials, sessions or secrets.
+
+1. Confirm DNS A/AAAA records resolve to the Plesk host and Let's Encrypt issuance succeeds for this exact hostname.
+2. Create the IROKA subdomain in Plesk with its own document root and HTTPS certificate. Keep the existing ARNA domains and vhosts unchanged.
+3. Publish the contents of the repository `web/` directory to the IROKA document root. Keep `services/`, environment files, PostgreSQL CA files, binaries and logs outside that root.
+4. Build the API for the server's Linux architecture with a supported Rust toolchain. Place the resulting `iroka-api` binary under `/opt/iroka/api/`, owned by root and executable by the dedicated `iroka` service user.
+5. Create a dedicated PostgreSQL database and runtime role for IROKA, with verified TLS and only the required grants. Do not reuse ARNA's database or user.
+6. Review and apply `migrations/*.sql` under the approved operator process. Keep application auto-migration disabled.
+7. Create `/etc/iroka/api.env` (root:iroka, mode 0640 or stricter) from the approved environment template. Keep the actual secret file outside all web roots.
+8. Install the systemd unit example as `iroka-api.service`, enable/start it, and verify `127.0.0.1:8787/health/live` and `/health/ready`.
+9. In the IROKA subdomain's Plesk Nginx Additional Directives, add the reverse-proxy rules in `deploy/plesk/nginx-iroka-api.conf`. Keep the API bound to loopback; do not open port 8787 to the Internet.
+10. Verify sign-in, password-change, workspace owner isolation, admin-vs-owner authorization, audit visibility, HTTPS cookie flags and service restart behavior before opening access.
+11. Create the first owner using the one-time bootstrap procedure. Remove bootstrap variables immediately afterward.
+
+## Rollback and acceptance
+
+Keep the previous static site contents and API binary available for rollback. Revert the IROKA subdomain document-root release and stop/disable only `iroka-api.service` if health checks fail; do not touch ARNA services. Database rollback must follow the separately reviewed backup/recovery procedure—do not blindly drop tables or reverse migrations.
+
+This handoff is deployment preparation, not production acceptance. Before public activation require independent review of DB role grants, TLS CA/hostname validation, backup and data residency, retention/disposition, monitoring, WAF/rate limits, recovery, audit integrity and account lifecycle controls. No production migration, credential provisioning, owner bootstrap or Plesk change has been performed by this repository change.
