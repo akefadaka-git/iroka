@@ -101,14 +101,6 @@
     const top = el("div", undefined, "workspace-toolbar");
     const identity = el("p", "Signed in as " + user.display_name + " · " + user.role);
     top.append(identity);
-    const logout = el("button", "Sign out", "button button-quiet");
-    logout.type = "button";
-    logout.addEventListener("click", async () => {
-      logout.disabled = true;
-      try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); }
-      finally { window.location.assign("/signin"); }
-    });
-    top.append(logout);
     section.append(top);
 
     const layout = el("div", undefined, "workspace-layout");
