@@ -40,6 +40,7 @@ jobs:
         image: mysql:8.0.32
         env:
           MYSQL_ROOT_PASSWORD: root
+          MYSQL_ROOT_HOST: '%'
           MYSQL_DATABASE: iroka_test
           MYSQL_USER: iroka_migrator
           MYSQL_PASSWORD: iroka_migrator
@@ -150,6 +151,12 @@ jobs:
           SITE_DIR: ${{ runner.temp }}/iroka-plesk-site
         run: |
           set -euo pipefail
+          source_ref="${GITHUB_REF#refs/heads/}"
+          latest_sha="$(git ls-remote origin "refs/heads/${source_ref}" | awk '{print $1}')"
+          if [[ "${latest_sha}" != "${GITHUB_SHA}" ]]; then
+            echo "Skipping superseded source SHA ${GITHUB_SHA}; branch now points to ${latest_sha}"
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if git fetch origin refs/heads/deploy/plesk-site:refs/remotes/origin/deploy/plesk-site 2>/dev/null; then
