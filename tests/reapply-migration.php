@@ -9,4 +9,6 @@ $tables=['users','sessions','conversations','messages','audit_events','login_att
 $q=$pdo->prepare("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('users','sessions','conversations','messages','audit_events','login_attempts')");
 $q->execute();
 if((int)$q->fetchColumn()!==count($tables)) { fwrite(STDERR,"Idempotent DDL did not preserve all expected tables.\n"); exit(2); }
-echo "PASS: MySQL schema migration can be safely re-applied after an interrupted ledger write.\n";
+$triggerCount=(int)$pdo->query("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME IN ('iroka_users_owner_insert_guard','iroka_users_owner_update_guard')")->fetchColumn();
+if($triggerCount!==2) { fwrite(STDERR,"Owner guard triggers are missing after retry.\n"); exit(3); }
+echo "PASS: MySQL schema and Owner guard triggers can be safely re-applied after an interrupted ledger write.\n";
