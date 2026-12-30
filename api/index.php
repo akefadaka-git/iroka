@@ -172,9 +172,16 @@ function route(): void {
         record_attempt($email, true);
         $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $ttl = max(1, min(24, (int)env_value('SESSION_TTL_HOURS', '12')));
-        $q = db()->prepare('INSERT INTO sessions(id,user_id,token_hash,created_at,expires_at) VALUES(?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)+INTERVAL ? HOUR)');
-        $q->execute([uuid(), $u['id'], token_digest($token), $ttl]);
-        audit($u['id'], 'identity.login', 'session', null);
+        $pdo=db(); $pdo->beginTransaction();
+        try {
+            $q = $pdo->prepare('INSERT INTO sessions(id,user_id,token_hash,created_at,expires_at) VALUES(?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)+INTERVAL ? HOUR)');
+            $q->execute([uuid(), $u['id'], token_digest($token), $ttl]);
+            audit_tx($pdo, $u['id'], 'identity.login', 'session', null);
+            $pdo->commit();
+        } catch(Throwable $e) {
+            if($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
         setcookie(COOKIE_NAME, $token, ['expires'=>time()+$ttl*3600,'path'=>'/','secure'=>env_value('IROKA_ENV','production')==='production','httponly'=>true,'samesite'=>'Strict']);
         json_response(['user'=>['id'=>$u['id'],'email'=>$u['email'],'display_name'=>$u['display_name'],'role'=>$u['role'],'must_change_password'=>(bool)$u['must_change_password']]]);
     }
@@ -210,8 +217,17 @@ function route(): void {
     if ($method === 'POST' && $path === '/v1/conversations') {
         require_origin(); $u=principal(false); $in=body(); $title=trim((string)($in['title']??'New conversation'));
         $title=mb_substr($title,0,120); if($title==='')fail(400,'conversation_title_required');
-        $id=uuid(); $q=db()->prepare('INSERT INTO conversations(id,owner_id,title,created_at,updated_at) VALUES(?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))'); $q->execute([$id,$u['id'],$title]);
-        audit($u['id'],'workspace.conversation.create','conversation',$id); json_response(['id'=>$id,'title'=>$title],201);
+        $id=uuid(); $pdo=db(); $pdo->beginTransaction();
+        try {
+            $q=$pdo->prepare('INSERT INTO conversations(id,owner_id,title,created_at,updated_at) VALUES(?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))');
+            $q->execute([$id,$u['id'],$title]);
+            audit_tx($pdo,$u['id'],'workspace.conversation.create','conversation',$id);
+            $pdo->commit();
+        } catch(Throwable $e) {
+            if($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+        json_response(['id'=>$id,'title'=>$title],201);
     }
     if (preg_match('#^/v1/conversations/([0-9a-fA-F-]{36})/messages$#',$path,$m)) {
         $cid=id_param($m[1]); $u=principal(false);
@@ -314,8 +330,10 @@ if (PHP_SAPI === 'cli' && in_array('--bootstrap-owner', $argv ?? [], true)) {
     $pdo=db(); $pdo->beginTransaction();
     try {
         $pdo->query("SELECT id FROM users WHERE role='owner' FOR UPDATE");
+        $ownerId=uuid();
         $q=$pdo->prepare("INSERT INTO users(id,email,display_name,password_hash,role,status,must_change_password,created_at,updated_at) VALUES(?,?,?,?,'owner','active',0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
-        $q->execute([uuid(),$email,explode('@',$email)[0],password_hash_iroka($password)]);
+        $q->execute([$ownerId,$email,explode('@',$email)[0],password_hash_iroka($password)]);
+        audit_tx($pdo,$ownerId,'identity.owner.bootstrap','user',$ownerId);
         $pdo->commit(); fwrite(STDOUT,"IROKA owner account created. Remove bootstrap variables immediately.\n"); exit(0);
     } catch(Throwable $e) { if($pdo->inTransaction())$pdo->rollBack(); fwrite(STDERR,"Owner bootstrap failed or an owner already exists. No credentials were printed.\n"); exit(1); }
 }
