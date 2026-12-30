@@ -554,6 +554,8 @@
       "The versioned API is under development. Developer credentials, public API keys, usage metering and external integrations are not available in W1. Do not send production credentials to this site."]
   };
 
+  applyUiPreferences();
+
   if (path === "/signin") signIn().catch(() => {});
   else if (path === "/change-password") changePassword().catch(() => {});
   else if (path === "/workspace") workspace().catch(() => {});
