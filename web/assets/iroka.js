@@ -4,7 +4,7 @@
 
   const main = document.querySelector("main");
   if (!main) return;
-  const path = window.location.pathname.replace(/\/$/, "") || "/";
+  const rawPath = window.location.pathname.replace(/\/$/, "") || "/";\n  const path = rawPath === "/chat" ? "/workspace" : rawPath;
   const el = (tag, text, className) => {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -181,6 +181,40 @@
     catch (error) { if (error.status === 401) window.location.assign("/signin"); else notice(panel, "Workspace service is unavailable.", true); }
   }
 
+
+  async function dashboard() {
+    document.title = "Dashboard · IROKA";
+    const section = shell("PERSONAL WORKSPACE", "Your IROKA dashboard", "A private starting point for conversations and governed personal work.");
+    let user;
+    try { user = (await api("/v1/me")).user; }
+    catch (error) { if (error.status === 401) return window.location.assign("/signin"); throw error; }
+    if (user.must_change_password) return window.location.assign("/change-password");
+
+    const welcome = el("div", undefined, "dashboard-welcome");
+    welcome.append(el("span", "SIGNED-IN IDENTITY", "eyebrow"));
+    welcome.append(el("h2", "Welcome, " + user.display_name));
+    welcome.append(el("p", user.email + " · " + user.role, "app-page-copy"));
+    section.append(welcome);
+
+    const cards = el("div", undefined, "dashboard-cards");
+    const chat = el("a", undefined, "dashboard-card");
+    chat.href = "/chat";
+    chat.append(el("span", "✳", "dashboard-card-icon"), el("h3", "Start a conversation"), el("p", "Open your private AI conversation workspace and continue your saved discussions."), el("span", "OPEN CHAT →", "dashboard-card-link"));
+    cards.append(chat);
+    const security = el("a", undefined, "dashboard-card");
+    security.href = "/security";
+    security.append(el("span", "◇", "dashboard-card-icon"), el("h3", "Trust & security"), el("p", "Review how identity, governance, authorization and assurance boundaries work."), el("span", "READ SECURITY MODEL →", "dashboard-card-link"));
+    cards.append(security);
+    if (user.role === "owner" || user.role === "admin") {
+      const adminCard = el("a", undefined, "dashboard-card");
+      adminCard.href = "/admin";
+      adminCard.append(el("span", "⚙", "dashboard-card-icon"), el("h3", "Administration"), el("p", "Open the permission-controlled administration console."), el("span", "OPEN CONTROL PLANE →", "dashboard-card-link"));
+      cards.append(adminCard);
+    }
+    section.append(cards);
+    section.append(el("p", "Account-scoped activity and usage metrics will appear here when their authoritative APIs are available. No sample metrics are displayed.", "app-muted"));
+  }
+
   async function admin() {
     document.title = "Administration · IROKA";
     const section = shell("CONTROL PLANE", "IROKA administration", "Live operational data. Mutating identity operations are restricted to the IROKA owner.");
@@ -333,7 +367,7 @@
 
   if (path === "/signin") signIn().catch(() => {});
   else if (path === "/change-password") changePassword().catch(() => {});
-  else if (path === "/workspace") workspace().catch(() => {});
+  else if (path === "/workspace") workspace().catch(() => {});\n  else if (path === "/dashboard") dashboard().catch(() => {});
   else if (path === "/admin") admin().catch(() => {});
   else if (path === "/status") statusPage().catch(() => {});
   else if (staticRoutes[path]) {
