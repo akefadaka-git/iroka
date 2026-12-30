@@ -60,7 +60,7 @@ jobs:
       - name: Install PHP 8.3 and required extensions
         run: |
           sudo apt-get update
-          sudo apt-get install -y php8.3-cli php8.3-mysql php8.3-mbstring zip unzip
+          sudo apt-get install -y --no-install-recommends php8.3-cli php8.3-mysql php8.3-mbstring zip unzip
           php -v
           php -m | grep -E '^(PDO|pdo_mysql|mbstring)$'
           php -r 'if (!in_array("argon2id", password_algos(), true)) { fwrite(STDERR, "Argon2id is unavailable\n"); exit(1); }'
