@@ -96,6 +96,7 @@
     brand.append(mark, brandText);
     header.append(brand);
     const topActions = node("div", undefined, "app-top-actions");
+    let accountToggle, accountIdentity, accountEmail;
     topActions.append(node("span", "Governed workspace", "app-top-status"));
     topActions.append(anchor("Public site ↗", "/", "app-public-link"));
     if (appRoutes.has(current)) {
