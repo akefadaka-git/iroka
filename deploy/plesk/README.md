@@ -61,7 +61,7 @@ If the host does not permit a persistent service or a supported reverse proxy, s
 Example operator commands (replace names with the actual dedicated IROKA values):
 
 ```sh
-psql -X -v ON_ERROR_STOP=1 "$IROKA_MIGRATOR_DATABASE_URL" -1 -f services/iroka-api/migrations/0001_initial.sql
+psql -X -1 -v ON_ERROR_STOP=1 "$IROKA_MIGRATOR_DATABASE_URL" -f services/iroka-api/migrations/0001_initial.sql
 psql -X -v ON_ERROR_STOP=1 "$IROKA_MIGRATOR_DATABASE_URL" -1 -f services/iroka-api/migrations/0002_owner_admin_controls.sql
 psql -X -v ON_ERROR_STOP=1 -v database_name=iroka -v runtime_role=iroka_runtime "$IROKA_MIGRATOR_DATABASE_URL" -f deploy/plesk/postgres-runtime-grants.sql
 ```
@@ -70,7 +70,7 @@ Do not copy real connection strings into shell history, tickets, GitHub, this ch
 
 ## Runtime environment and owner bootstrap
 
-Use `api.env.example` as a template only. Required values are `DATABASE_URL`, `PUBLIC_ORIGIN=https://iroka.maalearna.com.et`, `BIND_ADDR=127.0.0.1:8787`, `IROKA_ENV=production` and `IROKA_AUTO_MIGRATE=false`. The actual file must be outside the document root and readable only by the service identity (root-owned mode 0640 or stricter).
+Use `api.env.example` as a template only. Required values are `DATABASE_URL`, `PUBLIC_ORIGIN=https://iroka.maalearna.com.et`, `BIND_ADDR=127.0.0.1:8787`, `IROKA_ENV=production` and `IROKA_AUTO_MIGRATE=false`. The actual file must be outside the document root, root-owned and mode 0600. systemd reads the file before dropping privileges to the service identity.
 
 After the schema and service are verified, bootstrap exactly one owner with a short-lived protected environment file containing `IROKA_BOOTSTRAP_ADMIN_EMAIL` and `IROKA_BOOTSTRAP_ADMIN_PASSWORD` (14+ characters) plus the dedicated `DATABASE_URL`. Run the binary once with `--bootstrap-admin` under the restricted service identity. Remove the temporary file immediately; never put bootstrap values in Git, deployment logs, web root or chat. The API refuses a second owner and the database has a unique single-owner index.
 
