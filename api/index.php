@@ -267,7 +267,7 @@ function route(): void {
     }
     if ($method === 'GET' && $path === '/v1/admin/users') {
         $u=principal(false); require_admin($u);
-        $items=db()->query('SELECT u.id,u.email,u.display_name,CASE WHEN oi.user_id IS NULL THEN u.`role` ELSE 'owner' END AS `role`,u.status,u.must_change_password,u.created_at FROM users u LEFT JOIN owner_identity oi ON oi.user_id=u.id ORDER BY u.created_at DESC LIMIT 200')->fetchAll();
+        $items=db()->query("SELECT u.id,u.email,u.display_name,CASE WHEN oi.user_id IS NULL THEN u.`role` ELSE 'owner' END AS `role`,u.status,u.must_change_password,u.created_at FROM users u LEFT JOIN owner_identity oi ON oi.user_id=u.id ORDER BY u.created_at DESC LIMIT 200")->fetchAll();
         foreach($items as &$item) { $item['must_change_password']=(bool)$item['must_change_password']; $item['created_at']=iso_timestamp($item['created_at']); }
         unset($item);
         audit($u['id'],'admin.users.read','users',null); json_response(['items'=>$items]);
