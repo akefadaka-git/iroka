@@ -54,3 +54,14 @@
  .chat-message{max-width:96%}
  .message-form{position:static}
 }
+
+
+/* Conversation search and message metadata */
+.conversation-search{width:100%;min-width:0;margin:2px 0 7px;padding:10px 11px;border:1px solid #2a4059;border-radius:8px;background:#091421;color:#e3edf8;font-size:11px}
+.conversation-search::placeholder{color:#70849d}
+.conversation-search:focus{outline:2px solid #3e7a91;outline-offset:1px}
+.conversation-item[hidden],.conversation-history-empty[hidden]{display:none!important}
+.chat-message-time{display:block;margin-top:9px;color:#7188a4;font-size:9px;text-align:right}
+.composer-count{margin-left:auto;color:#7188a4;font-size:9px;font-variant-numeric:tabular-nums}
+.composer-footer{flex-wrap:wrap}
+@media(max-width:700px){.conversation-search{margin:5px 0}.composer-count{margin-left:auto}}
