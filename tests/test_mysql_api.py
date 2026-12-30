@@ -46,6 +46,12 @@ class MySqlApiIntegrationTests(unittest.TestCase):
             ["php", "-S", "127.0.0.1:8876", "-t", "web", "tests/php-router.php"],
             cwd=ROOT, env={**os.environ, **cls.env},
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        tls_env = {**os.environ, **cls.env, "IROKA_ENV": "production", "PUBLIC_ORIGIN": "http://127.0.0.1:8877"}
+        tls_env.pop("DB_SSL_CA", None)
+        cls.tls_server = subprocess.Popen(
+            ["php", "-S", "127.0.0.1:8877", "-t", "web", "tests/php-router.php"],
+            cwd=ROOT, env=tls_env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(50):
             try:
                 urllib.request.urlopen(BASE + "/health/live", timeout=1).read()
@@ -58,11 +64,12 @@ class MySqlApiIntegrationTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.terminate()
-        try:
-            cls.server.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            cls.server.kill()
+        for server in (cls.server, cls.tls_server):
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
 
     def setUp(self):
         self.jar = http.cookiejar.CookieJar()
@@ -87,6 +94,15 @@ class MySqlApiIntegrationTests(unittest.TestCase):
 
     def login(self, email, password):
         return self.request("/v1/auth/login", "POST", {"email": email, "password": password})
+
+    def test_production_database_connection_fails_closed_without_tls_ca(self):
+        req = urllib.request.Request("http://127.0.0.1:8877/health/ready")
+        try:
+            response = urllib.request.urlopen(req, timeout=5)
+        except urllib.error.HTTPError as error:
+            response = error
+        self.assertEqual(response.code, 503)
+        self.assertEqual(json.loads(response.read())["status"], "not_ready")
 
     def test_health_and_unauthenticated_contract(self):
         live, _ = self.request("/health/live")
@@ -123,6 +139,17 @@ class MySqlApiIntegrationTests(unittest.TestCase):
         self.assertEqual(messages["items"][0]["content"], "A test message")
         self.assertRegex(messages["items"][0]["created_at"], r"\+03:00$")
         self.request("/v1/admin/overview", expected=403)
+        self.request("/v1/auth/logout", "POST", {})
+        self.login(OWNER_EMAIL, OWNER_PASSWORD)
+        self.request("/v1/admin/users/" + created["id"] + "/role", "PATCH", {"role": "auditor"})
+        self.request("/v1/admin/users/" + created["id"] + "/status", "PATCH", {"status": "suspended"})
+        self.request("/v1/admin/users/" + created["id"] + "/sessions/revoke", "POST", {})
+        directory, _ = self.request("/v1/admin/users")
+        member = next(item for item in directory["items"] if item["id"] == created["id"])
+        self.assertEqual(member["role"], "auditor")
+        self.assertEqual(member["status"], "suspended")
+        audit, _ = self.request("/v1/admin/audit")
+        self.assertTrue(any(item["action"] == "admin.user.role.change" for item in audit["items"]))
 
     def test_single_owner_constraint_is_enforced_by_mysql(self):
         run_php("tests/mysql-constraints.php", env=self.env)
