@@ -31,7 +31,7 @@ The API is request/response PHP and needs no always-on process. API timestamps a
 ## MySQL isolation and migration
 
 Create a dedicated IROKA database and two database identities in Plesk:
-1. A temporary migration/operator identity with DDL rights, used only for reviewed migrations.
+1. A separate migration/operator identity with DDL and TRIGGER privileges, used only for reviewed migrations and Owner bootstrap. Keep this database account because it is the definer for the Owner guard triggers; remove temporary credential files after use, not the database account.
 2. An application runtime identity with the exact table/column grants in deploy/mysql-runtime-grants.sql.
 
 Never reuse ARNA's database, database user, password, backup, schema or application secrets. Use a separate IROKA database even though both applications share the Plesk host.
@@ -73,7 +73,7 @@ The private file is a simple KEY=value format. Do not use shell export prefixes.
 1. Create the IROKA subdomain iroka.maalearna.com.et with its own document root and PHP 8.3 handler. Do not change ARNA domains, document roots or PHP settings.
 2. Enable HTTPS and Apache rewrite/.htaccess processing for IROKA.
 3. Create a dedicated empty IROKA MySQL database. Confirm the server is MySQL 8.0.32 (other versions are not yet validated). Obtain the provider's TLS hostname and CA certificate.
-4. Create the separate migration and runtime database users in Plesk. Do not reuse ARNA credentials.
+4. Create separate migration and runtime database users in Plesk. The migration user needs DDL and TRIGGER privileges and must remain as the Owner guard trigger definer; the runtime user receives only the scoped grants. Do not reuse ARNA credentials.
 5. Connect the IROKA Plesk Git extension to the IROKA repository, branch deploy/plesk-site, and select the IROKA document root. Start with manual deployment. Back up the current IROKA document root before publishing.
 6. Pull/deploy the generated branch. It contains only the allowlisted frontend, PHP API front controller, protected migration/owner scripts, and schema migration. It does not contain secrets or SQL grants.
 7. In Plesk File Manager, create <subscription-root>/private/iroka.env outside httpdocs. Add the required settings and the runtime DB credentials. Keep the CA certificate outside the document root too.
