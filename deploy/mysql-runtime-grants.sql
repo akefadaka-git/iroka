@@ -5,7 +5,7 @@
 -- Runtime access is column-scoped where writes are needed.
 
 GRANT SELECT, INSERT ON `IROKA_DB`.`users` TO 'iroka_runtime'@'localhost';
-GRANT UPDATE (password_hash,must_change_password,updated_at,role,status) ON `IROKA_DB`.`users` TO 'iroka_runtime'@'localhost';
+GRANT UPDATE (password_hash,must_change_password,updated_at,`role`,status) ON `IROKA_DB`.`users` TO 'iroka_runtime'@'localhost';
 
 GRANT SELECT, INSERT ON `IROKA_DB`.`sessions` TO 'iroka_runtime'@'localhost';
 GRANT UPDATE (revoked_at) ON `IROKA_DB`.`sessions` TO 'iroka_runtime'@'localhost';
