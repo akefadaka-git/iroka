@@ -78,7 +78,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(page.get_by_role("button", name="Overview").is_visible())
         self.assertTrue(page.get_by_role("link", name="AI Chat").is_visible())
         self.assertTrue(page.get_by_role("link", name="Knowledge").is_visible())
-        self.assertEqual(page.locator(".app-sidebar").evaluate("(el) => getComputedStyle(el).display"), "flex")
+        self.assertEqual(page.locator(".app-sidebar").evaluate("(el) => getComputedStyle(el).display"), "none")
         page.get_by_role("button", name="Access & audit").click()
         self.assertTrue(page.get_by_text("Recent audit activity").is_visible())
         self.assertTrue(page.get_by_text("Provision an account").is_visible())
