@@ -89,7 +89,7 @@ jobs:
           file dist/iroka-w1/api/iroka-api | grep -Eqi "statically linked|static-pie linked"
           cp web/index.html web/.htaccess dist/iroka-w1/web/
           mkdir -p dist/iroka-w1/web/assets
-          cp web/assets/app-shell.js web/assets/app-shell.css web/assets/iroka.js web/assets/iroka.css dist/iroka-w1/web/assets/
+          cp web/assets/app-shell.js web/assets/app-shell.css web/assets/admin-console.js web/assets/iroka.js web/assets/iroka.css dist/iroka-w1/web/assets/
           cp services/iroka-api/migrations/*.sql dist/iroka-w1/migrations/
           cp services/iroka-api/iroka-api.service.example dist/iroka-w1/deploy/
           cp services/iroka-api/README.md dist/iroka-w1/deploy/
