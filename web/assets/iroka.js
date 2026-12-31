@@ -606,7 +606,7 @@
   else if (path === "/change-password") changePassword().catch(() => {});
   else if (path === "/workspace") workspace().catch(() => {});
   else if (path === "/dashboard") dashboard().catch(() => {});
-  else if (path === "/admin") admin().catch(() => {});
+  else if (path === "/admin" && !window.IROKAAdminConsole) admin().catch(() => {});
   else if (path === "/profile") profile().catch(() => {});
   else if (path === "/settings") settings().catch(() => {});
   else if (path === "/status") statusPage().catch(() => {});
