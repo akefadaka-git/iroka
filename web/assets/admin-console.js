@@ -416,6 +416,7 @@
     usersBlock.append(list);
     accessPanel.append(usersBlock);
     const auditBlock = el("div", undefined, "admin-subsection");
+    auditBlock.id = "admin-audit";
     auditBlock.append(el("h3", "Recent audit activity"));
     auditBlock.append(renderAuditTable(auditData));
     accessPanel.append(auditBlock);
@@ -435,10 +436,10 @@
         api("/v1/admin/overview"),
         api("/v1/admin/audit")
       ]);
-      if (overviewResult.status === "fulfilled") overviewData = overviewResult.value;
-      if (auditResult.status === "fulfilled") auditData = Array.isArray(auditResult.value.items) ? auditResult.value.items : [];
+      overviewData = overviewResult.status === "fulfilled" ? overviewResult.value : null;
+      auditData = auditResult.status === "fulfilled" && Array.isArray(auditResult.value.items) ? auditResult.value.items : [];
       lastRefresh = new Date();
-      freshnessText.textContent = "Last verified W1 refresh: " + lastRefresh.toLocaleTimeString() + (overviewResult.status === "fulfilled" ? "" : " · Overview unavailable");
+      freshnessText.textContent = (overviewResult.status === "fulfilled" ? "W1 data refreshed: " : "Refresh attempted: ") + lastRefresh.toLocaleTimeString() + (overviewResult.status === "fulfilled" ? "" : " · Overview unavailable");
       renderOverview();
       renderOperations();
       renderUsers();
