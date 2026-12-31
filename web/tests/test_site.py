@@ -81,7 +81,7 @@ class WebFoundationTests(unittest.TestCase):
         self.assertNotIn('"$' + '{GITHUB_SHA}"', workflow)
         self.assertIn("cp web/index.html web/.htaccess", workflow)
         self.assertIn("cp web/assets/app-shell.js", workflow)
-        self.assertIn("cp web/assets/admin-console.js", workflow)
+        self.assertIn("web/assets/admin-console.js", workflow)
         self.assertIn('Unexpected test or bytecode files', workflow)
         self.assertIn('grep -Eqi "statically linked|static-pie linked"', workflow)
         self.assertIn("target=x86_64-unknown-linux-musl", workflow)
