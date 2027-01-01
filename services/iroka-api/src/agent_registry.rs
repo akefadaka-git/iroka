@@ -870,7 +870,6 @@ async fn list_audit(
     Ok(Json(serde_json::json!({"items": events})))
 }
 
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DelegationGrantClaims {
     iss: String,
@@ -949,11 +948,11 @@ fn valid_scope_list(scopes: &[String]) -> bool {
             && scope.len() <= 128
             && scope != "*"
             && !scope.contains('*')
-            && scope
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase()
+            && scope.bytes().all(|byte| {
+                byte.is_ascii_lowercase()
                     || byte.is_ascii_digit()
-                    || matches!(byte, b'.' | b':' | b'_' | b'-'))
+                    || matches!(byte, b'.' | b':' | b'_' | b'-')
+            })
             && unique.insert(scope)
     })
 }
@@ -1019,11 +1018,23 @@ fn verify_delegation_grant(
         || claims.purpose.trim().is_empty()
         || claims.purpose.len() > 256
         || (claims.mode == "USER_DELEGATED"
-            && claims.actor_id.as_ref().map(|value| value.trim().is_empty()).unwrap_or(true))
+            && claims
+                .actor_id
+                .as_ref()
+                .map(|value| value.trim().is_empty())
+                .unwrap_or(true))
         || (claims.mode == "AGENT_SERVICE" && claims.actor_id.is_some())
         || (claims.status == "ACTIVE"
-            && (claims.approval_reference.as_ref().map(|v| v.trim().is_empty()).unwrap_or(true)
-                || claims.approved_by.as_ref().map(|v| v.trim().is_empty()).unwrap_or(true)
+            && (claims
+                .approval_reference
+                .as_ref()
+                .map(|v| v.trim().is_empty())
+                .unwrap_or(true)
+                || claims
+                    .approved_by
+                    .as_ref()
+                    .map(|v| v.trim().is_empty())
+                    .unwrap_or(true)
                 || !valid_scope_list(&claims.scopes)))
     {
         return Err(StatusCode::UNAUTHORIZED);
@@ -1046,14 +1057,14 @@ fn sign_access_token(
     signing_key: &SigningKey,
 ) -> Result<String, RegistryError> {
     let header = serde_json::json!({"alg":"EdDSA","typ":"JWT","kid":kid});
-    let encoded_header = URL_SAFE_NO_PAD.encode(
-        serde_json::to_vec(&header)
-            .map_err(|_| RegistryError(StatusCode::INTERNAL_SERVER_ERROR, "token_encoding_failed"))?,
-    );
-    let encoded_claims = URL_SAFE_NO_PAD.encode(
-        serde_json::to_vec(claims)
-            .map_err(|_| RegistryError(StatusCode::INTERNAL_SERVER_ERROR, "token_encoding_failed"))?,
-    );
+    let encoded_header =
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).map_err(|_| {
+            RegistryError(StatusCode::INTERNAL_SERVER_ERROR, "token_encoding_failed")
+        })?);
+    let encoded_claims =
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).map_err(|_| {
+            RegistryError(StatusCode::INTERNAL_SERVER_ERROR, "token_encoding_failed")
+        })?);
     let signing_input = format!("{encoded_header}.{encoded_claims}");
     let signature = signing_key.sign(signing_input.as_bytes());
     Ok(format!(
@@ -1065,15 +1076,23 @@ fn sign_access_token(
 fn scopes_are_subset(requested: &[String], granted: &[String]) -> bool {
     valid_scope_list(requested)
         && valid_scope_list(granted)
-        && requested.iter().all(|scope| granted.iter().any(|grant| grant == scope))
+        && requested
+            .iter()
+            .all(|scope| granted.iter().any(|grant| grant == scope))
 }
 
 fn read_delegation_authority_key() -> RegistryResult<([u8; 32], String)> {
     let key = env::var("ARNA_DELEGATION_PUBLIC_KEY").map_err(|_| {
-        RegistryError(StatusCode::SERVICE_UNAVAILABLE, "arna_delegation_trust_not_configured")
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "arna_delegation_trust_not_configured",
+        )
     })?;
     let kid = env::var("ARNA_DELEGATION_KID").map_err(|_| {
-        RegistryError(StatusCode::SERVICE_UNAVAILABLE, "arna_delegation_trust_not_configured")
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "arna_delegation_trust_not_configured",
+        )
     })?;
     if kid.trim().is_empty() || kid.len() > 128 {
         return Err(RegistryError(
@@ -1104,12 +1123,23 @@ async fn sync_delegation_snapshot(
 ) -> RegistryResult<()> {
     let valid_from = grant_time(claims.valid_from)?;
     let valid_until = grant_time(claims.valid_until)?;
-    let scopes_json = serde_json::to_string(&claims.scopes)
-        .map_err(|_| RegistryError(StatusCode::INTERNAL_SERVER_ERROR, "delegation_encoding_failed"))?;
-    let payload_json = serde_json::to_string(claims)
-        .map_err(|_| RegistryError(StatusCode::INTERNAL_SERVER_ERROR, "delegation_encoding_failed"))?;
+    let scopes_json = serde_json::to_string(&claims.scopes).map_err(|_| {
+        RegistryError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "delegation_encoding_failed",
+        )
+    })?;
+    let payload_json = serde_json::to_string(claims).map_err(|_| {
+        RegistryError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "delegation_encoding_failed",
+        )
+    })?;
     let mut tx = db.begin().await.map_err(|_| {
-        RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable")
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
     })?;
 
     let replay: i64 = sqlx::query_scalar(
@@ -1118,7 +1148,12 @@ async fn sync_delegation_snapshot(
     .bind(&claims.jti)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
+    .map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
+    })?;
     if replay != 0 {
         return Err(RegistryError(
             StatusCode::CONFLICT,
@@ -1144,8 +1179,10 @@ async fn sync_delegation_snapshot(
         let current_scope_version: u64 = row.get("scope_set_version");
         let current_policy_version: u64 = row.get("policy_version");
         let current_scopes_json: String = row.get("scopes_json");
-        let current_scopes: Vec<String> = serde_json::from_str(&current_scopes_json)
-            .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "delegation_record_invalid"))?;
+        let current_scopes: Vec<String> =
+            serde_json::from_str(&current_scopes_json).map_err(|_| {
+                RegistryError(StatusCode::SERVICE_UNAVAILABLE, "delegation_record_invalid")
+            })?;
         let current_purpose: String = row.get("purpose");
         let current_approval_reference: Option<String> = row.get("approval_reference");
         let current_approved_by: Option<String> = row.get("approved_by");
@@ -1168,7 +1205,8 @@ async fn sync_delegation_snapshot(
             || claims.delegation_version < current_version
             || same_version_changed
             || claims.scope_set_version < current_scope_version
-            || (current_scopes != claims.scopes && claims.scope_set_version <= current_scope_version)
+            || (current_scopes != claims.scopes
+                && claims.scope_set_version <= current_scope_version)
             || (matches!(current_status.as_str(), "REVOKED" | "EXPIRED")
                 && claims.status != current_status)
         {
@@ -1261,10 +1299,18 @@ async fn sync_delegation_snapshot(
         }),
     )
     .await
-    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_audit_unavailable"))?;
-    tx.commit()
-        .await
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
+    .map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_audit_unavailable",
+        )
+    })?;
+    tx.commit().await.map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
+    })?;
     Ok(())
 }
 
@@ -1315,10 +1361,16 @@ async fn mint_access_token(
         ));
     }
     let kid = env::var("IROKA_AGENT_SIGNING_KID").map_err(|_| {
-        RegistryError(StatusCode::SERVICE_UNAVAILABLE, "agent_signing_key_not_configured")
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "agent_signing_key_not_configured",
+        )
     })?;
     let private_hex = env::var("IROKA_AGENT_SIGNING_PRIVATE_KEY").map_err(|_| {
-        RegistryError(StatusCode::SERVICE_UNAVAILABLE, "agent_signing_key_not_configured")
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "agent_signing_key_not_configured",
+        )
     })?;
     let private_bytes = decode_hex_32(&private_hex).ok_or(RegistryError(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -1330,7 +1382,10 @@ async fn mint_access_token(
     let now = Utc::now().timestamp();
 
     let mut tx = db.begin().await.map_err(|_| {
-        RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable")
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
     })?;
     let agent_status: String = sqlx::query_scalar(
         "SELECT CAST(status AS CHAR) AS status FROM agent_registry_agents WHERE agent_id=? FOR UPDATE",
@@ -1341,10 +1396,7 @@ async fn mint_access_token(
     .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?
     .ok_or(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"))?;
     if agent_status != "ACTIVE" {
-        return Err(RegistryError(
-            StatusCode::FORBIDDEN,
-            "agent_not_active",
-        ));
+        return Err(RegistryError(StatusCode::FORBIDDEN, "agent_not_active"));
     }
 
     let delegation = sqlx::query(
@@ -1361,7 +1413,11 @@ async fn mint_access_token(
     let valid_from: DateTime<Utc> = delegation.get("valid_from");
     let expires_at: DateTime<Utc> = delegation.get("expires_at");
     let revoked_at: Option<DateTime<Utc>> = delegation.get("revoked_at");
-    if status != "ACTIVE" || revoked_at.is_some() || valid_from.timestamp() > now || expires_at.timestamp() <= now {
+    if status != "ACTIVE"
+        || revoked_at.is_some()
+        || valid_from.timestamp() > now
+        || expires_at.timestamp() <= now
+    {
         return Err(RegistryError(
             StatusCode::FORBIDDEN,
             "delegation_not_active",
@@ -1399,10 +1455,7 @@ async fn mint_access_token(
 
     let exp = std::cmp::min(now + MAX_ACCESS_TOKEN_SECONDS, expires_at.timestamp());
     if exp <= now {
-        return Err(RegistryError(
-            StatusCode::FORBIDDEN,
-            "delegation_expired",
-        ));
+        return Err(RegistryError(StatusCode::FORBIDDEN, "delegation_expired"));
     }
     let jti = Uuid::new_v4().to_string();
     let claims = AgentAccessClaims {
@@ -1451,10 +1504,18 @@ async fn mint_access_token(
         }),
     )
     .await
-    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_audit_unavailable"))?;
-    tx.commit()
-        .await
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
+    .map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_audit_unavailable",
+        )
+    })?;
+    tx.commit().await.map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
+    })?;
 
     Ok(serde_json::json!({
         "access_token": token,
@@ -1632,7 +1693,10 @@ mod tests {
         let encoded_claims = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap());
         let signing_input = format!("{encoded_header}.{encoded_claims}");
         let signature = signing_key.sign(signing_input.as_bytes());
-        format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()))
+        format!(
+            "{signing_input}.{}",
+            URL_SAFE_NO_PAD.encode(signature.to_bytes())
+        )
     }
 
     #[test]
@@ -1645,7 +1709,8 @@ mod tests {
             &key.verifying_key().to_bytes(),
             "arna-delegation-v1",
             1_000
-        ).is_ok());
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1660,7 +1725,8 @@ mod tests {
             &key.verifying_key().to_bytes(),
             "arna-delegation-v1",
             1_000
-        ).is_ok());
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1669,14 +1735,26 @@ mod tests {
         let claims = delegation_grant_claims(1_000);
         let token = signed_delegation_grant(&key, &claims, "unexpected-kid");
         assert_eq!(
-            verify_delegation_grant(&token, &key.verifying_key().to_bytes(), "arna-delegation-v1", 1_000).unwrap_err(),
+            verify_delegation_grant(
+                &token,
+                &key.verifying_key().to_bytes(),
+                "arna-delegation-v1",
+                1_000
+            )
+            .unwrap_err(),
             StatusCode::UNAUTHORIZED
         );
         let mut wrong_agent = delegation_grant_claims(1_000);
         wrong_agent.agent_id = "another.agent".into();
         let token = signed_delegation_grant(&key, &wrong_agent, "arna-delegation-v1");
         assert_eq!(
-            verify_delegation_grant(&token, &key.verifying_key().to_bytes(), "arna-delegation-v1", 1_000).unwrap_err(),
+            verify_delegation_grant(
+                &token,
+                &key.verifying_key().to_bytes(),
+                "arna-delegation-v1",
+                1_000
+            )
+            .unwrap_err(),
             StatusCode::UNAUTHORIZED
         );
     }
@@ -1697,14 +1775,26 @@ mod tests {
         claims.actor_id = None;
         let token = signed_delegation_grant(&key, &claims, "arna-delegation-v1");
         assert_eq!(
-            verify_delegation_grant(&token, &key.verifying_key().to_bytes(), "arna-delegation-v1", 1_000).unwrap_err(),
+            verify_delegation_grant(
+                &token,
+                &key.verifying_key().to_bytes(),
+                "arna-delegation-v1",
+                1_000
+            )
+            .unwrap_err(),
             StatusCode::UNAUTHORIZED
         );
         claims.mode = "AGENT_SERVICE".into();
         claims.actor_id = Some("human-impersonation".into());
         let token = signed_delegation_grant(&key, &claims, "arna-delegation-v1");
         assert_eq!(
-            verify_delegation_grant(&token, &key.verifying_key().to_bytes(), "arna-delegation-v1", 1_000).unwrap_err(),
+            verify_delegation_grant(
+                &token,
+                &key.verifying_key().to_bytes(),
+                "arna-delegation-v1",
+                1_000
+            )
+            .unwrap_err(),
             StatusCode::UNAUTHORIZED
         );
     }
