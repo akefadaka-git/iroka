@@ -1,4 +1,5 @@
 mod agent_registry;
+mod generative;
 
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
@@ -339,7 +340,7 @@ async fn database_ready(db: &MySqlPool) -> bool {
     let table_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM information_schema.tables
          WHERE table_schema = DATABASE()
-           AND table_name IN ('users','sessions','conversations','messages','audit_events','login_attempts','agent_registry_agents','agent_registry_keys','agent_registry_client_assertions','agent_registry_audit_events','agent_registry_outbox','agent_registry_delegations','agent_registry_delegation_events','agent_registry_issued_tokens')",
+           AND table_name IN ('users','sessions','conversations','messages','audit_events','login_attempts','agent_registry_agents','agent_registry_keys','agent_registry_client_assertions','agent_registry_audit_events','agent_registry_outbox','agent_registry_delegations','agent_registry_delegation_events','agent_registry_issued_tokens','generative_requests')",
     )
     .fetch_one(db)
     .await
@@ -1202,6 +1203,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .parse()?;
 
     let registry_routes = agent_registry::router(db.clone());
+    let generative_routes = generative::router(db.clone());
     let state = AppState {
         db,
         public_origin,
@@ -1251,7 +1253,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
-        .merge(registry_routes);
+        .merge(registry_routes)
+        .merge(generative_routes);
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(address = %bind, "IROKA API listening");

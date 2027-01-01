@@ -7,6 +7,7 @@ A separately deployable Axum service for `https://iroka.maalearna.com.et`. It us
 - Health: `GET /health/live`, `GET /health/ready`
 - Identity: `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/me`, `POST /v1/auth/change-password`
 - Workspace: `GET|POST /v1/conversations`, `GET|POST /v1/conversations/:id/messages`
+- Generative: `GET /v1/generative/status`, `POST /v1/generative/chat/stream` (SSE), `POST /v1/generative/requests/:id/cancel`
 - Admin read: `GET /v1/admin/overview`, `GET /v1/admin/users`, `GET /v1/admin/audit`
 - Owner-only writes: `POST /v1/admin/users`, `PATCH /v1/admin/users/:id/role`, `PATCH /v1/admin/users/:id/status`, `POST /v1/admin/users/:id/sessions/revoke`
 
@@ -141,3 +142,12 @@ Key rotation remains operator-controlled: stage a next key, use the protected ro
 ### Database
 
 Apply \`0003_agent_registry.sql\` and \`0004_agent_delegations_and_tokens.sql\` through the operator-controlled migration process after a backup and schema review. Do not enable \`IROKA_AUTO_MIGRATE\` in production. The delegation mirror and issued-token ledger are IROKA runtime records; ARNA remains authoritative for business delegation, scopes, approvals, and revocation.
+
+
+## P1 — provider-neutral generative gateway
+
+Configure only in the protected API environment: `MODEL_GATEWAY_BASE_URL` (HTTPS gateway base ending in `/v1`), `MODEL_GATEWAY_API_KEY`, and `MODEL_GATEWAY_MODEL`. The browser never receives the provider credential. Missing or invalid settings leave generation disabled and return `provider_not_configured`.
+
+The streaming route requires an authenticated IROKA session and same-origin mutation, verifies conversation ownership, persists the user turn and request, streams deltas using SSE, saves partial/final assistant output, and records estimated token usage. `MODEL_GATEWAY_DAILY_TOKEN_LIMIT` defaults to 40,000 (bounded 1,000–1,000,000); requests are capped at 100 per user per UTC day, output at 2,048 tokens, and upstream calls time out after 120 seconds. Cancellation is authenticated and persisted; its live signal is process-local, so horizontal scaling requires shared cancellation coordination.
+
+This is an OpenAI-compatible protocol adapter, not an OpenAI account integration. Migration `0005_generative_runtime.sql` is operator-applied; production auto-migration remains disabled. Model output is untrusted and cannot grant permissions or execute tools.

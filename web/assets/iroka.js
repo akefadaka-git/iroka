@@ -118,64 +118,53 @@
     const messages = el("div", undefined, "message-list");
     const form = el("form", undefined, "message-form");
     const input = el("textarea");
-    input.name = "content";
-    input.required = true;
-    input.maxLength = 20000;
-    input.placeholder = "Write a message…";
-    const send = button("Send");
-    form.append(input, send);
-    panel.append(title, messages, form);
-    layout.append(sidebar, panel);
-    section.append(layout);
-
-    let activeId = null;
+    input.name = "content"; input.required = true; input.maxLength = 20000; input.placeholder = "Write a message…";
+    const send = button("Send"), stop = el("button", "Stop generating", "button button-quiet");
+    stop.type = "button"; stop.disabled = true;
+    const gatewayState = el("p", "Checking model gateway…", "app-notice generative-status");
+    form.append(input, send, stop); panel.append(title, gatewayState, messages, form);
+    layout.append(sidebar, panel); section.append(layout);
+    let activeId = null, activeRequestId = null, gatewayEnabled = false;
+    try { const g = await api("/v1/generative/status"); gatewayEnabled = g.enabled === true;
+      gatewayState.textContent = gatewayEnabled ? "Model gateway ready · " + (g.model || "configured model") : "AI generation unavailable: server-side model gateway is not configured.";
+      if (!gatewayEnabled) gatewayState.classList.add("app-notice-error");
+    } catch { gatewayState.textContent = "Model gateway status is unavailable."; gatewayState.classList.add("app-notice-error"); }
     const loadMessages = async (id, conversationTitle) => {
-      activeId = id;
-      title.textContent = conversationTitle;
-      messages.replaceChildren();
+      activeId = id; title.textContent = conversationTitle; messages.replaceChildren();
       const data = await api("/v1/conversations/" + encodeURIComponent(id) + "/messages");
-      data.items.forEach((message) => {
-        const item = el("article", undefined, "chat-message chat-" + message.role);
-        item.append(el("strong", message.role === "user" ? user.display_name : "IROKA"));
-        item.append(el("p", message.content));
-        messages.append(item);
-      });
-      messages.scrollTop = messages.scrollHeight;
+      data.items.forEach((message) => { const item=el("article",undefined,"chat-message chat-"+message.role);
+        item.append(el("strong",message.role==="user"?user.display_name:"IROKA"),el("p",message.content));messages.append(item); });
+      messages.scrollTop=messages.scrollHeight;
     };
     const loadConversations = async () => {
-      conversationList.replaceChildren();
-      const data = await api("/v1/conversations");
-      data.items.forEach((conversation) => {
-        const item = el("button", conversation.title, "conversation-item");
-        item.type = "button";
-        item.addEventListener("click", () => loadMessages(conversation.id, conversation.title).catch(() => notice(panel, "Unable to load this conversation.", true)));
-        conversationList.append(item);
-      });
-      if (!activeId && data.items.length) await loadMessages(data.items[0].id, data.items[0].title);
+      conversationList.replaceChildren();const data=await api("/v1/conversations");
+      data.items.forEach((c)=>{const item=el("button",c.title,"conversation-item");item.type="button";
+        item.addEventListener("click",()=>loadMessages(c.id,c.title).catch(()=>notice(panel,"Unable to load this conversation.",true)));conversationList.append(item);});
+      if(!activeId&&data.items.length)await loadMessages(data.items[0].id,data.items[0].title);
     };
-    newConversation.addEventListener("click", async () => {
-      try {
-        const data = await api("/v1/conversations", { method: "POST", body: JSON.stringify({ title: "New conversation" }) });
-        activeId = data.id;
-        await loadConversations();
-        await loadMessages(data.id, data.title);
-      } catch { notice(panel, "Could not create a conversation.", true); }
-    });
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      if (!activeId || !input.value.trim()) return;
-      send.disabled = true;
-      try {
-        const data = await api("/v1/conversations/" + encodeURIComponent(activeId) + "/messages", {
-          method: "POST", body: JSON.stringify({ content: input.value })
-        });
-        input.value = "";
-        await loadMessages(activeId, title.textContent);
-        if (data.assistant_status === "provider_not_configured") {
-          notice(messages, "Your message is saved. AI response generation is not connected in this release.");
+    newConversation.addEventListener("click",async()=>{try{const d=await api("/v1/conversations",{method:"POST",body:JSON.stringify({title:"New conversation"})});activeId=d.id;await loadConversations();await loadMessages(d.id,d.title);}catch{notice(panel,"Could not create a conversation.",true);}});
+    stop.addEventListener("click",async()=>{if(!activeRequestId)return;stop.disabled=true;try{await api("/v1/generative/requests/"+encodeURIComponent(activeRequestId)+"/cancel",{method:"POST",body:"{}"});}catch{notice(panel,"Cancellation could not be confirmed.",true);}});
+    form.addEventListener("submit",async(event)=>{event.preventDefault();const prompt=input.value.trim();if(!activeId||!prompt||!gatewayEnabled)return;
+      send.disabled=true;input.disabled=true;stop.disabled=false;activeRequestId=null;
+      const assistant=el("article",undefined,"chat-message chat-assistant");assistant.append(el("strong","IROKA"));const output=el("p","");assistant.append(output);messages.append(assistant);
+      try{
+        const response=await fetch("/v1/generative/chat/stream",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({conversation_id:activeId,content:prompt})});
+        if(!response.ok){const f=await response.json().catch(()=>({}));throw new Error(f.error||"generation_failed");}
+        if(!response.body)throw new Error("stream_unavailable");const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",eventName="",completed=false;
+        while(true){const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});let n;
+          while((n=buffer.indexOf("\n"))>=0){const line=buffer.slice(0,n).replace(/\r$/,"");buffer=buffer.slice(n+1);
+            if(!line){eventName="";continue;}if(line.startsWith("event:")){eventName=line.slice(6).trim();continue;}if(!line.startsWith("data:"))continue;const data=line.slice(5).trim();
+            if(eventName==="started"){try{activeRequestId=JSON.parse(data).request_id;}catch{}}
+            else if(eventName==="delta"){output.textContent+=data;messages.scrollTop=messages.scrollHeight;}
+            else if(eventName==="error"){notice(panel,"Model stream interrupted; partial output was saved.",true);}
+            else if(eventName==="done"){completed=true;}
+          }
         }
-      } catch { notice(panel, "Message could not be saved.", true); }
-      finally { send.disabled = false; }
+        if(!completed)notice(panel,"Stream ended before completion; reloading saved conversation.",true);
+        input.value="";await loadMessages(activeId,title.textContent);
+      }catch(error){notice(panel,error.message==="daily_usage_limit_reached"?"Daily AI usage limit reached.":error.message==="provider_not_configured"?"AI provider is not configured.":"Generation failed. Your prompt is preserved; retry when ready.",true);
+        try{await loadMessages(activeId,title.textContent);}catch{}
+      }finally{activeRequestId=null;send.disabled=false;input.disabled=false;stop.disabled=true;input.focus();}
     });
     try { await loadConversations(); }
     catch (error) { if (error.status === 401) window.location.assign("/signin"); else notice(panel, "Workspace service is unavailable.", true); }
