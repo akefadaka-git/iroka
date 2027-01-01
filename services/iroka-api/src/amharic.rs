@@ -97,7 +97,7 @@ pub fn clean(text: &str) -> String {
         }
         output.push(ch);
         pending_space = false;
-        pending_newline = false;
+        after_punctuation = false;
     }
     output.trim_end().to_owned()
 }
