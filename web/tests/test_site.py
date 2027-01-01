@@ -29,6 +29,7 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn("assets/iroka.css", parser.assets)
         self.assertIn("assets/iroka.js", parser.assets)
         self.assertIn("assets/app-shell.js", parser.assets)
+        self.assertIn("assets/admin-console.js", parser.assets)
         self.assertIn("assets/app-shell.css", parser.assets)
         self.assertNotIn(r"\n", (WEB / "index.html").read_text(encoding="utf-8"))
         for asset in parser.assets:
@@ -41,6 +42,12 @@ class WebFoundationTests(unittest.TestCase):
         self.assertIn('api("/v1/auth/login"', js)
         self.assertIn('api("/v1/me")', js)
         self.assertIn('api("/v1/admin/overview")', js)
+        admin = (WEB / "assets/admin-console.js").read_text(encoding="utf-8")
+        self.assertIn('api("/v1/admin/overview")', admin)
+        self.assertIn('api("/v1/admin/users")', admin)
+        self.assertIn("No arbitrary shell", admin)
+        self.assertIn("NO SYNTHETIC SCORES", admin)
+        self.assertIn("Agent Factory", admin) if "Agent Factory" in admin else self.assertIn("AGENT FACTORY", admin)
         self.assertIn('api("/v1/conversations")', js)
         self.assertIn("administrator permission", js.lower())
         shell = (WEB / "assets/app-shell.js").read_text(encoding="utf-8")
@@ -74,6 +81,7 @@ class WebFoundationTests(unittest.TestCase):
         self.assertNotIn('"$' + '{GITHUB_SHA}"', workflow)
         self.assertIn("cp web/index.html web/.htaccess", workflow)
         self.assertIn("cp web/assets/app-shell.js", workflow)
+        self.assertIn("web/assets/admin-console.js", workflow)
         self.assertIn('Unexpected test or bytecode files', workflow)
         self.assertIn('grep -Eqi "statically linked|static-pie linked"', workflow)
         self.assertIn("target=x86_64-unknown-linux-musl", workflow)
@@ -88,7 +96,7 @@ class WebFoundationTests(unittest.TestCase):
         manifest = (ROOT / "deploy" / "plesk" / "site-files.txt").read_text(encoding="utf-8").splitlines()
         allowed = {line.strip() for line in manifest if line.strip() and not line.lstrip().startswith("#")}
         self.assertEqual(allowed, {
-            "index.html", ".htaccess", "assets/app-shell.css", "assets/app-shell.js",
+            "index.html", ".htaccess", "assets/app-shell.css", "assets/app-shell.js", "assets/admin-console.js",
             "assets/iroka.css", "assets/iroka.js",
         })
         with tempfile.TemporaryDirectory() as temp:

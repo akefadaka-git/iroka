@@ -210,6 +210,7 @@
     footer.append(node("span", "Human authority · Governed capability · Evidence", "app-footer-note"));
     shell.append(footer);
     document.body.classList.add("iroka-app-mode");
+    if (current === "/admin") document.body.classList.add("iroka-admin-mode");
     const skipLink = document.querySelector(".skip-link");
     if (skipLink && skipLink.nextSibling) document.body.insertBefore(shell, skipLink.nextSibling);
     else document.body.append(shell);

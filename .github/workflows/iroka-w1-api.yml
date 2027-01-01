@@ -11,7 +11,7 @@ on:
       - "Cargo.toml"
       - ".github/workflows/iroka-w1-api.yml"
   pull_request:
-    branches: [main]
+    branches: [main, feat/iroka-modular-frontend]
     paths:
       - "services/iroka-api/**"
       - "web/**"
@@ -54,6 +54,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Rust formatting
+        working-directory: services/iroka-api
+        run: cargo fmt -- --check
       - name: Compile
         working-directory: services/iroka-api
         run: cargo check
@@ -66,7 +69,9 @@ jobs:
         working-directory: services/iroka-api
         run: cargo clippy --all-targets -- -D warnings
       - name: Frontend JavaScript syntax
-        run: node --check web/assets/iroka.js
+        run: |
+          node --check web/assets/iroka.js
+          node --check web/assets/admin-console.js
       - name: Frontend site tests
         run: python3 -m unittest discover -s web/tests -v
       - name: Install static Linux build target
@@ -89,7 +94,7 @@ jobs:
           file dist/iroka-w1/api/iroka-api | grep -Eqi "statically linked|static-pie linked"
           cp web/index.html web/.htaccess dist/iroka-w1/web/
           mkdir -p dist/iroka-w1/web/assets
-          cp web/assets/app-shell.js web/assets/app-shell.css web/assets/iroka.js web/assets/iroka.css dist/iroka-w1/web/assets/
+          cp web/assets/app-shell.js web/assets/app-shell.css web/assets/admin-console.js web/assets/iroka.js web/assets/iroka.css dist/iroka-w1/web/assets/
           cp services/iroka-api/migrations/*.sql dist/iroka-w1/migrations/
           cp services/iroka-api/iroka-api.service.example dist/iroka-w1/deploy/
           cp services/iroka-api/README.md dist/iroka-w1/deploy/

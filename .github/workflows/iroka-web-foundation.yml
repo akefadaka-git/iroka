@@ -2,7 +2,7 @@ name: IROKA web foundation verification
 
 on:
   push:
-    branches: [feat/iroka-modular-frontend, main]
+    branches: [feat/iroka-modular-frontend, feat/iroka-mobile-command-centre, main]
     paths:
       - "web/**"
       - "deploy/plesk/**"
@@ -10,7 +10,7 @@ on:
       - ".github/workflows/iroka-web-foundation.yml"
       - ".github/workflows/iroka-w1-api.yml"
   pull_request:
-    branches: [main]
+    branches: [main, feat/iroka-modular-frontend]
     paths:
       - "web/**"
       - "deploy/plesk/**"
@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: iroka-web-foundation-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ github.event_name }}
+  group: iroka-web-foundation-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -40,6 +40,7 @@ jobs:
         run: |
           node --check web/assets/app-shell.js
           node --check web/assets/iroka.js
+          node --check web/assets/admin-console.js
       - name: Install browser test runtime
         if: github.event_name == 'pull_request'
         run: |
@@ -52,7 +53,7 @@ jobs:
         run: git diff --check
 
   publish-plesk-site:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_name != 'feat/iroka-mobile-command-centre'
     concurrency:
       group: iroka-plesk-site-publish
       cancel-in-progress: false

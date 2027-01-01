@@ -4,5 +4,6 @@ index.html
 .htaccess
 assets/app-shell.css
 assets/app-shell.js
+assets/admin-console.js
 assets/iroka.css
 assets/iroka.js
