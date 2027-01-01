@@ -1,0 +1,40 @@
+name: Temporary IROKA Rustfmt helper
+
+on:
+  push:
+    branches: [feat/a3.8.1-arna-agent-registry]
+    paths:
+      - "services/iroka-api/src/agent_registry.rs"
+      - ".github/workflows/temporary-iroka-rustfmt.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: temporary-iroka-rustfmt
+  cancel-in-progress: false
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: true
+      - name: Install Rust formatter
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          components: rustfmt
+      - name: Apply rustfmt
+        run: cargo fmt --manifest-path services/iroka-api/Cargo.toml
+      - name: Commit formatting-only changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add services/iroka-api/src
+          if ! git diff --cached --quiet; then
+            git commit -m "style(iroka): apply rustfmt"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
