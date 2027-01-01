@@ -32,19 +32,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services:
-      postgres:
-        image: postgres:16
+      mysql:
+        image: mysql:8.0.32
         env:
-          POSTGRES_USER: iroka_test
-          POSTGRES_PASSWORD: iroka_test
-          POSTGRES_DB: iroka_test
+          MYSQL_ROOT_PASSWORD: iroka_root_test
+          MYSQL_USER: iroka_test
+          MYSQL_PASSWORD: iroka_test
+          MYSQL_DATABASE: iroka_test
         ports:
-          - 5432:5432
+          - 3306:3306
         options: >-
-          --health-cmd "pg_isready -U iroka_test -d iroka_test"
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -piroka_root_test"
           --health-interval 5s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 20
     steps:
       - name: Checkout exact triggering revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -65,7 +66,7 @@ jobs:
       - name: Unit tests
         working-directory: services/iroka-api
         env:
-          DATABASE_URL: postgres://iroka_test:iroka_test@localhost:5432/iroka_test
+          DATABASE_URL: mysql://iroka_test:iroka_test@127.0.0.1:3306/iroka_test?ssl-mode=DISABLED
         run: cargo test
       - name: Clippy
         working-directory: services/iroka-api

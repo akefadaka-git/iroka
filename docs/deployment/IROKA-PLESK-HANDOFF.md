@@ -15,7 +15,7 @@ This W1 service is an application identity/workspace API, **not** the full IROKA
 - Create a separate Plesk subscription/subdomain application context for `iroka.maalearna.com.et`; do not replace or reuse ARNA's document root.
 - Use an IROKA-only Linux service account and file ownership.
 - Keep IROKA environment files outside the document root and outside Git.
-- Use an IROKA-only PostgreSQL database and separate dispatch/control identities where the accepted G0 deployment profile requires them.
+- Use a dedicated IROKA-only MySQL 8.0.32 database and runtime identity for the W1 API. Other IROKA subsystems retain their separately accepted database profiles; do not mix their schemas or credentials.
 - Do not reuse ARNA database users, schema, secrets, session storage, uploads, logs or backup paths.
 - Bind the Rust API only to loopback (for example `127.0.0.1:8787`) behind the Plesk-managed HTTPS reverse proxy.
 - Never expose the API listener directly to the public network.
@@ -34,9 +34,10 @@ This W1 service is an application identity/workspace API, **not** the full IROKA
 
 ## API service prerequisites (partially met)
 
-The repository now contains the W1 API service, loopback systemd unit example, health endpoints, environment template and Nginx reverse-proxy directives. Before enabling the API reverse proxy, the exact release must still satisfy:
+The repository now contains the W1 API service, loopback systemd unit example, health endpoints, MySQL 8.0.32 environment template and Nginx reverse-proxy directives. Before enabling the API reverse proxy, the exact release must still satisfy:
 
-- A runnable production binary built from the exact reviewed `main`-based release SHA, with recorded toolchain, target and archive checksum.
+- A runnable production binary built from the exact reviewed release SHA, with recorded toolchain, target and archive checksum.
+- A dedicated MySQL 8.0.32 database with verified TLS (`VERIFY_IDENTITY`), CA trust, schema migrations and least-privilege grants.
 - A reviewed production composition root connecting verified G01 identity, Kernel governance, G0 emergency stop, durable audit and the accepted G11 reader/anchor strategy.
 - A versioned API contract with auth, session, profile, conversation, consent, admin and audit modules.
 - Local-only provider policy unless trusted consent and provider selection are separately accepted.
@@ -56,7 +57,7 @@ The repository now contains the W1 API service, loopback systemd unit example, h
 - [ ] HTTPS, redirects, headers and rewrite rules verified.
 - [ ] Exact-SHA API binary and W1 runtime independently accepted.
 - [ ] API bound to loopback and reverse proxy verified.
-- [ ] IROKA-only database and least-privilege roles independently provisioned.
+- [ ] IROKA-only MySQL 8.0.32 database and least-privilege runtime role independently provisioned.
 - [ ] Data/backup residency, key custody, recovery/rotation and legal retention accepted.
 - [ ] Health checks, logs, backups and restore drill verified.
 - [ ] Exact release SHA and checksums recorded before activation.
