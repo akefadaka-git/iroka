@@ -71,8 +71,7 @@ jobs:
         working-directory: services/iroka-api
         run: cargo clippy --all-targets -- -D warnings
       - name: Frontend JavaScript syntax
-        run: |
-          node --check web/assets/iroka.js
+        run: node --check web/assets/iroka.js
       - name: Frontend site tests
         run: python3 -m unittest discover -s web/tests -v
       - name: Install static Linux build target
@@ -93,7 +92,7 @@ jobs:
           cp services/iroka-api/target/x86_64-unknown-linux-musl/release/iroka-api dist/iroka-w1/api/iroka-api
           file dist/iroka-w1/api/iroka-api | tee dist/iroka-w1/API-BINARY-INFO.txt
           file dist/iroka-w1/api/iroka-api | grep -Eqi "statically linked|static-pie linked"
-          cp -a web/. dist/iroka-w1/web/
+          tar -C web --exclude='./tests' --exclude='./tests/**' --exclude='*/__pycache__' --exclude='*.pyc' -cf - . | tar -C dist/iroka-w1/web -xf -
           cp services/iroka-api/migrations/*.sql dist/iroka-w1/migrations/
           cp services/iroka-api/iroka-api.service.example dist/iroka-w1/deploy/
           cp services/iroka-api/README.md dist/iroka-w1/deploy/
@@ -106,7 +105,7 @@ jobs:
           printf 'secrets_included=false\n' >> dist/iroka-w1/BUILD-MANIFEST.txt
           rustc --version >> dist/iroka-w1/BUILD-MANIFEST.txt
           tar -czf "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" -C dist iroka-w1
-          if tar -tzf "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" | grep -E '(__pycache__|/tests/|\.pyc$)'; then
+          if tar -tzf "dist/iroka-w1-plesk-linux-x86_64-musl-${SOURCE_SHA}.tar.gz" | grep -E '(^|/)(tests|__pycache__)/|\.pyc$'; then
             echo "Unexpected test or bytecode files in release archive" >&2
             exit 1
           fi
