@@ -1,6 +1,6 @@
 # IROKA API service (W1)
 
-A separately deployable Axum service for `https://iroka.maalearna.com.et`. It uses a dedicated IROKA PostgreSQL database and credentials; never reuse ARNA's database or credentials.
+A separately deployable Axum service for `https://iroka.maalearna.com.et`. It uses a dedicated IROKA MySQL 8.0.32 database and credentials; never reuse ARNA's database or credentials.
 
 ## W1 API contract
 
@@ -14,13 +14,13 @@ Registration is closed. Bootstrap exactly one owner using the explicit one-time 
 
 Owner-created accounts receive a temporary password chosen at creation. The API marks those accounts `must_change_password=true`, and the login flow directs them to replace it before opening the workspace. Password changes revoke the user's other active sessions. Temporary passwords must be at least 14 characters. Deliver temporary credentials to users through a separate secure channel; do not place them in tickets, email logs or chat.
 
-Sessions use random opaque tokens; only SHA-256 token digests are stored. Cookies are HttpOnly, SameSite=Strict and Secure in production. Browser mutations require the configured exact Origin. Repeated failed sign-ins are throttled by a hashed email identifier; this does not replace edge/IP rate limiting and WAF protection.
+Sessions use random opaque tokens; only SHA-256 token digests are stored. Cookies are HttpOnly, SameSite=Strict and Secure in production. Browser mutations require the configured exact Origin. API responses carry `Cache-Control: no-store` and security headers. Repeated failed sign-ins are throttled by a hashed email identifier; this does not replace edge/IP rate limiting and WAF protection.
 
 Conversation records are persisted and owner-scoped. No model provider is invoked in W1; user messages are stored and the API returns `assistant: null` until a separately authorized provider adapter is implemented.
 
 ## Build and validation
 
-Requires Rust stable and PostgreSQL 14+. From this directory:
+Requires Rust stable and MySQL 8.0.32. From this directory:
 
 ```sh
 cargo build --release
@@ -28,7 +28,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-The read-only GitHub Actions workflow verifies compilation, PostgreSQL-backed migration/isolation tests and Clippy. CI uses a disposable PostgreSQL service; it is not production database acceptance.
+The GitHub Actions workflow verifies formatting, compilation, MySQL 8.0.32-backed migration/isolation tests, Clippy, frontend checks and a static Linux release build. CI uses a disposable MySQL 8.0.32 service; it is not production database acceptance. The release artifact must be tied to an exact reviewed source SHA.
 
 ## Database and migration controls
 
@@ -36,22 +36,27 @@ Use a dedicated IROKA database and a dedicated least-privilege runtime identity.
 
 Set `IROKA_AUTO_MIGRATE=false` in production. The operator must inspect and apply the versioned SQL migrations as a separately authorized production change, with a tested backup and rollback/recovery plan. Migration 0002 adds first-login password state and uniqueness protections for normalized email and the single owner. Never run production migrations from a web request or application startup.
 
-For PostgreSQL TLS, configure the database connection with certificate and hostname verification using the database provider's trusted CA and a DNS name that matches the certificate. Do not use `sslmode=disable` or `require` as a substitute for peer and hostname verification. Keep the CA file and connection secret outside the web root, readable only by the service identity.
+For production MySQL TLS, set `MYSQL_SSL_CA` to the provider's trusted CA certificate. The service forces SQLx `VerifyIdentity` mode, validating both the certificate chain and the database hostname. Do not disable TLS or use encryption without hostname verification. Keep the CA file and connection secret outside the web root, readable only by the service identity.
 
 ## Runtime environment
 
 Required:
-- `DATABASE_URL` — dedicated IROKA database URL with verified TLS.
+- `DATABASE_URL` — dedicated IROKA MySQL URL (`mysql://...:3306/...`). Production connections require verified TLS.
 - `PUBLIC_ORIGIN=https://iroka.maalearna.com.et`
 - `BIND_ADDR=127.0.0.1:8787`
 - `IROKA_ENV=production`
 - `IROKA_AUTO_MIGRATE=false`
 
+Required in production:
+- `MYSQL_SSL_CA=/etc/iroka/mysql-ca.pem` — trusted CA used for certificate and hostname verification.
+
 Optional:
 - `SESSION_TTL_HOURS=12` (clamped to 1–24)
 - `RUST_LOG=iroka_api=info,tower_http=info`
 
-The service environment file must be outside the document root and mode 0600. Never commit real credentials or bootstrap values.
+The service environment file must be outside the document root, owned by root with the `iroka` group, and mode 0640 or stricter. Never commit real credentials or bootstrap values.
+
+`/health/live` reports process liveness independently of database availability. `/health/ready` requires a live MySQL connection and all six W1 schema tables (`users`, `sessions`, `conversations`, `messages`, `audit_events`, `login_attempts`). The API uses a lazy MySQL pool and bounded five-second pool acquisition timeout so a database outage does not prevent the HTTP process from starting. Production `PUBLIC_ORIGIN` is pinned to `https://iroka.maalearna.com.et`.
 
 ## One-time owner bootstrap
 
@@ -63,9 +68,9 @@ Target: `iroka.maalearna.com.et` on the existing ARNA Plesk host, as confirmed b
 
 1. Confirm DNS A/AAAA records resolve to the Plesk host and Let's Encrypt issuance succeeds for this exact hostname.
 2. Create the IROKA subdomain in Plesk with its own document root and HTTPS certificate. Keep the existing ARNA domains and vhosts unchanged.
-3. Publish the contents of the repository `web/` directory to the IROKA document root. Keep `services/`, environment files, PostgreSQL CA files, binaries and logs outside that root.
+3. Publish the contents of the repository `web/` directory to the IROKA document root. Keep `services/`, environment files, MySQL CA files, binaries and logs outside that root.
 4. Build the API for the server's Linux architecture with a supported Rust toolchain. Place the resulting `iroka-api` binary under `/opt/iroka/api/`, owned by root and executable by the dedicated `iroka` service user.
-5. Create a dedicated PostgreSQL database and runtime role for IROKA, with verified TLS and only the required grants. Do not reuse ARNA's database or user.
+5. Create a dedicated MySQL 8.0.32 database and runtime role for IROKA, with verified TLS and only the required grants. Do not reuse ARNA's database or user.
 6. Review and apply `migrations/*.sql` under the approved operator process. Keep application auto-migration disabled.
 7. Create `/etc/iroka/api.env` (root:iroka, mode 0640 or stricter) from the approved environment template. Keep the actual secret file outside all web roots.
 8. Install the systemd unit example as `iroka-api.service`, enable/start it, and verify `127.0.0.1:8787/health/live` and `/health/ready`.
@@ -78,3 +83,6 @@ Target: `iroka.maalearna.com.et` on the existing ARNA Plesk host, as confirmed b
 Keep the previous static site contents and API binary available for rollback. Revert the IROKA subdomain document-root release and stop/disable only `iroka-api.service` if health checks fail; do not touch ARNA services. Database rollback must follow the separately reviewed backup/recovery procedure—do not blindly drop tables or reverse migrations.
 
 This handoff is deployment preparation, not production acceptance. Before public activation require independent review of DB role grants, TLS CA/hostname validation, backup and data residency, retention/disposition, monitoring, WAF/rate limits, recovery, audit integrity and account lifecycle controls. No production migration, credential provisioning, owner bootstrap or Plesk change has been performed by this repository change.
+
+
+**Database compatibility boundary:** this W1 schema baseline targets MySQL 8.0.32. It is not an in-place conversion of an existing PostgreSQL database. Do not point this release at a PostgreSQL instance or reuse PostgreSQL migration history; any existing data migration requires a separately designed, backed-up and validated conversion.
