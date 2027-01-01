@@ -218,15 +218,24 @@ async fn stream(
     .await
     .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "usage_store_unavailable"))?;
     if count >= 100 {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "daily_usage_limit_reached"));
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "daily_usage_limit_reached",
+        ));
     }
     if active >= 2 {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "concurrent_request_limit_reached"));
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "concurrent_request_limit_reached",
+        ));
     }
     let estimated = tokens(p) + 512;
     let reserved = estimated + MAX_OUTPUT as i64;
     if used.saturating_add(reserved) > s.daily_limit {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "daily_usage_limit_reached"));
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "daily_usage_limit_reached",
+        ));
     }
     sqlx::query(
         "INSERT INTO messages (id,conversation_id,sender_id,role,content) VALUES (?,?,?,'user',?)",
@@ -477,29 +486,45 @@ async fn convert_amharic(
     .fetch_one(&mut *tx)
     .await
     .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_usage_unavailable"))?;
-    let estimated_input = if ai_operation { tokens(source) + 256 } else { 0 };
+    let estimated_input = if ai_operation {
+        tokens(source) + 256
+    } else {
+        0
+    };
     let reserved_input = if ai_operation {
         estimated_input + MAX_CONVERSION_OUTPUT
     } else {
         0
     };
     if daily_count >= 100 {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "daily_usage_limit_reached"));
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "daily_usage_limit_reached",
+        ));
     }
     if active >= 2 {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "concurrent_request_limit_reached"));
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "concurrent_request_limit_reached",
+        ));
     }
     if ai_operation && daily_tokens.saturating_add(reserved_input) > s.daily_limit {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "daily_usage_limit_reached"));
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "daily_usage_limit_reached",
+        ));
     }
     sqlx::query("INSERT INTO amharic_conversion_requests (id,user_id,operation,status,input_chars,input_tokens,output_tokens) VALUES (?,?,?,'running',?,?,0)")
         .bind(request_id).bind(u.id).bind(operation).bind(chars as i64).bind(reserved_input)
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_audit_unavailable"))?;
-    tx.commit()
-        .await
-        .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_usage_commit_failed"))?;
+    tx.commit().await.map_err(|_| {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "conversion_usage_commit_failed",
+        )
+    })?;
 
     let result: Result<String, ApiError> = match operation {
         "normalize" => Ok(amharic::normalize(source)),
