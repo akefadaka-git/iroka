@@ -48,6 +48,7 @@ struct AmharicInput {
     romanization_scheme: Option<String>,
 }
 
+#[derive(Deserialize)]
 struct StreamInput {
     conversation_id: Uuid,
     content: String,
