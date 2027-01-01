@@ -126,9 +126,9 @@ fn romanize_char(ch: char) -> Option<String> {
         return Some(value.into());
     }
     for (base, consonant) in SERIES {
-        let order = cp.checked_sub(*base)?;
+        let Some(order) = cp.checked_sub(*base) else { continue; };
         if order <= 6 {
-            let vowel = ["a", "u", "i", "aa", "ee", "", "o"][order as usize];
+            let vowel = ["a", "u", "i", "a", "e", "", "o"][order as usize];
             return Some(format!("{consonant}{vowel}"));
         }
         if order == 7 {
@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn analyzes_ethiopic_and_latin_script_counts() {
         let stats = analyze("ሰላም hello");
-        assert_eq!(stats["ethiopic_characters"], 4);
+        assert_eq!(stats["ethiopic_characters"], 3);
         assert_eq!(stats["latin_ascii_letters"], 5);
         assert_eq!(stats["words"], 2);
     }
