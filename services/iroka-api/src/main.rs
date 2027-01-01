@@ -339,12 +339,12 @@ async fn database_ready(db: &MySqlPool) -> bool {
     let table_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM information_schema.tables
          WHERE table_schema = DATABASE()
-           AND table_name IN ('users','sessions','conversations','messages','audit_events','login_attempts','agent_registry_agents','agent_registry_keys','agent_registry_client_assertions','agent_registry_audit_events','agent_registry_outbox')",
+           AND table_name IN ('users','sessions','conversations','messages','audit_events','login_attempts','agent_registry_agents','agent_registry_keys','agent_registry_client_assertions','agent_registry_audit_events','agent_registry_outbox','agent_registry_delegations','agent_registry_delegation_events','agent_registry_issued_tokens')",
     )
     .fetch_one(db)
     .await
     .unwrap_or(0);
-    table_count == 11
+    table_count == 14
 }
 
 async fn ready(State(state): State<AppState>) -> impl IntoResponse {

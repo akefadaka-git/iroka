@@ -1068,7 +1068,7 @@ fn scopes_are_subset(requested: &[String], granted: &[String]) -> bool {
         && requested.iter().all(|scope| granted.iter().any(|grant| grant == scope))
 }
 
-async fn read_delegation_authority_key() -> RegistryResult<([u8; 32], String)> {
+fn read_delegation_authority_key() -> RegistryResult<([u8; 32], String)> {
     let key = env::var("ARNA_DELEGATION_PUBLIC_KEY").map_err(|_| {
         RegistryError(StatusCode::SERVICE_UNAVAILABLE, "arna_delegation_trust_not_configured")
     })?;
@@ -1169,6 +1169,8 @@ async fn sync_delegation_snapshot(
             || same_version_changed
             || claims.scope_set_version < current_scope_version
             || (current_scopes != claims.scopes && claims.scope_set_version <= current_scope_version)
+            || (matches!(current_status.as_str(), "REVOKED" | "EXPIRED")
+                && claims.status != current_status)
         {
             return Err(RegistryError(
                 StatusCode::CONFLICT,
@@ -1276,7 +1278,7 @@ async fn sync_delegation(
     if agent_id != AGENT_ID {
         return Err(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"));
     }
-    let (public_key, kid) = read_delegation_authority_key().await?;
+    let (public_key, kid) = read_delegation_authority_key()?;
     let claims = verify_delegation_grant(
         &input.delegation_grant,
         &public_key,
@@ -1474,7 +1476,7 @@ async fn issue_access_token(
     if agent_id != AGENT_ID {
         return Err(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"));
     }
-    let (public_key, kid) = read_delegation_authority_key().await?;
+    let (public_key, kid) = read_delegation_authority_key()?;
     let grant = verify_delegation_grant(
         &input.delegation_grant,
         &public_key,
@@ -1634,7 +1636,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_arena_signed_active_user_delegation_grant() {
+    fn accepts_arna_signed_active_user_delegation_grant() {
         let key = SigningKey::from_bytes(&[11_u8; 32]);
         let claims = delegation_grant_claims(1_000);
         let token = signed_delegation_grant(&key, &claims, "arna-delegation-v1");
