@@ -71,8 +71,12 @@ fn digest(v: &str) -> Vec<u8> {
 fn safe_url(v: &str) -> bool {
     reqwest::Url::parse(v)
         .map(|u| {
-            matches!(u.scheme(), "https" | "http")
-                && u.host_str().is_some()
+            let host = u.host_str().unwrap_or_default();
+            let secure_transport = u.scheme() == "https"
+                || (u.scheme() == "http"
+                    && matches!(host, "localhost" | "127.0.0.1" | "::1"));
+            secure_transport
+                && !host.is_empty()
                 && u.username().is_empty()
                 && u.password().is_none()
                 && u.query().is_none()
@@ -537,6 +541,9 @@ mod tests {
     #[test]
     fn gateway_url_must_be_safe() {
         assert!(safe_url("https://gateway.example/v1"));
+        assert!(safe_url("http://localhost:8080/v1"));
+        assert!(safe_url("http://127.0.0.1:8080/v1"));
+        assert!(!safe_url("http://gateway.example/v1"));
         assert!(!safe_url("file:///etc/passwd"));
         assert!(!safe_url("***gateway.example/v1"));
         assert!(!safe_url("https://gateway.example/v1?secret=x"));
