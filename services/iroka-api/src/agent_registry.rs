@@ -1819,7 +1819,8 @@ mod tests {
             &key.verifying_key().to_bytes(),
             "arna-delegation-v1",
             1_000
-        ).is_ok());
+        )
+        .is_ok());
     }
 
     #[tokio::test]
