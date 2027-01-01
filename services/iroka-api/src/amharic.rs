@@ -63,7 +63,7 @@ fn is_punctuation(ch: char) -> bool {
 pub fn clean(text: &str) -> String {
     let mut output = String::new();
     let mut pending_space = false;
-    let mut pending_newline = false;
+    let mut after_punctuation = false;
     for ch in normalize(text).chars() {
         if ch == '\r' {
             continue;
@@ -76,7 +76,7 @@ pub fn clean(text: &str) -> String {
                 output.push('\n');
             }
             pending_space = false;
-            pending_newline = true;
+            after_punctuation = false;
             continue;
         }
         if ch.is_whitespace() || ch == '\u{1361}' {
@@ -89,17 +89,16 @@ pub fn clean(text: &str) -> String {
             }
             output.push(ch);
             pending_space = false;
-            pending_newline = false;
+            after_punctuation = true;
             continue;
         }
-        if pending_space && !output.is_empty() && !output.ends_with('\n') {
+        if (pending_space || after_punctuation) && !output.is_empty() && !output.ends_with('\n') {
             output.push(' ');
         }
         output.push(ch);
         pending_space = false;
         pending_newline = false;
     }
-    let _ = pending_newline;
     output.trim_end().to_owned()
 }
 
@@ -132,7 +131,7 @@ fn romanize_char(ch: char) -> Option<String> {
             return Some(format!("{consonant}{vowel}"));
         }
         if order == 7 {
-            let vowel = if matches!(cp, 0x1207 | 0x1247 | 0x1287 | 0x12af | 0x12cf | 0x12ef) {
+            let vowel = if matches!(cp, 0x1207 | 0x1247 | 0x1287 | 0x12af | 0x12cf | 0x12ef | 0x1347) {
                 "oa"
             } else {
                 "wa"
@@ -187,7 +186,7 @@ pub fn analyze(text: &str) -> serde_json::Value {
         "ethiopic_characters": ethiopic,
         "latin_ascii_letters": latin,
         "other_non_whitespace_characters": other,
-        "words": text.split_whitespace().count(),
+        "words": text.replace('\u{1361}', " ").split_whitespace().count(),
         "paragraphs": text.split("\n\n").filter(|part| !part.trim().is_empty()).count(),
         "contains_ethiopic": ethiopic > 0
     })
@@ -206,6 +205,7 @@ mod tests {
     fn cleans_spacing_and_preserves_paragraphs() {
         assert_eq!(clean("  ሰላም   ዓለም ።  "), "ሰላም ዓለም።");
         assert_eq!(clean("ሰላም   ዓለም\n\n  እንዴት"), "ሰላም ዓለም\n\nእንዴት");
+        assert_eq!(clean("ሰላም።ዓለም"), "ሰላም። ዓለም");
     }
 
     #[test]
@@ -223,5 +223,6 @@ mod tests {
         assert_eq!(stats["ethiopic_characters"], 3);
         assert_eq!(stats["latin_ascii_letters"], 5);
         assert_eq!(stats["words"], 2);
+        assert_eq!(analyze("ሰላም፡ዓለም")["words"], 2);
     }
 }

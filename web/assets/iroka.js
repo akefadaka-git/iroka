@@ -126,7 +126,7 @@
     layout.append(sidebar, panel); section.append(layout);
     let activeId = null, activeRequestId = null, gatewayEnabled = false;
     try { const g = await api("/v1/generative/status"); gatewayEnabled = g.enabled === true;
-      gatewayState.textContent = gatewayEnabled ? "Model gateway ready · " + (g.model || "configured model") : "AI generation unavailable: server-side model gateway is not configured.";
+      gatewayState.textContent = gatewayEnabled ? "Model gateway ready · " + (g.model || "configured model") + " · daily usage " + (g.daily_tokens_used || 0) + "/" + (g.daily_token_limit || 0) + " tokens" : "AI generation unavailable: server-side model gateway is not configured.";
       if (!gatewayEnabled) gatewayState.classList.add("app-notice-error");
     } catch { gatewayState.textContent = "Model gateway status is unavailable."; gatewayState.classList.add("app-notice-error"); }
     const loadMessages = async (id, conversationTitle) => {
@@ -178,12 +178,12 @@
     const convertButton = button("Convert text");
     const downloadButton = button("Download result");
     const conversionOutput = el("pre", "Your converted text will appear here.", "conversion-output");
-    const conversionStatus = el("p", "Local text tools work without a model provider. AI proofread and translate require the configured server gateway.", "app-notice");
+    const conversionStatus = el("p", "Local text tools work without a model provider. AI proofread/translate sends your text to the configured server gateway; raw text is not stored in the conversion ledger.", "app-notice");
     converterBody.append(operation,targetLanguage,documentFile,sourceText,convertButton,downloadButton,conversionStatus,conversionOutput);
     converter.append(converterTitle,converterBody);
     panel.append(converter);
     documentFile.addEventListener("change",async()=>{const file=documentFile.files&&documentFile.files[0];if(!file)return;
-      if(!file.name.toLowerCase().endsWith(".txt")||file.size>400000){conversionStatus.textContent="Only plain-text .txt files up to 400 KB are supported.";return;}
+      if(!file.name.toLowerCase().endsWith(".txt")||file.size>300000){conversionStatus.textContent="Only plain-text .txt files up to 400 KB are supported.";return;}
       sourceText.value=await file.text();conversionStatus.textContent="Loaded "+file.name+" · "+sourceText.value.length+" characters.";
     });
     operation.addEventListener("change",()=>{targetLanguage.hidden=operation.value!=="translate";});

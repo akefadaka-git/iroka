@@ -73,8 +73,7 @@ fn safe_url(v: &str) -> bool {
         .map(|u| {
             let host = u.host_str().unwrap_or_default();
             let secure_transport = u.scheme() == "https"
-                || (u.scheme() == "http"
-                    && matches!(host, "localhost" | "127.0.0.1" | "::1"));
+                || (u.scheme() == "http" && matches!(host, "localhost" | "127.0.0.1" | "::1"));
             secure_transport
                 && !host.is_empty()
                 && u.username().is_empty()
@@ -138,11 +137,29 @@ async fn user(h: &HeaderMap, s: &StateData) -> ApiResult<User> {
 fn enabled(s: &StateData) -> bool {
     s.base.is_some() && s.key.is_some() && s.model.is_some()
 }
-async fn status(State(s): State<StateData>, h: HeaderMap) -> ApiResult<Json<Value>> {
-    let _ = user(&h, &s).await?;
-    Ok(Json(
-        json!({"enabled":enabled(&s),"provider":if enabled(&s){"openai-compatible"}else{"not_configured"},"model":s.model,"daily_token_limit":s.daily_limit,"streaming":true,"cancellation":true}),
-    ))
+async fn status(
+    State(s): State<StateData>,
+    h: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let u = user(&h, &s).await?;
+    let (used, requests): (i64, i64) = sqlx::query_as(
+        "SELECT          (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM generative_requests WHERE user_id=? AND created_at>=UTC_DATE()) +          (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE()),          (SELECT COUNT(*) FROM generative_requests WHERE user_id=? AND created_at>=UTC_DATE()) +          (SELECT COUNT(*) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE())"
+    )
+    .bind(u.id).bind(u.id).bind(u.id).bind(u.id)
+    .fetch_one(&s.db).await
+    .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "usage_store_unavailable"))?;
+    Ok(Json(json!({
+        "enabled": enabled(&s),
+        "provider": if enabled(&s) { "openai-compatible" } else { "not_configured" },
+        "model": s.model,
+        "streaming": true,
+        "cancellation": true,
+        "daily_token_limit": s.daily_limit,
+        "daily_tokens_used": used,
+        "daily_tokens_remaining": (s.daily_limit - used).max(0),
+        "daily_requests": requests,
+        "daily_request_limit": 100
+    })))
 }
 
 async fn stream(
@@ -372,9 +389,9 @@ async fn convert_amharic(
 ) -> ApiResult<Json<Value>> {
     same_origin(&h, &s)?;
     let u = user(&h, &s).await?;
-    let source = input.text.trim();
+    let source = input.text.as_str();
     let chars = source.chars().count();
-    if chars == 0 || chars > 100_000 {
+    if source.trim().is_empty() || chars > 100_000 {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
             "document_text_length_invalid",
@@ -440,37 +457,54 @@ async fn convert_amharic(
         .execute(&s.db).await
         .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_audit_unavailable"))?;
 
-    let result = match operation {
-        "normalize" => amharic::normalize(source),
-        "clean" => amharic::clean(source),
+    let result: Result<String, ApiError> = match operation {
+        "normalize" => Ok(amharic::normalize(source)),
+        "clean" => Ok(amharic::clean(source)),
         "romanize" => amharic::romanize(
             source,
             input.romanization_scheme.as_deref().unwrap_or("iroka-phonetic-v1"),
-        ).map_err(|code| ApiError(StatusCode::BAD_REQUEST, code))?,
+        )
+        .map_err(|code| ApiError(StatusCode::BAD_REQUEST, code)),
         "analyze" => {
             let stats = amharic::analyze(source);
             sqlx::query("UPDATE amharic_conversion_requests SET status='completed' WHERE id=?")
-                .bind(request_id).execute(&s.db).await
+                .bind(request_id)
+                .execute(&s.db)
+                .await
                 .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_audit_update_failed"))?;
             return Ok(Json(json!({
-                "request_id":request_id,"operation":operation,"analysis":stats,
-                "provider_assisted":false
+                "request_id": request_id,
+                "operation": operation,
+                "analysis": stats,
+                "provider_assisted": false
             })));
         }
         "proofread" => model_text(
             &s,
             "You are a careful Amharic proofreader. Correct spelling, grammar and punctuation while preserving the author's meaning, tone, names and numbers. Return only the corrected text. Do not translate or add commentary.",
             source,
-        ).await?,
+        )
+        .await,
         "translate" => {
             let target = input.target_language.as_deref().unwrap_or("English").trim();
             model_text(
                 &s,
                 &format!("You are a professional Amharic translator. Translate the supplied Amharic source into {target}. Preserve names, dates, numbers, formatting and meaning. Return only the translation, with no commentary."),
                 source,
-            ).await?
+            )
+            .await
         }
         _ => unreachable!(),
+    };
+    let result = match result {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = sqlx::query("UPDATE amharic_conversion_requests SET status='failed' WHERE id=?")
+                .bind(request_id)
+                .execute(&s.db)
+                .await;
+            return Err(error);
+        }
     };
     let output_tokens = if ai_operation { tokens(&result) } else { 0 };
     sqlx::query(
