@@ -1127,7 +1127,7 @@ async fn sync_delegation_snapshot(
     }
 
     let existing = sqlx::query(
-        "SELECT tenant_id, enterprise_id, delegation_mode, actor_id, delegation_version, scope_set_version, CAST(scopes_json AS CHAR) AS scopes_json FROM agent_registry_delegations WHERE delegation_id=? FOR UPDATE",
+        "SELECT tenant_id, enterprise_id, delegation_mode, actor_id, status, delegation_version, scope_set_version, policy_version, CAST(scopes_json AS CHAR) AS scopes_json, purpose, approval_reference, approved_by, valid_from, expires_at FROM agent_registry_delegations WHERE delegation_id=? FOR UPDATE",
     )
     .bind(&claims.delegation_id)
     .fetch_optional(&mut *tx)
@@ -1139,16 +1139,34 @@ async fn sync_delegation_snapshot(
         let enterprise_id: String = row.get("enterprise_id");
         let mode: String = row.get("delegation_mode");
         let actor_id: Option<String> = row.get("actor_id");
+        let current_status: String = row.get("status");
         let current_version: u64 = row.get("delegation_version");
         let current_scope_version: u64 = row.get("scope_set_version");
+        let current_policy_version: u64 = row.get("policy_version");
         let current_scopes_json: String = row.get("scopes_json");
         let current_scopes: Vec<String> = serde_json::from_str(&current_scopes_json)
             .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "delegation_record_invalid"))?;
+        let current_purpose: String = row.get("purpose");
+        let current_approval_reference: Option<String> = row.get("approval_reference");
+        let current_approved_by: Option<String> = row.get("approved_by");
+        let current_valid_from: DateTime<Utc> = row.get("valid_from");
+        let current_expires_at: DateTime<Utc> = row.get("expires_at");
+        let same_version_changed = claims.delegation_version == current_version
+            && (claims.status != current_status
+                || claims.scope_set_version != current_scope_version
+                || claims.policy_version != current_policy_version
+                || claims.scopes != current_scopes
+                || claims.purpose != current_purpose
+                || claims.approval_reference != current_approval_reference
+                || claims.approved_by != current_approved_by
+                || grant_time(claims.valid_from)? != current_valid_from.naive_utc()
+                || grant_time(claims.valid_until)? != current_expires_at.naive_utc());
         if tenant_id != claims.tenant_id
             || enterprise_id != claims.enterprise_id
             || mode != claims.mode
             || actor_id != claims.actor_id
-            || claims.delegation_version <= current_version
+            || claims.delegation_version < current_version
+            || same_version_changed
             || claims.scope_set_version < current_scope_version
             || (current_scopes != claims.scopes && claims.scope_set_version <= current_scope_version)
         {
@@ -1574,6 +1592,106 @@ mod tests {
         assert!(!valid_agent_input(&invalid));
     }
 
+    fn delegation_grant_claims(now: i64) -> DelegationGrantClaims {
+        DelegationGrantClaims {
+            iss: DELEGATION_ISSUER.into(),
+            aud: DELEGATION_AUDIENCE.into(),
+            sub: DELEGATION_SUBJECT.into(),
+            jti: "delegation-event-0001".into(),
+            iat: now,
+            nbf: now,
+            exp: now + 30,
+            agent_id: AGENT_ID.into(),
+            delegation_id: "delegation-0001".into(),
+            delegation_version: 1,
+            tenant_id: "tenant-01".into(),
+            enterprise_id: "enterprise-01".into(),
+            mode: "USER_DELEGATED".into(),
+            actor_id: Some("user-01".into()),
+            status: "ACTIVE".into(),
+            scopes: vec!["finance.ai.view".into(), "finance.ai.propose".into()],
+            scope_set_version: 1,
+            policy_version: 1,
+            purpose: "Bounded ARNA AI assistance".into(),
+            approval_reference: Some("approval-01".into()),
+            approved_by: Some("approver-01".into()),
+            valid_from: now,
+            valid_until: now + 3600,
+        }
+    }
+
+    fn signed_delegation_grant(
+        signing_key: &SigningKey,
+        claims: &DelegationGrantClaims,
+        kid: &str,
+    ) -> String {
+        let header = serde_json::json!({"alg":"EdDSA","typ":"JWT","kid":kid});
+        let encoded_header = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
+        let encoded_claims = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap());
+        let signing_input = format!("{encoded_header}.{encoded_claims}");
+        let signature = signing_key.sign(signing_input.as_bytes());
+        format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()))
+    }
+
+    #[test]
+    fn accepts_arena_signed_active_user_delegation_grant() {
+        let key = SigningKey::from_bytes(&[11_u8; 32]);
+        let claims = delegation_grant_claims(1_000);
+        let token = signed_delegation_grant(&key, &claims, "arna-delegation-v1");
+        assert!(verify_delegation_grant(
+            &token,
+            &key.verifying_key().to_bytes(),
+            "arna-delegation-v1",
+            1_000
+        ).is_ok());
+    }
+
+    #[test]
+    fn rejects_delegation_grants_with_wrong_key_id_or_tenant_binding() {
+        let key = SigningKey::from_bytes(&[12_u8; 32]);
+        let claims = delegation_grant_claims(1_000);
+        let token = signed_delegation_grant(&key, &claims, "unexpected-kid");
+        assert_eq!(
+            verify_delegation_grant(&token, &key.verifying_key().to_bytes(), "arna-delegation-v1", 1_000).unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+        let mut wrong_agent = delegation_grant_claims(1_000);
+        wrong_agent.agent_id = "another.agent".into();
+        let token = signed_delegation_grant(&key, &wrong_agent, "arna-delegation-v1");
+        assert_eq!(
+            verify_delegation_grant(&token, &key.verifying_key().to_bytes(), "arna-delegation-v1", 1_000).unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[test]
+    fn rejects_wildcard_scopes_and_delegation_scope_expansion() {
+        let granted = vec!["finance.ai.view".to_owned()];
+        let requested = vec!["finance.ai.view".to_owned(), "finance.*".to_owned()];
+        assert!(!valid_scope_list(&requested));
+        assert!(!scopes_are_subset(&requested, &granted));
+        assert!(scopes_are_subset(&granted, &granted));
+    }
+
+    #[test]
+    fn requires_actor_for_user_delegation_and_no_actor_for_service_delegation() {
+        let key = SigningKey::from_bytes(&[13_u8; 32]);
+        let mut claims = delegation_grant_claims(1_000);
+        claims.actor_id = None;
+        let token = signed_delegation_grant(&key, &claims, "arna-delegation-v1");
+        assert_eq!(
+            verify_delegation_grant(&token, &key.verifying_key().to_bytes(), "arna-delegation-v1", 1_000).unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+        claims.mode = "AGENT_SERVICE".into();
+        claims.actor_id = Some("human-impersonation".into());
+        let token = signed_delegation_grant(&key, &claims, "arna-delegation-v1");
+        assert_eq!(
+            verify_delegation_grant(&token, &key.verifying_key().to_bytes(), "arna-delegation-v1", 1_000).unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
     #[tokio::test]
     async fn migration_seeds_arna_agent_as_draft_without_provider_execution() {
         let Ok(database_url) = env::var("DATABASE_URL") else {
@@ -1601,6 +1719,13 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(key_count, 0);
+        let delegation_tables: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('agent_registry_delegations','agent_registry_delegation_events','agent_registry_issued_tokens')",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(delegation_tables, 3);
         db.close().await;
     }
 }
