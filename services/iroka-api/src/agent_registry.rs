@@ -1014,7 +1014,7 @@ fn verify_delegation_grant(
             "PENDING_APPROVAL" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED"
         )
         || claims.valid_from > now + 5
-        || claims.valid_until <= now
+        || (claims.valid_until <= now && claims.status != "EXPIRED")
         || claims.valid_until <= claims.valid_from
         || claims.purpose.trim().is_empty()
         || claims.purpose.len() > 256
@@ -1639,6 +1639,21 @@ mod tests {
     fn accepts_arna_signed_active_user_delegation_grant() {
         let key = SigningKey::from_bytes(&[11_u8; 32]);
         let claims = delegation_grant_claims(1_000);
+        let token = signed_delegation_grant(&key, &claims, "arna-delegation-v1");
+        assert!(verify_delegation_grant(
+            &token,
+            &key.verifying_key().to_bytes(),
+            "arna-delegation-v1",
+            1_000
+        ).is_ok());
+    }
+
+    #[test]
+    fn accepts_signed_expiry_snapshot_for_revocation_sync() {
+        let key = SigningKey::from_bytes(&[14_u8; 32]);
+        let mut claims = delegation_grant_claims(1_000);
+        claims.status = "EXPIRED".into();
+        claims.valid_until = 990;
         let token = signed_delegation_grant(&key, &claims, "arna-delegation-v1");
         assert!(verify_delegation_grant(
             &token,
