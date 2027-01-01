@@ -77,7 +77,10 @@ struct RotateKeyInput {
 
 pub fn router(db: MySqlPool) -> Router {
     Router::new()
-        .route("/internal/v1/agent-registry/agents", get(list_agents).post(register_agent))
+        .route(
+            "/internal/v1/agent-registry/agents",
+            get(list_agents).post(register_agent),
+        )
         .route(
             "/internal/v1/agent-registry/agents/:agent_id",
             get(get_agent).patch(update_agent),
@@ -143,7 +146,11 @@ fn encode_hex(bytes: &[u8]) -> String {
     output
 }
 
-fn verify_assertion(token: &str, public_key: &[u8; 32], now: i64) -> Result<RegistryClaims, StatusCode> {
+fn verify_assertion(
+    token: &str,
+    public_key: &[u8; 32],
+    now: i64,
+) -> Result<RegistryClaims, StatusCode> {
     let mut parts = token.split('.');
     let encoded_header = parts.next().ok_or(StatusCode::UNAUTHORIZED)?;
     let encoded_claims = parts.next().ok_or(StatusCode::UNAUTHORIZED)?;
@@ -193,34 +200,55 @@ fn verify_assertion(token: &str, public_key: &[u8; 32], now: i64) -> Result<Regi
 }
 
 async fn authorize(headers: &HeaderMap, db: &MySqlPool) -> RegistryResult<RegistryClaims> {
-    let public_key = env::var("ARNA_AGENT_REGISTRY_CLIENT_PUBLIC_KEY")
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_client_key_not_configured"))?;
-    let public_key = decode_hex_32(&public_key)
-        .ok_or(RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_client_key_invalid"))?;
+    let public_key = env::var("ARNA_AGENT_REGISTRY_CLIENT_PUBLIC_KEY").map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_client_key_not_configured",
+        )
+    })?;
+    let public_key = decode_hex_32(&public_key).ok_or(RegistryError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "registry_client_key_invalid",
+    ))?;
     let authorization = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
-        .ok_or(RegistryError(StatusCode::UNAUTHORIZED, "registry_assertion_required"))?;
+        .ok_or(RegistryError(
+            StatusCode::UNAUTHORIZED,
+            "registry_assertion_required",
+        ))?;
     let claims = verify_assertion(authorization, &public_key, Utc::now().timestamp())
         .map_err(|status| RegistryError(status, "registry_assertion_invalid"))?;
 
     let expires_at = DateTime::<Utc>::from_timestamp(claims.exp, 0)
-        .ok_or(RegistryError(StatusCode::UNAUTHORIZED, "registry_assertion_invalid"))?
+        .ok_or(RegistryError(
+            StatusCode::UNAUTHORIZED,
+            "registry_assertion_invalid",
+        ))?
         .naive_utc();
-    let result = sqlx::query(
-        "INSERT INTO agent_registry_client_assertions (jti, expires_at) VALUES (?, ?)",
-    )
-    .bind(&claims.jti)
-    .bind(expires_at)
-    .execute(db)
-    .await;
+    let result =
+        sqlx::query("INSERT INTO agent_registry_client_assertions (jti, expires_at) VALUES (?, ?)")
+            .bind(&claims.jti)
+            .bind(expires_at)
+            .execute(db)
+            .await;
     match result {
         Ok(_) => Ok(claims),
-        Err(error) if error.as_database_error().is_some_and(|db_error| db_error.code().as_deref() == Some("1062")) => {
-            Err(RegistryError(StatusCode::CONFLICT, "registry_assertion_replayed"))
+        Err(error)
+            if error
+                .as_database_error()
+                .is_some_and(|db_error| db_error.code().as_deref() == Some("1062")) =>
+        {
+            Err(RegistryError(
+                StatusCode::CONFLICT,
+                "registry_assertion_replayed",
+            ))
         }
-        Err(_) => Err(RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable")),
+        Err(_) => Err(RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )),
     }
 }
 
@@ -297,16 +325,18 @@ async fn list_agents(
     .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
     let agents: Vec<serde_json::Value> = rows
         .into_iter()
-        .map(|row| serde_json::json!({
-            "agent_id": row.get::<String, _>("agent_id"),
-            "display_name": row.get::<String, _>("display_name"),
-            "description": row.get::<String, _>("description"),
-            "status": row.get::<String, _>("status"),
-            "policy_version": row.get::<u64, _>("policy_version"),
-            "provider_execution_enabled": row.get::<bool, _>("provider_execution_enabled"),
-            "created_at": row.get::<DateTime<Utc>, _>("created_at"),
-            "updated_at": row.get::<DateTime<Utc>, _>("updated_at")
-        }))
+        .map(|row| {
+            serde_json::json!({
+                "agent_id": row.get::<String, _>("agent_id"),
+                "display_name": row.get::<String, _>("display_name"),
+                "description": row.get::<String, _>("description"),
+                "status": row.get::<String, _>("status"),
+                "policy_version": row.get::<u64, _>("policy_version"),
+                "provider_execution_enabled": row.get::<bool, _>("provider_execution_enabled"),
+                "created_at": row.get::<DateTime<Utc>, _>("created_at"),
+                "updated_at": row.get::<DateTime<Utc>, _>("updated_at")
+            })
+        })
         .collect();
     Ok(Json(serde_json::json!({"items": agents})))
 }
@@ -318,7 +348,10 @@ async fn register_agent(
 ) -> RegistryResult<(StatusCode, Json<serde_json::Value>)> {
     let actor = authorize(&headers, &state.db).await?;
     if !valid_agent_input(&input) {
-        return Err(RegistryError(StatusCode::UNPROCESSABLE_ENTITY, "agent_identity_invalid"));
+        return Err(RegistryError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "agent_identity_invalid",
+        ));
     }
     let existing = sqlx::query(
         "SELECT agent_id, display_name, description, status FROM agent_registry_agents WHERE agent_id=?",
@@ -331,17 +364,27 @@ async fn register_agent(
         let name: String = row.get("display_name");
         let description: String = row.get("description");
         if name != input.display_name.trim() || description != input.description.trim() {
-            return Err(RegistryError(StatusCode::CONFLICT, "agent_identity_already_registered"));
+            return Err(RegistryError(
+                StatusCode::CONFLICT,
+                "agent_identity_already_registered",
+            ));
         }
-        return Ok((StatusCode::OK, Json(serde_json::json!({
-            "agent_id": AGENT_ID,
-            "status": row.get::<String, _>("status"),
-            "created": false
-        }))));
+        return Ok((
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "agent_id": AGENT_ID,
+                "status": row.get::<String, _>("status"),
+                "created": false
+            })),
+        ));
     }
 
-    let mut tx = state.db.begin().await
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
+    let mut tx = state.db.begin().await.map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
+    })?;
     sqlx::query(
         "INSERT INTO agent_registry_agents (agent_id, display_name, description, status, policy_version, provider_execution_enabled) VALUES (?,?,?,'DRAFT',1,FALSE)",
     )
@@ -351,21 +394,39 @@ async fn register_agent(
     .execute(&mut *tx)
     .await
     .map_err(|_| RegistryError(StatusCode::CONFLICT, "agent_identity_already_registered"))?;
-    append_event(&mut tx, AGENT_ID, &actor.sub, "registered_draft", serde_json::json!({
-        "permissions": [],
-        "provider_execution_enabled": false
-    }))
+    append_event(
+        &mut tx,
+        AGENT_ID,
+        &actor.sub,
+        "registered_draft",
+        serde_json::json!({
+            "permissions": [],
+            "provider_execution_enabled": false
+        }),
+    )
     .await
-    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_audit_unavailable"))?;
-    tx.commit().await
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
-    Ok((StatusCode::CREATED, Json(serde_json::json!({
-        "agent_id": AGENT_ID,
-        "status": "DRAFT",
-        "permissions": [],
-        "provider_execution_enabled": false,
-        "created": true
-    }))))
+    .map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_audit_unavailable",
+        )
+    })?;
+    tx.commit().await.map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
+    })?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({
+            "agent_id": AGENT_ID,
+            "status": "DRAFT",
+            "permissions": [],
+            "provider_execution_enabled": false,
+            "created": true
+        })),
+    ))
 }
 
 async fn get_agent(
@@ -408,23 +469,42 @@ async fn update_agent(
 ) -> RegistryResult<Json<serde_json::Value>> {
     let actor = authorize(&headers, &state.db).await?;
     if agent_id != AGENT_ID
-        || (input.display_name.is_none() && input.description.is_none() && input.policy_version.is_none())
-        || input.display_name.as_ref().is_some_and(|value| value.trim().is_empty() || value.chars().count() > 120)
-        || input.description.as_ref().is_some_and(|value| value.chars().count() > 512)
+        || (input.display_name.is_none()
+            && input.description.is_none()
+            && input.policy_version.is_none())
+        || input
+            .display_name
+            .as_ref()
+            .is_some_and(|value| value.trim().is_empty() || value.chars().count() > 120)
+        || input
+            .description
+            .as_ref()
+            .is_some_and(|value| value.chars().count() > 512)
         || input.policy_version == Some(0)
     {
-        return Err(RegistryError(StatusCode::UNPROCESSABLE_ENTITY, "agent_metadata_invalid"));
+        return Err(RegistryError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "agent_metadata_invalid",
+        ));
     }
-    let mut tx = state.db.begin().await
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
-    let status: String = sqlx::query_scalar(
-        "SELECT status FROM agent_registry_agents WHERE agent_id=? FOR UPDATE",
-    )
-    .bind(&agent_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?
-    .ok_or(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"))?;
+    let mut tx = state.db.begin().await.map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
+    })?;
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM agent_registry_agents WHERE agent_id=? FOR UPDATE")
+            .bind(&agent_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| {
+                RegistryError(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "registry_store_unavailable",
+                )
+            })?
+            .ok_or(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"))?;
     if !matches!(status.as_str(), "DRAFT" | "REGISTERED") {
         return Err(RegistryError(StatusCode::CONFLICT, "agent_metadata_locked"));
     }
@@ -438,16 +518,33 @@ async fn update_agent(
     .execute(&mut *tx)
     .await
     .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
-    append_event(&mut tx, &agent_id, &actor.sub, "metadata_updated", serde_json::json!({
-        "display_name_changed": input.display_name.is_some(),
-        "description_changed": input.description.is_some(),
-        "policy_version": input.policy_version
-    }))
+    append_event(
+        &mut tx,
+        &agent_id,
+        &actor.sub,
+        "metadata_updated",
+        serde_json::json!({
+            "display_name_changed": input.display_name.is_some(),
+            "description_changed": input.description.is_some(),
+            "policy_version": input.policy_version
+        }),
+    )
     .await
-    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_audit_unavailable"))?;
-    tx.commit().await
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
-    Ok(Json(serde_json::json!({"agent_id": agent_id, "updated": true})))
+    .map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_audit_unavailable",
+        )
+    })?;
+    tx.commit().await.map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
+    })?;
+    Ok(Json(
+        serde_json::json!({"agent_id": agent_id, "updated": true}),
+    ))
 }
 
 async fn transition(
@@ -460,21 +557,35 @@ async fn transition(
     if agent_id != AGENT_ID {
         return Err(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"));
     }
-    let mut tx = db.begin().await
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
-    let current: String = sqlx::query_scalar(
-        "SELECT status FROM agent_registry_agents WHERE agent_id=? FOR UPDATE",
-    )
-    .bind(agent_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?
-    .ok_or(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"))?;
+    let mut tx = db.begin().await.map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
+    })?;
+    let current: String =
+        sqlx::query_scalar("SELECT status FROM agent_registry_agents WHERE agent_id=? FOR UPDATE")
+            .bind(agent_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| {
+                RegistryError(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "registry_store_unavailable",
+                )
+            })?
+            .ok_or(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"))?;
     if !can_transition(&current, target) {
-        return Err(RegistryError(StatusCode::CONFLICT, "agent_lifecycle_transition_invalid"));
+        return Err(RegistryError(
+            StatusCode::CONFLICT,
+            "agent_lifecycle_transition_invalid",
+        ));
     }
     if target == "ACTIVE" && approval_reference.is_none_or(str::is_empty) {
-        return Err(RegistryError(StatusCode::UNPROCESSABLE_ENTITY, "approval_reference_required"));
+        return Err(RegistryError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "approval_reference_required",
+        ));
     }
     sqlx::query(
         "UPDATE agent_registry_agents SET status=?, approval_reference=COALESCE(?,approval_reference), revoked_at=IF(?='REVOKED',UTC_TIMESTAMP(6),revoked_at), retired_at=IF(?='RETIRED',UTC_TIMESTAMP(6),retired_at), updated_at=UTC_TIMESTAMP(6) WHERE agent_id=?",
@@ -487,16 +598,33 @@ async fn transition(
     .execute(&mut *tx)
     .await
     .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
-    append_event(&mut tx, agent_id, actor, "lifecycle_changed", serde_json::json!({
-        "from": current,
-        "to": target,
-        "approval_reference": approval_reference
-    }))
+    append_event(
+        &mut tx,
+        agent_id,
+        actor,
+        "lifecycle_changed",
+        serde_json::json!({
+            "from": current,
+            "to": target,
+            "approval_reference": approval_reference
+        }),
+    )
     .await
-    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_audit_unavailable"))?;
-    tx.commit().await
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
-    Ok(Json(serde_json::json!({"agent_id": agent_id, "status": target})))
+    .map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_audit_unavailable",
+        )
+    })?;
+    tx.commit().await.map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
+    })?;
+    Ok(Json(
+        serde_json::json!({"agent_id": agent_id, "status": target}),
+    ))
 }
 
 async fn register_lifecycle(
@@ -526,7 +654,10 @@ async fn activate_agent(
     let actor = authorize(&headers, &state.db).await?;
     let reference = input.approval_reference.trim();
     if reference.is_empty() || reference.len() > 128 {
-        return Err(RegistryError(StatusCode::UNPROCESSABLE_ENTITY, "approval_reference_invalid"));
+        return Err(RegistryError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "approval_reference_invalid",
+        ));
     }
     transition(&state.db, &agent_id, &actor.sub, "ACTIVE", Some(reference)).await
 }
@@ -574,14 +705,19 @@ async fn list_keys(
     .fetch_all(&state.db)
     .await
     .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
-    let keys: Vec<serde_json::Value> = rows.into_iter().map(|row| serde_json::json!({
-        "kid": row.get::<String, _>("kid"),
-        "public_key": row.get::<String, _>("public_key_hex").to_lowercase(),
-        "state": row.get::<String, _>("key_state"),
-        "created_at": row.get::<DateTime<Utc>, _>("created_at"),
-        "retire_after": row.get::<Option<DateTime<Utc>>, _>("retire_after"),
-        "revoked_at": row.get::<Option<DateTime<Utc>>, _>("revoked_at")
-    })).collect();
+    let keys: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|row| {
+            serde_json::json!({
+                "kid": row.get::<String, _>("kid"),
+                "public_key": row.get::<String, _>("public_key_hex").to_lowercase(),
+                "state": row.get::<String, _>("key_state"),
+                "created_at": row.get::<DateTime<Utc>, _>("created_at"),
+                "retire_after": row.get::<Option<DateTime<Utc>>, _>("retire_after"),
+                "revoked_at": row.get::<Option<DateTime<Utc>>, _>("revoked_at")
+            })
+        })
+        .collect();
     Ok(Json(serde_json::json!({"items": keys})))
 }
 
@@ -593,31 +729,58 @@ async fn rotate_key(
 ) -> RegistryResult<Json<serde_json::Value>> {
     let actor = authorize(&headers, &state.db).await?;
     if agent_id != AGENT_ID || input.kid.is_empty() || input.kid.len() > 128 {
-        return Err(RegistryError(StatusCode::UNPROCESSABLE_ENTITY, "key_rotation_input_invalid"));
+        return Err(RegistryError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "key_rotation_input_invalid",
+        ));
     }
-    let configured_kid = env::var("IROKA_AGENT_SIGNING_KID_NEXT")
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "next_signing_key_not_configured"))?;
-    let private_hex = env::var("IROKA_AGENT_SIGNING_PRIVATE_KEY_NEXT")
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "next_signing_key_not_configured"))?;
+    let configured_kid = env::var("IROKA_AGENT_SIGNING_KID_NEXT").map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "next_signing_key_not_configured",
+        )
+    })?;
+    let private_hex = env::var("IROKA_AGENT_SIGNING_PRIVATE_KEY_NEXT").map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "next_signing_key_not_configured",
+        )
+    })?;
     if configured_kid != input.kid {
-        return Err(RegistryError(StatusCode::CONFLICT, "key_id_does_not_match_staged_key"));
+        return Err(RegistryError(
+            StatusCode::CONFLICT,
+            "key_id_does_not_match_staged_key",
+        ));
     }
-    let private_bytes = decode_hex_32(&private_hex)
-        .ok_or(RegistryError(StatusCode::SERVICE_UNAVAILABLE, "staged_signing_key_invalid"))?;
+    let private_bytes = decode_hex_32(&private_hex).ok_or(RegistryError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "staged_signing_key_invalid",
+    ))?;
     let signing_key = SigningKey::from_bytes(&private_bytes);
     let public_key = signing_key.verifying_key().to_bytes();
-    let mut tx = state.db.begin().await
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
-    let status: String = sqlx::query_scalar(
-        "SELECT status FROM agent_registry_agents WHERE agent_id=? FOR UPDATE",
-    )
-    .bind(&agent_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?
-    .ok_or(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"))?;
+    let mut tx = state.db.begin().await.map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
+    })?;
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM agent_registry_agents WHERE agent_id=? FOR UPDATE")
+            .bind(&agent_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| {
+                RegistryError(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "registry_store_unavailable",
+                )
+            })?
+            .ok_or(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"))?;
     if matches!(status.as_str(), "REVOKED" | "RETIRED") {
-        return Err(RegistryError(StatusCode::CONFLICT, "agent_key_rotation_not_allowed"));
+        return Err(RegistryError(
+            StatusCode::CONFLICT,
+            "agent_key_rotation_not_allowed",
+        ));
     }
     sqlx::query(
         "UPDATE agent_registry_keys SET key_state='RETIRING', retire_after=DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 24 HOUR) WHERE agent_id=? AND key_state='ACTIVE'",
@@ -635,14 +798,29 @@ async fn rotate_key(
     .execute(&mut *tx)
     .await
     .map_err(|_| RegistryError(StatusCode::CONFLICT, "key_id_already_exists"))?;
-    append_event(&mut tx, &agent_id, &actor.sub, "signing_key_rotated", serde_json::json!({
-        "kid": input.kid,
-        "previous_key_overlap_seconds": 86400
-    }))
+    append_event(
+        &mut tx,
+        &agent_id,
+        &actor.sub,
+        "signing_key_rotated",
+        serde_json::json!({
+            "kid": input.kid,
+            "previous_key_overlap_seconds": 86400
+        }),
+    )
     .await
-    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_audit_unavailable"))?;
-    tx.commit().await
-        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
+    .map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_audit_unavailable",
+        )
+    })?;
+    tx.commit().await.map_err(|_| {
+        RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "registry_store_unavailable",
+        )
+    })?;
     Ok(Json(serde_json::json!({
         "agent_id": agent_id,
         "kid": input.kid,
@@ -692,7 +870,10 @@ mod tests {
         let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap());
         let signing_input = format!("{header}.{payload}");
         let signature = signing_key.sign(signing_input.as_bytes());
-        format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()))
+        format!(
+            "{signing_input}.{}",
+            URL_SAFE_NO_PAD.encode(signature.to_bytes())
+        )
     }
 
     fn claims(now: i64) -> RegistryClaims {
@@ -807,5 +988,4 @@ mod tests {
         assert_eq!(key_count, 0);
         db.close().await;
     }
-
 }
