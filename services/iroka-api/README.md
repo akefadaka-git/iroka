@@ -151,3 +151,10 @@ Configure only in the protected API environment: `MODEL_GATEWAY_BASE_URL` (HTTPS
 The streaming route requires an authenticated IROKA session and same-origin mutation, verifies conversation ownership, persists the user turn and request, streams deltas using SSE, saves partial/final assistant output, and records estimated token usage. `MODEL_GATEWAY_DAILY_TOKEN_LIMIT` defaults to 40,000 (bounded 1,000–1,000,000); requests are capped at 100 per user per UTC day, output at 2,048 tokens, and upstream calls time out after 120 seconds. Cancellation is authenticated and persisted; its live signal is process-local, so horizontal scaling requires shared cancellation coordination.
 
 This is an OpenAI-compatible protocol adapter, not an OpenAI account integration. Migration `0005_generative_runtime.sql` is operator-applied; production auto-migration remains disabled. Model output is untrusted and cannot grant permissions or execute tools.
+
+
+## P2 — Amharic-first text and document conversion
+
+Authenticated endpoint: `POST /v1/conversions/amharic`. Local operations are `normalize` (Unicode NFC), `clean` (spacing and Ethiopic/Latin punctuation cleanup), `romanize` (explicit `iroka-phonetic-v1` scheme), and `analyze` (script/word/paragraph counts). AI-assisted `proofread` and `translate` use the protected model gateway and return only transformed text; review AI output before publication. Text is not persisted; the conversion ledger records operation, character counts and estimated token usage only. Per-user daily conversion calls are capped at 100; AI conversion tokens share the configured daily model-token limit.
+
+The workspace Text Studio imports and exports plain-text `.txt` files (400 KB UI import limit; 100,000-character API limit). PDF/DOCX extraction, scanned-document OCR, layout-preserving export, and human-reviewed transliteration standards are not claimed by this phase. The romanization scheme is explicitly named IROKA Phonetic v1 and is not presented as a universal academic standard. Migration `0006_amharic_conversions.sql` is operator-applied; no production migration is run by this change.

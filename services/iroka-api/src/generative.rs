@@ -23,6 +23,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+use crate::amharic;
 
 const COOKIE: &str = "iroka_session";
 const MAX_PROMPT: usize = 20_000;
@@ -40,6 +41,13 @@ struct StateData {
     active: Arc<Mutex<HashMap<Uuid, CancellationToken>>>,
 }
 #[derive(Deserialize)]
+struct AmharicInput {
+    operation: String,
+    text: String,
+    target_language: Option<String>,
+    romanization_scheme: Option<String>,
+}
+
 struct StreamInput {
     conversation_id: Uuid,
     content: String,
@@ -304,6 +312,136 @@ async fn cancel(
     ))
 }
 
+
+async fn model_text(s: &StateData, system: &str, prompt: &str) -> ApiResult<String> {
+    if !enabled(s) {
+        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "provider_not_configured"));
+    }
+    let url = format!("{}/chat/completions", s.base.as_deref().unwrap_or_default().trim_end_matches('/'));
+    let response = s.client.post(url)
+        .bearer_auth(s.key.as_deref().unwrap_or_default())
+        .json(&json!({
+            "model": s.model,
+            "stream": false,
+            "max_tokens": 4096,
+            "messages": [
+                {"role":"system","content":system},
+                {"role":"user","content":prompt}
+            ]
+        }))
+        .send().await
+        .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "model_gateway_unavailable"))?;
+    if !response.status().is_success() {
+        return Err(ApiError(StatusCode::BAD_GATEWAY, "model_gateway_rejected_request"));
+    }
+    let payload: Value = response.json().await
+        .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "model_response_invalid"))?;
+    let text = payload.pointer("/choices/0/message/content").and_then(Value::as_str)
+        .ok_or(ApiError(StatusCode::BAD_GATEWAY, "model_response_invalid"))?
+        .trim();
+    if text.is_empty() || text.chars().count() > 100_000 {
+        return Err(ApiError(StatusCode::BAD_GATEWAY, "model_output_invalid"));
+    }
+    Ok(text.to_owned())
+}
+
+async fn convert_amharic(
+    State(s): State<StateData>,
+    h: HeaderMap,
+    Json(input): Json<AmharicInput>,
+) -> ApiResult<Json<Value>> {
+    same_origin(&h, &s)?;
+    let u = user(&h, &s).await?;
+    let source = input.text.trim();
+    let chars = source.chars().count();
+    if chars == 0 || chars > 100_000 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "document_text_length_invalid"));
+    }
+    let operation = input.operation.as_str();
+    let ai_operation = matches!(operation, "proofread" | "translate");
+    if !matches!(operation, "normalize" | "clean" | "romanize" | "analyze" | "proofread" | "translate") {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "conversion_operation_unsupported"));
+    }
+    if ai_operation && chars > 20_000 {
+        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "ai_conversion_text_too_long"));
+    }
+    if operation == "translate" {
+        let target = input.target_language.as_deref().unwrap_or("").trim();
+        if target.len() < 2 || target.len() > 48
+            || !target.chars().all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '-')
+        {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "target_language_invalid"));
+        }
+    }
+    if operation == "proofread" || operation == "translate" {
+        if !enabled(&s) {
+            return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "provider_not_configured"));
+        }
+    }
+    let (daily_count, daily_tokens): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE()), \
+         (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM generative_requests WHERE user_id=? AND created_at>=UTC_DATE()) + \
+         (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE())"
+    )
+    .bind(u.id).bind(u.id).bind(u.id).fetch_one(&s.db).await
+    .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_usage_unavailable"))?;
+    let estimated_input = if ai_operation { tokens(source) + 256 } else { 0 };
+    if daily_count >= 100 || (ai_operation && daily_tokens.saturating_add(estimated_input) > s.daily_limit) {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "daily_usage_limit_reached"));
+    }
+    let request_id = Uuid::new_v4();
+    sqlx::query("INSERT INTO amharic_conversion_requests (id,user_id,operation,status,input_chars,input_tokens,output_tokens) VALUES (?,?,?,'running',?,?,0)")
+        .bind(request_id).bind(u.id).bind(operation).bind(chars as i64).bind(estimated_input)
+        .execute(&s.db).await
+        .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_audit_unavailable"))?;
+
+    let result = match operation {
+        "normalize" => amharic::normalize(source),
+        "clean" => amharic::clean(source),
+        "romanize" => amharic::romanize(
+            source,
+            input.romanization_scheme.as_deref().unwrap_or("iroka-phonetic-v1"),
+        ).map_err(|code| ApiError(StatusCode::BAD_REQUEST, code))?,
+        "analyze" => {
+            let stats = amharic::analyze(source);
+            sqlx::query("UPDATE amharic_conversion_requests SET status='completed' WHERE id=?")
+                .bind(request_id).execute(&s.db).await
+                .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_audit_update_failed"))?;
+            return Ok(Json(json!({
+                "request_id":request_id,"operation":operation,"analysis":stats,
+                "provider_assisted":false
+            })));
+        }
+        "proofread" => model_text(
+            &s,
+            "You are a careful Amharic proofreader. Correct spelling, grammar and punctuation while preserving the author's meaning, tone, names and numbers. Return only the corrected text. Do not translate or add commentary.",
+            source,
+        ).await?,
+        "translate" => {
+            let target = input.target_language.as_deref().unwrap_or("English").trim();
+            model_text(
+                &s,
+                &format!("You are a professional Amharic translator. Translate the supplied Amharic source into {target}. Preserve names, dates, numbers, formatting and meaning. Return only the translation, with no commentary."),
+                source,
+            ).await?
+        }
+        _ => unreachable!(),
+    };
+    let output_tokens = if ai_operation { tokens(&result) } else { 0 };
+    sqlx::query("UPDATE amharic_conversion_requests SET status='completed',output_tokens=? WHERE id=?")
+        .bind(output_tokens).bind(request_id).execute(&s.db).await
+        .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_audit_update_failed"))?;
+    Ok(Json(json!({
+        "request_id":request_id,
+        "operation":operation,
+        "result_text":result,
+        "source_characters":chars,
+        "result_characters":result.chars().count(),
+        "provider_assisted":ai_operation,
+        "romanization_scheme":if operation=="romanize" { Some(input.romanization_scheme.unwrap_or_else(||"iroka-phonetic-v1".into())) } else { None }
+    })))
+}
+
 pub fn router(db: MySqlPool) -> Router {
     let base = env::var("MODEL_GATEWAY_BASE_URL")
         .ok()
@@ -339,6 +477,7 @@ pub fn router(db: MySqlPool) -> Router {
         .route("/v1/generative/status", get(status))
         .route("/v1/generative/chat/stream", post(stream))
         .route("/v1/generative/requests/:id/cancel", post(cancel))
+        .route("/v1/conversions/amharic", post(convert_amharic))
         .with_state(state)
 }
 #[cfg(test)]

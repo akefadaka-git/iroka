@@ -166,6 +166,39 @@
         try{await loadMessages(activeId,title.textContent);}catch{}
       }finally{activeRequestId=null;send.disabled=false;input.disabled=false;stop.disabled=true;input.focus();}
     });
+
+    const converter = el("details", undefined, "amharic-converter");
+    const converterTitle = el("summary", "የአማርኛ ጽሑፍ ማዕከል · Amharic Text Studio");
+    const converterBody = el("div", undefined, "amharic-converter-body");
+    const operation = el("select");
+    [["normalize","Unicode normalization"],["clean","Clean spacing and punctuation"],["romanize","Romanize · IROKA phonetic v1"],["analyze","Analyze script"],["proofread","AI proofread"],["translate","AI translate"]].forEach(([value,label])=>{const option=el("option",label);option.value=value;operation.append(option);});
+    const targetLanguage = el("input"); targetLanguage.placeholder = "Target language (e.g. English)";
+    const sourceText = el("textarea"); sourceText.placeholder = "አማርኛ ጽሑፍዎን እዚህ ያስገቡ…"; sourceText.maxLength = 100000;
+    const documentFile = el("input"); documentFile.type = "file"; documentFile.accept = ".txt,text/plain";
+    const convertButton = button("Convert text");
+    const downloadButton = button("Download result");
+    const conversionOutput = el("pre", "Your converted text will appear here.", "conversion-output");
+    const conversionStatus = el("p", "Local text tools work without a model provider. AI proofread and translate require the configured server gateway.", "app-notice");
+    converterBody.append(operation,targetLanguage,documentFile,sourceText,convertButton,downloadButton,conversionStatus,conversionOutput);
+    converter.append(converterTitle,converterBody);
+    panel.append(converter);
+    documentFile.addEventListener("change",async()=>{const file=documentFile.files&&documentFile.files[0];if(!file)return;
+      if(!file.name.toLowerCase().endsWith(".txt")||file.size>400000){conversionStatus.textContent="Only plain-text .txt files up to 400 KB are supported.";return;}
+      sourceText.value=await file.text();conversionStatus.textContent="Loaded "+file.name+" · "+sourceText.value.length+" characters.";
+    });
+    operation.addEventListener("change",()=>{targetLanguage.hidden=operation.value!=="translate";});
+    targetLanguage.hidden=true;
+    let latestConversion="";
+    convertButton.addEventListener("click",async()=>{const text=sourceText.value;if(!text.trim()){conversionStatus.textContent="Enter or import text first.";return;}
+      convertButton.disabled=true;conversionStatus.textContent="Converting…";
+      try{const result=await api("/v1/conversions/amharic",{method:"POST",body:JSON.stringify({operation:operation.value,text,target_language:targetLanguage.value,romanization_scheme:"iroka-phonetic-v1"})});
+        if(result.analysis){latestConversion=JSON.stringify(result.analysis,null,2);}else{latestConversion=result.result_text;}
+        conversionOutput.textContent=latestConversion;
+        conversionStatus.textContent="Completed · "+(result.result_characters??result.analysis?.characters??0)+" output characters"+(result.provider_assisted?" · AI-assisted; review before use.":" · local deterministic conversion.");
+      }catch(error){conversionStatus.textContent=error.message==="provider_not_configured"?"AI provider is not configured; choose a local conversion operation.":error.message==="daily_usage_limit_reached"?"Daily conversion usage limit reached.":"Conversion failed: "+error.message;}
+      finally{convertButton.disabled=false;}
+    });
+    downloadButton.addEventListener("click",()=>{if(!latestConversion)return;const blob=new Blob([latestConversion],{type:"text/plain;charset=utf-8"});const url=URL.createObjectURL(blob);const anchor=el("a","Download");anchor.href=url;anchor.download="iroka-amharic-conversion.txt";anchor.click();URL.revokeObjectURL(url);});
     try { await loadConversations(); }
     catch (error) { if (error.status === 401) window.location.assign("/signin"); else notice(panel, "Workspace service is unavailable.", true); }
   }
