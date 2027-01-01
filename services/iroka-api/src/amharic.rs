@@ -131,7 +131,10 @@ fn romanize_char(ch: char) -> Option<String> {
             return Some(format!("{consonant}{vowel}"));
         }
         if order == 7 {
-            let vowel = if matches!(cp, 0x1207 | 0x1247 | 0x1287 | 0x12af | 0x12cf | 0x12ef | 0x1347) {
+            let vowel = if matches!(
+                cp,
+                0x1207 | 0x1247 | 0x1287 | 0x12af | 0x12cf | 0x12ef | 0x1347
+            ) {
                 "oa"
             } else {
                 "wa"

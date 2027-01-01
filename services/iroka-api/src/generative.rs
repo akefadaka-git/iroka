@@ -137,10 +137,7 @@ async fn user(h: &HeaderMap, s: &StateData) -> ApiResult<User> {
 fn enabled(s: &StateData) -> bool {
     s.base.is_some() && s.key.is_some() && s.model.is_some()
 }
-async fn status(
-    State(s): State<StateData>,
-    h: HeaderMap,
-) -> ApiResult<Json<Value>> {
+async fn status(State(s): State<StateData>, h: HeaderMap) -> ApiResult<Json<Value>> {
     let u = user(&h, &s).await?;
     let (used, requests): (i64, i64) = sqlx::query_as(
         "SELECT          (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM generative_requests WHERE user_id=? AND created_at>=UTC_DATE()) +          (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE()),          (SELECT COUNT(*) FROM generative_requests WHERE user_id=? AND created_at>=UTC_DATE()) +          (SELECT COUNT(*) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE())"
@@ -499,10 +496,11 @@ async fn convert_amharic(
     let result = match result {
         Ok(value) => value,
         Err(error) => {
-            let _ = sqlx::query("UPDATE amharic_conversion_requests SET status='failed' WHERE id=?")
-                .bind(request_id)
-                .execute(&s.db)
-                .await;
+            let _ =
+                sqlx::query("UPDATE amharic_conversion_requests SET status='failed' WHERE id=?")
+                    .bind(request_id)
+                    .execute(&s.db)
+                    .await;
             return Err(error);
         }
     };
