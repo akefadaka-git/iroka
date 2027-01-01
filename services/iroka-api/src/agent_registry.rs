@@ -7,10 +7,10 @@ use axum::{
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::{DateTime, Utc};
-use ed25519_dalek::{Signature, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sqlx::{MySqlPool, Row};
-use std::{env, str};
+use std::{collections::BTreeSet, env, str};
 use uuid::Uuid;
 
 const AGENT_ID: &str = "iroka.agent.arna-ai";
@@ -49,6 +49,7 @@ struct RegistryClaims {
 struct JwtHeader {
     alg: String,
     typ: Option<String>,
+    kid: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -120,6 +121,14 @@ pub fn router(db: MySqlPool) -> Router {
         .route(
             "/internal/v1/agent-registry/agents/:agent_id/audit",
             get(list_audit),
+        )
+        .route(
+            "/internal/v1/agent-registry/agents/:agent_id/delegations/:delegation_id/sync",
+            post(sync_delegation),
+        )
+        .route(
+            "/internal/v1/agent-registry/agents/:agent_id/delegations/:delegation_id/token",
+            post(issue_access_token),
         )
         .with_state(RegistryState { db })
 }
@@ -859,6 +868,611 @@ async fn list_audit(
         })
     }).collect();
     Ok(Json(serde_json::json!({"items": events})))
+}
+
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DelegationGrantClaims {
+    iss: String,
+    aud: String,
+    sub: String,
+    jti: String,
+    iat: i64,
+    nbf: i64,
+    exp: i64,
+    agent_id: String,
+    delegation_id: String,
+    delegation_version: u64,
+    tenant_id: String,
+    enterprise_id: String,
+    mode: String,
+    actor_id: Option<String>,
+    status: String,
+    scopes: Vec<String>,
+    scope_set_version: u64,
+    policy_version: u64,
+    purpose: String,
+    approval_reference: Option<String>,
+    approved_by: Option<String>,
+    valid_from: i64,
+    valid_until: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AgentAccessClaims {
+    iss: String,
+    sub: String,
+    aud: String,
+    agent_id: String,
+    tenant_id: String,
+    enterprise_id: String,
+    delegation_id: String,
+    delegation_version: u64,
+    scope_version: u64,
+    policy_version: u64,
+    scopes: Vec<String>,
+    mode: String,
+    actor_id: Option<String>,
+    jti: String,
+    iat: i64,
+    nbf: i64,
+    exp: i64,
+}
+
+#[derive(Deserialize)]
+struct DelegationSyncInput {
+    delegation_grant: String,
+}
+
+#[derive(Deserialize)]
+struct IssueAccessTokenInput {
+    delegation_grant: String,
+    requested_scopes: Vec<String>,
+}
+
+const DELEGATION_ISSUER: &str = "arna";
+const DELEGATION_AUDIENCE: &str = "iroka-agent-registry";
+const DELEGATION_SUBJECT: &str = "arna.ai.delegation";
+const ACCESS_TOKEN_ISSUER: &str = "https://identity.iroka.example";
+const ACCESS_TOKEN_AUDIENCE: &str = "arna-enterprise-api";
+const ACCESS_TOKEN_SUBJECT: &str = "iroka.agent.arna-ai";
+const MAX_DELEGATION_ASSERTION_SECONDS: i64 = 60;
+const MAX_ACCESS_TOKEN_SECONDS: i64 = 300;
+
+fn valid_scope_list(scopes: &[String]) -> bool {
+    if scopes.is_empty() || scopes.len() > 64 {
+        return false;
+    }
+    let mut unique = BTreeSet::new();
+    scopes.iter().all(|scope| {
+        !scope.is_empty()
+            && scope.len() <= 128
+            && scope != "*"
+            && !scope.contains('*')
+            && scope
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase()
+                    || byte.is_ascii_digit()
+                    || matches!(byte, b'.' | b':' | b'_' | b'-'))
+            && unique.insert(scope)
+    })
+}
+
+fn verify_delegation_grant(
+    token: &str,
+    public_key: &[u8; 32],
+    expected_kid: &str,
+    now: i64,
+) -> Result<DelegationGrantClaims, StatusCode> {
+    let mut parts = token.split('.');
+    let encoded_header = parts.next().ok_or(StatusCode::UNAUTHORIZED)?;
+    let encoded_claims = parts.next().ok_or(StatusCode::UNAUTHORIZED)?;
+    let encoded_signature = parts.next().ok_or(StatusCode::UNAUTHORIZED)?;
+    if parts.next().is_some() {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let header_bytes = URL_SAFE_NO_PAD
+        .decode(encoded_header)
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    let header: JwtHeader =
+        serde_json::from_slice(&header_bytes).map_err(|_| StatusCode::UNAUTHORIZED)?;
+    if header.alg != "EdDSA"
+        || header.typ.as_deref() != Some("JWT")
+        || header.kid.as_deref() != Some(expected_kid)
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let claims_bytes = URL_SAFE_NO_PAD
+        .decode(encoded_claims)
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    let claims: DelegationGrantClaims =
+        serde_json::from_slice(&claims_bytes).map_err(|_| StatusCode::UNAUTHORIZED)?;
+    if claims.iss != DELEGATION_ISSUER
+        || claims.aud != DELEGATION_AUDIENCE
+        || claims.sub != DELEGATION_SUBJECT
+        || claims.agent_id != AGENT_ID
+        || claims.jti.is_empty()
+        || claims.jti.len() > 128
+        || claims.iat > now + 5
+        || claims.iat < now - MAX_DELEGATION_ASSERTION_SECONDS
+        || claims.nbf > now + 5
+        || claims.exp <= now
+        || claims.exp <= claims.iat
+        || claims.exp - claims.iat > MAX_DELEGATION_ASSERTION_SECONDS
+        || claims.delegation_id.is_empty()
+        || claims.delegation_id.len() > 128
+        || claims.tenant_id.is_empty()
+        || claims.tenant_id.len() > 128
+        || claims.enterprise_id.is_empty()
+        || claims.enterprise_id.len() > 128
+        || claims.delegation_version == 0
+        || claims.scope_set_version == 0
+        || claims.policy_version == 0
+        || !matches!(claims.mode.as_str(), "USER_DELEGATED" | "AGENT_SERVICE")
+        || !matches!(
+            claims.status.as_str(),
+            "PENDING_APPROVAL" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED"
+        )
+        || claims.valid_from > now + 5
+        || claims.valid_until <= now
+        || claims.valid_until <= claims.valid_from
+        || claims.purpose.trim().is_empty()
+        || claims.purpose.len() > 256
+        || (claims.mode == "USER_DELEGATED"
+            && claims.actor_id.as_ref().map(|value| value.trim().is_empty()).unwrap_or(true))
+        || (claims.mode == "AGENT_SERVICE" && claims.actor_id.is_some())
+        || (claims.status == "ACTIVE"
+            && (claims.approval_reference.as_ref().map(|v| v.trim().is_empty()).unwrap_or(true)
+                || claims.approved_by.as_ref().map(|v| v.trim().is_empty()).unwrap_or(true)
+                || !valid_scope_list(&claims.scopes)))
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let signature_bytes = URL_SAFE_NO_PAD
+        .decode(encoded_signature)
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    let signature =
+        Signature::from_slice(&signature_bytes).map_err(|_| StatusCode::UNAUTHORIZED)?;
+    let key = VerifyingKey::from_bytes(public_key).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let signing_input = format!("{encoded_header}.{encoded_claims}");
+    key.verify(signing_input.as_bytes(), &signature)
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    Ok(claims)
+}
+
+fn sign_access_token(
+    claims: &AgentAccessClaims,
+    kid: &str,
+    signing_key: &SigningKey,
+) -> Result<String, RegistryError> {
+    let header = serde_json::json!({"alg":"EdDSA","typ":"JWT","kid":kid});
+    let encoded_header = URL_SAFE_NO_PAD.encode(
+        serde_json::to_vec(&header)
+            .map_err(|_| RegistryError(StatusCode::INTERNAL_SERVER_ERROR, "token_encoding_failed"))?,
+    );
+    let encoded_claims = URL_SAFE_NO_PAD.encode(
+        serde_json::to_vec(claims)
+            .map_err(|_| RegistryError(StatusCode::INTERNAL_SERVER_ERROR, "token_encoding_failed"))?,
+    );
+    let signing_input = format!("{encoded_header}.{encoded_claims}");
+    let signature = signing_key.sign(signing_input.as_bytes());
+    Ok(format!(
+        "{signing_input}.{}",
+        URL_SAFE_NO_PAD.encode(signature.to_bytes())
+    ))
+}
+
+fn scopes_are_subset(requested: &[String], granted: &[String]) -> bool {
+    valid_scope_list(requested)
+        && valid_scope_list(granted)
+        && requested.iter().all(|scope| granted.iter().any(|grant| grant == scope))
+}
+
+async fn read_delegation_authority_key() -> RegistryResult<([u8; 32], String)> {
+    let key = env::var("ARNA_DELEGATION_PUBLIC_KEY").map_err(|_| {
+        RegistryError(StatusCode::SERVICE_UNAVAILABLE, "arna_delegation_trust_not_configured")
+    })?;
+    let kid = env::var("ARNA_DELEGATION_KID").map_err(|_| {
+        RegistryError(StatusCode::SERVICE_UNAVAILABLE, "arna_delegation_trust_not_configured")
+    })?;
+    if kid.trim().is_empty() || kid.len() > 128 {
+        return Err(RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "arna_delegation_trust_invalid",
+        ));
+    }
+    let key = decode_hex_32(&key).ok_or(RegistryError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "arna_delegation_trust_invalid",
+    ))?;
+    Ok((key, kid))
+}
+
+fn grant_time(value: i64) -> RegistryResult<chrono::NaiveDateTime> {
+    DateTime::<Utc>::from_timestamp(value, 0)
+        .map(|date| date.naive_utc())
+        .ok_or(RegistryError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "delegation_timestamp_invalid",
+        ))
+}
+
+async fn sync_delegation_snapshot(
+    db: &MySqlPool,
+    actor: &str,
+    claims: &DelegationGrantClaims,
+) -> RegistryResult<()> {
+    let valid_from = grant_time(claims.valid_from)?;
+    let valid_until = grant_time(claims.valid_until)?;
+    let scopes_json = serde_json::to_string(&claims.scopes)
+        .map_err(|_| RegistryError(StatusCode::INTERNAL_SERVER_ERROR, "delegation_encoding_failed"))?;
+    let payload_json = serde_json::to_string(claims)
+        .map_err(|_| RegistryError(StatusCode::INTERNAL_SERVER_ERROR, "delegation_encoding_failed"))?;
+    let mut tx = db.begin().await.map_err(|_| {
+        RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable")
+    })?;
+
+    let replay: i64 = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM agent_registry_delegation_events WHERE authority_jti=?)",
+    )
+    .bind(&claims.jti)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
+    if replay != 0 {
+        return Err(RegistryError(
+            StatusCode::CONFLICT,
+            "delegation_event_replayed",
+        ));
+    }
+
+    let existing = sqlx::query(
+        "SELECT tenant_id, enterprise_id, delegation_mode, actor_id, delegation_version, scope_set_version, CAST(scopes_json AS CHAR) AS scopes_json FROM agent_registry_delegations WHERE delegation_id=? FOR UPDATE",
+    )
+    .bind(&claims.delegation_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
+
+    if let Some(row) = existing {
+        let tenant_id: String = row.get("tenant_id");
+        let enterprise_id: String = row.get("enterprise_id");
+        let mode: String = row.get("delegation_mode");
+        let actor_id: Option<String> = row.get("actor_id");
+        let current_version: u64 = row.get("delegation_version");
+        let current_scope_version: u64 = row.get("scope_set_version");
+        let current_scopes_json: String = row.get("scopes_json");
+        let current_scopes: Vec<String> = serde_json::from_str(&current_scopes_json)
+            .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "delegation_record_invalid"))?;
+        if tenant_id != claims.tenant_id
+            || enterprise_id != claims.enterprise_id
+            || mode != claims.mode
+            || actor_id != claims.actor_id
+            || claims.delegation_version <= current_version
+            || claims.scope_set_version < current_scope_version
+            || (current_scopes != claims.scopes && claims.scope_set_version <= current_scope_version)
+        {
+            return Err(RegistryError(
+                StatusCode::CONFLICT,
+                "delegation_version_or_binding_conflict",
+            ));
+        }
+        sqlx::query(
+            "UPDATE agent_registry_delegations SET status=?, delegation_version=?, scope_set_version=?, policy_version=?, scopes_json=?, purpose=?, approval_reference=?, approved_by=?, valid_from=?, expires_at=?, revoked_at=IF(? IN ('REVOKED','SUSPENDED','EXPIRED'),UTC_TIMESTAMP(6),NULL), authority_updated_at=?, synced_at=UTC_TIMESTAMP(6), updated_at=UTC_TIMESTAMP(6) WHERE delegation_id=?",
+        )
+        .bind(&claims.status)
+        .bind(claims.delegation_version)
+        .bind(claims.scope_set_version)
+        .bind(claims.policy_version)
+        .bind(&scopes_json)
+        .bind(&claims.purpose)
+        .bind(&claims.approval_reference)
+        .bind(&claims.approved_by)
+        .bind(valid_from)
+        .bind(valid_until)
+        .bind(&claims.status)
+        .bind(grant_time(claims.iat)?)
+        .bind(&claims.delegation_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
+    } else {
+        sqlx::query(
+            "INSERT INTO agent_registry_delegations (delegation_id,agent_id,tenant_id,enterprise_id,delegation_mode,actor_id,status,delegation_version,scope_set_version,policy_version,scopes_json,purpose,approval_reference,approved_by,valid_from,expires_at,revoked_at,authority_updated_at,synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,IF(? IN ('REVOKED','SUSPENDED','EXPIRED'),UTC_TIMESTAMP(6),NULL),?,UTC_TIMESTAMP(6))",
+        )
+        .bind(&claims.delegation_id)
+        .bind(&claims.agent_id)
+        .bind(&claims.tenant_id)
+        .bind(&claims.enterprise_id)
+        .bind(&claims.mode)
+        .bind(&claims.actor_id)
+        .bind(&claims.status)
+        .bind(claims.delegation_version)
+        .bind(claims.scope_set_version)
+        .bind(claims.policy_version)
+        .bind(&scopes_json)
+        .bind(&claims.purpose)
+        .bind(&claims.approval_reference)
+        .bind(&claims.approved_by)
+        .bind(valid_from)
+        .bind(valid_until)
+        .bind(&claims.status)
+        .bind(grant_time(claims.iat)?)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| RegistryError(StatusCode::CONFLICT, "delegation_already_exists"))?;
+    }
+
+    sqlx::query(
+        "INSERT INTO agent_registry_delegation_events (authority_jti,delegation_id,event_type,delegation_version,payload_json) VALUES (?,?,?,?,?)",
+    )
+    .bind(&claims.jti)
+    .bind(&claims.delegation_id)
+    .bind(&claims.status)
+    .bind(claims.delegation_version)
+    .bind(&payload_json)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| RegistryError(StatusCode::CONFLICT, "delegation_event_replayed"))?;
+
+    if claims.status != "ACTIVE" {
+        sqlx::query(
+            "UPDATE agent_registry_issued_tokens SET revoked_at=UTC_TIMESTAMP(6) WHERE delegation_id=? AND revoked_at IS NULL",
+        )
+        .bind(&claims.delegation_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
+    }
+
+    append_event(
+        &mut tx,
+        &claims.agent_id,
+        actor,
+        "delegation_snapshot_synced",
+        serde_json::json!({
+            "delegation_id": claims.delegation_id,
+            "tenant_id": claims.tenant_id,
+            "enterprise_id": claims.enterprise_id,
+            "status": claims.status,
+            "delegation_version": claims.delegation_version,
+            "scope_set_version": claims.scope_set_version,
+            "policy_version": claims.policy_version
+        }),
+    )
+    .await
+    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_audit_unavailable"))?;
+    tx.commit()
+        .await
+        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
+    Ok(())
+}
+
+async fn sync_delegation(
+    State(state): State<RegistryState>,
+    headers: HeaderMap,
+    Path((agent_id, delegation_id)): Path<(String, String)>,
+    Json(input): Json<DelegationSyncInput>,
+) -> RegistryResult<Json<serde_json::Value>> {
+    let actor = authorize(&headers, &state.db).await?;
+    if agent_id != AGENT_ID {
+        return Err(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"));
+    }
+    let (public_key, kid) = read_delegation_authority_key().await?;
+    let claims = verify_delegation_grant(
+        &input.delegation_grant,
+        &public_key,
+        &kid,
+        Utc::now().timestamp(),
+    )
+    .map_err(|status| RegistryError(status, "delegation_grant_invalid"))?;
+    if claims.delegation_id != delegation_id {
+        return Err(RegistryError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "delegation_id_mismatch",
+        ));
+    }
+    sync_delegation_snapshot(&state.db, &actor.sub, &claims).await?;
+    Ok(Json(serde_json::json!({
+        "agent_id": agent_id,
+        "delegation_id": delegation_id,
+        "status": claims.status,
+        "delegation_version": claims.delegation_version,
+        "scope_set_version": claims.scope_set_version,
+        "synced": true
+    })))
+}
+
+async fn mint_access_token(
+    db: &MySqlPool,
+    delegation_id: &str,
+    requested_scopes: &[String],
+) -> RegistryResult<serde_json::Value> {
+    if !valid_scope_list(requested_scopes) {
+        return Err(RegistryError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "requested_scopes_invalid",
+        ));
+    }
+    let kid = env::var("IROKA_AGENT_SIGNING_KID").map_err(|_| {
+        RegistryError(StatusCode::SERVICE_UNAVAILABLE, "agent_signing_key_not_configured")
+    })?;
+    let private_hex = env::var("IROKA_AGENT_SIGNING_PRIVATE_KEY").map_err(|_| {
+        RegistryError(StatusCode::SERVICE_UNAVAILABLE, "agent_signing_key_not_configured")
+    })?;
+    let private_bytes = decode_hex_32(&private_hex).ok_or(RegistryError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "agent_signing_key_invalid",
+    ))?;
+    let signing_key = SigningKey::from_bytes(&private_bytes);
+    let public_key = signing_key.verifying_key().to_bytes();
+    let public_key_hex = encode_hex(&public_key);
+    let now = Utc::now().timestamp();
+
+    let mut tx = db.begin().await.map_err(|_| {
+        RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable")
+    })?;
+    let agent_status: String = sqlx::query_scalar(
+        "SELECT CAST(status AS CHAR) AS status FROM agent_registry_agents WHERE agent_id=? FOR UPDATE",
+    )
+    .bind(AGENT_ID)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?
+    .ok_or(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"))?;
+    if agent_status != "ACTIVE" {
+        return Err(RegistryError(
+            StatusCode::FORBIDDEN,
+            "agent_not_active",
+        ));
+    }
+
+    let delegation = sqlx::query(
+        "SELECT tenant_id,enterprise_id,delegation_mode,actor_id,CAST(status AS CHAR) AS status,delegation_version,scope_set_version,policy_version,CAST(scopes_json AS CHAR) AS scopes_json,purpose,approval_reference,approved_by,valid_from,expires_at,revoked_at FROM agent_registry_delegations WHERE delegation_id=? AND agent_id=? FOR UPDATE",
+    )
+    .bind(delegation_id)
+    .bind(AGENT_ID)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?
+    .ok_or(RegistryError(StatusCode::FORBIDDEN, "delegation_not_found"))?;
+
+    let status: String = delegation.get("status");
+    let valid_from: DateTime<Utc> = delegation.get("valid_from");
+    let expires_at: DateTime<Utc> = delegation.get("expires_at");
+    let revoked_at: Option<DateTime<Utc>> = delegation.get("revoked_at");
+    if status != "ACTIVE" || revoked_at.is_some() || valid_from.timestamp() > now || expires_at.timestamp() <= now {
+        return Err(RegistryError(
+            StatusCode::FORBIDDEN,
+            "delegation_not_active",
+        ));
+    }
+    let granted_scopes_json: String = delegation.get("scopes_json");
+    let granted_scopes: Vec<String> = serde_json::from_str(&granted_scopes_json)
+        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "delegation_record_invalid"))?;
+    if !scopes_are_subset(requested_scopes, &granted_scopes) {
+        return Err(RegistryError(
+            StatusCode::FORBIDDEN,
+            "requested_scope_exceeds_delegation",
+        ));
+    }
+
+    let key_row = sqlx::query(
+        "SELECT HEX(public_key) AS public_key_hex FROM agent_registry_keys WHERE agent_id=? AND kid=? AND key_state='ACTIVE' AND revoked_at IS NULL",
+    )
+    .bind(AGENT_ID)
+    .bind(&kid)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?
+    .ok_or(RegistryError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "active_signing_key_not_registered",
+    ))?;
+    let registered_public_key: String = key_row.get("public_key_hex");
+    if registered_public_key.to_lowercase() != public_key_hex {
+        return Err(RegistryError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "active_signing_key_mismatch",
+        ));
+    }
+
+    let exp = std::cmp::min(now + MAX_ACCESS_TOKEN_SECONDS, expires_at.timestamp());
+    if exp <= now {
+        return Err(RegistryError(
+            StatusCode::FORBIDDEN,
+            "delegation_expired",
+        ));
+    }
+    let jti = Uuid::new_v4().to_string();
+    let claims = AgentAccessClaims {
+        iss: ACCESS_TOKEN_ISSUER.into(),
+        sub: ACCESS_TOKEN_SUBJECT.into(),
+        aud: ACCESS_TOKEN_AUDIENCE.into(),
+        agent_id: AGENT_ID.into(),
+        tenant_id: delegation.get("tenant_id"),
+        enterprise_id: delegation.get("enterprise_id"),
+        delegation_id: delegation_id.into(),
+        delegation_version: delegation.get("delegation_version"),
+        scope_version: delegation.get("scope_set_version"),
+        policy_version: delegation.get("policy_version"),
+        scopes: requested_scopes.to_vec(),
+        mode: delegation.get("delegation_mode"),
+        actor_id: delegation.get("actor_id"),
+        jti: jti.clone(),
+        iat: now,
+        nbf: now,
+        exp,
+    };
+    let token = sign_access_token(&claims, &kid, &signing_key)?;
+    sqlx::query(
+        "INSERT INTO agent_registry_issued_tokens (jti,delegation_id,expires_at) VALUES (?,?,?)",
+    )
+    .bind(&jti)
+    .bind(delegation_id)
+    .bind(DateTime::<Utc>::from_timestamp(exp, 0).unwrap().naive_utc())
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "token_record_failed"))?;
+    append_event(
+        &mut tx,
+        AGENT_ID,
+        ACCESS_TOKEN_SUBJECT,
+        "delegated_access_token_issued",
+        serde_json::json!({
+            "jti": jti,
+            "delegation_id": delegation_id,
+            "tenant_id": claims.tenant_id,
+            "enterprise_id": claims.enterprise_id,
+            "scope_version": claims.scope_version,
+            "policy_version": claims.policy_version,
+            "scopes": claims.scopes,
+            "expires_at": exp
+        }),
+    )
+    .await
+    .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_audit_unavailable"))?;
+    tx.commit()
+        .await
+        .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
+
+    Ok(serde_json::json!({
+        "access_token": token,
+        "token_type": "Bearer",
+        "expires_in": exp - now,
+        "expires_at": exp,
+        "kid": kid,
+        "claims": claims
+    }))
+}
+
+async fn issue_access_token(
+    State(state): State<RegistryState>,
+    headers: HeaderMap,
+    Path((agent_id, delegation_id)): Path<(String, String)>,
+    Json(input): Json<IssueAccessTokenInput>,
+) -> RegistryResult<(StatusCode, Json<serde_json::Value>)> {
+    let actor = authorize(&headers, &state.db).await?;
+    if agent_id != AGENT_ID {
+        return Err(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"));
+    }
+    let (public_key, kid) = read_delegation_authority_key().await?;
+    let grant = verify_delegation_grant(
+        &input.delegation_grant,
+        &public_key,
+        &kid,
+        Utc::now().timestamp(),
+    )
+    .map_err(|status| RegistryError(status, "delegation_grant_invalid"))?;
+    if grant.delegation_id != delegation_id || grant.agent_id != agent_id {
+        return Err(RegistryError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "delegation_binding_mismatch",
+        ));
+    }
+    sync_delegation_snapshot(&state.db, &actor.sub, &grant).await?;
+    let token = mint_access_token(&state.db, &delegation_id, &input.requested_scopes).await?;
+    Ok((StatusCode::CREATED, Json(token)))
 }
 
 #[cfg(test)]
