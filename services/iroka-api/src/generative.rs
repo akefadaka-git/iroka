@@ -358,4 +358,3 @@ mod tests {
         assert_eq!(tokens("abcdefgh"), 2);
     }
 }
-
