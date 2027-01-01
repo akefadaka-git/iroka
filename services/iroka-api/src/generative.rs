@@ -270,7 +270,7 @@ async fn stream(
      let mut upstream=response.bytes_stream();let mut buf=String::new();let mut answer=String::new();let(mut cancelled,mut failed,mut finished)=(false,false,false);
      loop{let next=tokio::select!{_=cancel.cancelled()=>{cancelled=true;break},item=upstream.next()=>item};
       let bytes=match next{Some(Ok(b))=>b,Some(Err(_))=>{failed=true;break},None=>break};buf.push_str(&String::from_utf8_lossy(&bytes));
-      while let Some(n)=buf.find('\n'){let line=buf[..n].trim().to_owned();buf.drain(..=n);let Some(data)=line.strip_prefix("data:").map(str::trim)else{continue};if data=="[DONE]"{finished=true;break}let Ok(v)=serde_json::from_str::<Value>(data)else{continue};let d=v.pointer("/choices/0/delta/content").and_then(Value::as_str).unwrap_or("");if !d.is_empty(){answer.push_str(d);yield Ok(Event::default().event("delta").data(d.to_owned()))}}
+      while let Some(n)=buf.find('\n'){let line=buf[..n].trim().to_owned();buf.drain(..=n);let Some(data)=line.strip_prefix("data:").map(str::trim)else{continue};if data=="[DONE]"{finished=true;break}let Ok(v)=serde_json::from_str::<Value>(data)else{continue};let d=v.pointer("/choices/0/delta/content").and_then(Value::as_str).unwrap_or("");if !d.is_empty(){answer.push_str(d);yield Ok(Event::default().event("delta").data(d))}}
       if finished{break}
      }
      let out=tokens(&answer);if !answer.is_empty(){sqlx::query("INSERT INTO messages (id,conversation_id,sender_id,role,content) VALUES (?,?,?,'assistant',?)").bind(Uuid::new_v4()).bind(cid).bind(uid).bind(&answer).execute(&db).await.ok();}
