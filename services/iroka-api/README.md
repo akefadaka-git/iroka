@@ -86,3 +86,35 @@ This handoff is deployment preparation, not production acceptance. Before public
 
 
 **Database compatibility boundary:** this W1 schema baseline targets MySQL 8.0.32. It is not an in-place conversion of an existing PostgreSQL database. Do not point this release at a PostgreSQL instance or reuse PostgreSQL migration history; any existing data migration requires a separately designed, backed-up and validated conversion.
+
+
+## A3.8.1 — ARNA Agent Registry (IROKA-owned identity)
+
+The canonical agent identity is \`iroka.agent.arna-ai\`. Migration \`0003_agent_registry.sql\` creates it in \`DRAFT\` with policy version 1, no permissions, and provider execution hard-disabled. This migration does not activate the agent, bind an ARNA tenant, create a delegation, or enable model/provider execution.
+
+IROKA owns the immutable agent identity, registry record, key metadata, lifecycle state, and append-only registry audit/outbox. ARNA remains authoritative for tenant binding, delegated scopes, approval decisions, business authorization, and its business audit. An IROKA registration or lifecycle record is not an ARNA business permission.
+
+### Internal registry API
+
+All routes are under \`/internal/v1/agent-registry\` and require an ARNA Ed25519-signed bearer assertion. The assertion must use \`iss=arna\`, \`sub=arna.agent.gateway\`, \`aud=iroka-agent-registry\`, a unique \`jti\`, and \`iat\`/\`exp\` with a lifetime no longer than 60 seconds. IROKA verifies the signature against \`ARNA_AGENT_REGISTRY_CLIENT_PUBLIC_KEY\` (32-byte lowercase or uppercase hex) and rejects replayed JTIs. Missing or invalid trust configuration fails closed.
+
+- \`POST /agents\` — idempotently register only the canonical ARNA agent identity in \`DRAFT\`.
+- \`GET /agents\` and \`GET /agents/{agent_id}\` — read registry metadata.
+- \`PATCH /agents/{agent_id}\` — update display metadata and policy version while in \`DRAFT\` or \`REGISTERED\`.
+- \`POST /agents/{agent_id}/register\` — \`DRAFT\` to \`REGISTERED\`.
+- \`POST /agents/{agent_id}/request-approval\` — \`REGISTERED\` to \`PENDING_APPROVAL\`.
+- \`POST /agents/{agent_id}/activate\` — requires an ARNA approval reference; \`PENDING_APPROVAL\` to \`ACTIVE\`.
+- \`POST /agents/{agent_id}/suspend\`, \`/revoke\`, and \`/retire\` — guarded lifecycle transitions.
+- \`GET /agents/{agent_id}/keys\` — public key metadata only.
+- \`POST /agents/{agent_id}/keys/rotate\` — publishes a staged IROKA Ed25519 public key. The private key is read only from protected \`IROKA_AGENT_SIGNING_PRIVATE_KEY_NEXT\` and is never returned. The staged key ID must match \`IROKA_AGENT_SIGNING_KID_NEXT\`; the previous public key remains in a 24-hour overlap state.
+- \`GET /agents/{agent_id}/audit\` — append-only registry audit events.
+
+The client assertion public key is a trust anchor and must be provisioned by the operator through the protected runtime environment. Never place the ARNA private key, IROKA private signing key, or production credentials in Git, request bodies, or logs.
+
+### Deliberate activation boundary
+
+This registry slice does not yet issue or validate agent access tokens, implement ARNA tenant-delegation endpoints, or execute model providers/tools. The agent remains \`DRAFT\` until ARNA's approval and the remaining token/delegation/runtime gates are implemented and separately accepted. Provider execution is constrained to \`FALSE\` by the MySQL schema check. The durable outbox is written transactionally with each lifecycle/audit change; delivery and consumer acknowledgements are a subsequent integration gate.
+
+### Database
+
+Apply \`0003_agent_registry.sql\` through the operator-controlled migration process after a backup and schema review. Do not enable \`IROKA_AUTO_MIGRATE\` in production. Readiness now requires all five Agent Registry tables in addition to the six W1 tables.
