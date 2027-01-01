@@ -1,3 +1,4 @@
+use crate::amharic;
 use axum::{
     extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
@@ -23,7 +24,6 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
-use crate::amharic;
 
 const COOKIE: &str = "iroka_session";
 const MAX_PROMPT: usize = 20_000;
@@ -312,13 +312,20 @@ async fn cancel(
     ))
 }
 
-
 async fn model_text(s: &StateData, system: &str, prompt: &str) -> ApiResult<String> {
     if !enabled(s) {
-        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "provider_not_configured"));
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "provider_not_configured",
+        ));
     }
-    let url = format!("{}/chat/completions", s.base.as_deref().unwrap_or_default().trim_end_matches('/'));
-    let response = s.client.post(url)
+    let url = format!(
+        "{}/chat/completions",
+        s.base.as_deref().unwrap_or_default().trim_end_matches('/')
+    );
+    let response = s
+        .client
+        .post(url)
         .bearer_auth(s.key.as_deref().unwrap_or_default())
         .json(&json!({
             "model": s.model,
@@ -329,14 +336,22 @@ async fn model_text(s: &StateData, system: &str, prompt: &str) -> ApiResult<Stri
                 {"role":"user","content":prompt}
             ]
         }))
-        .send().await
+        .send()
+        .await
         .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "model_gateway_unavailable"))?;
     if !response.status().is_success() {
-        return Err(ApiError(StatusCode::BAD_GATEWAY, "model_gateway_rejected_request"));
+        return Err(ApiError(
+            StatusCode::BAD_GATEWAY,
+            "model_gateway_rejected_request",
+        ));
     }
-    let payload: Value = response.json().await
+    let payload: Value = response
+        .json()
+        .await
         .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "model_response_invalid"))?;
-    let text = payload.pointer("/choices/0/message/content").and_then(Value::as_str)
+    let text = payload
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
         .ok_or(ApiError(StatusCode::BAD_GATEWAY, "model_response_invalid"))?
         .trim();
     if text.is_empty() || text.chars().count() > 100_000 {
@@ -355,27 +370,45 @@ async fn convert_amharic(
     let source = input.text.trim();
     let chars = source.chars().count();
     if chars == 0 || chars > 100_000 {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "document_text_length_invalid"));
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "document_text_length_invalid",
+        ));
     }
     let operation = input.operation.as_str();
     let ai_operation = matches!(operation, "proofread" | "translate");
-    if !matches!(operation, "normalize" | "clean" | "romanize" | "analyze" | "proofread" | "translate") {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "conversion_operation_unsupported"));
+    if !matches!(
+        operation,
+        "normalize" | "clean" | "romanize" | "analyze" | "proofread" | "translate"
+    ) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "conversion_operation_unsupported",
+        ));
     }
     if ai_operation && chars > 20_000 {
-        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "ai_conversion_text_too_long"));
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "ai_conversion_text_too_long",
+        ));
     }
     if operation == "translate" {
         let target = input.target_language.as_deref().unwrap_or("").trim();
-        if target.len() < 2 || target.len() > 48
-            || !target.chars().all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '-')
+        if target.len() < 2
+            || target.len() > 48
+            || !target
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '-')
         {
             return Err(ApiError(StatusCode::BAD_REQUEST, "target_language_invalid"));
         }
     }
     if operation == "proofread" || operation == "translate" {
         if !enabled(&s) {
-            return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "provider_not_configured"));
+            return Err(ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "provider_not_configured",
+            ));
         }
     }
     let (daily_count, daily_tokens): (i64, i64) = sqlx::query_as(
@@ -385,9 +418,18 @@ async fn convert_amharic(
     )
     .bind(u.id).bind(u.id).bind(u.id).fetch_one(&s.db).await
     .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_usage_unavailable"))?;
-    let estimated_input = if ai_operation { tokens(source) + 256 } else { 0 };
-    if daily_count >= 100 || (ai_operation && daily_tokens.saturating_add(estimated_input) > s.daily_limit) {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "daily_usage_limit_reached"));
+    let estimated_input = if ai_operation {
+        tokens(source) + 256
+    } else {
+        0
+    };
+    if daily_count >= 100
+        || (ai_operation && daily_tokens.saturating_add(estimated_input) > s.daily_limit)
+    {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "daily_usage_limit_reached",
+        ));
     }
     let request_id = Uuid::new_v4();
     sqlx::query("INSERT INTO amharic_conversion_requests (id,user_id,operation,status,input_chars,input_tokens,output_tokens) VALUES (?,?,?,'running',?,?,0)")
@@ -428,9 +470,19 @@ async fn convert_amharic(
         _ => unreachable!(),
     };
     let output_tokens = if ai_operation { tokens(&result) } else { 0 };
-    sqlx::query("UPDATE amharic_conversion_requests SET status='completed',output_tokens=? WHERE id=?")
-        .bind(output_tokens).bind(request_id).execute(&s.db).await
-        .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_audit_update_failed"))?;
+    sqlx::query(
+        "UPDATE amharic_conversion_requests SET status='completed',output_tokens=? WHERE id=?",
+    )
+    .bind(output_tokens)
+    .bind(request_id)
+    .execute(&s.db)
+    .await
+    .map_err(|_| {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "conversion_audit_update_failed",
+        )
+    })?;
     Ok(Json(json!({
         "request_id":request_id,
         "operation":operation,
