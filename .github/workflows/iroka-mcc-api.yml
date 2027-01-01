@@ -1,0 +1,61 @@
+name: IROKA MCC API verification
+
+on:
+  push:
+    branches: [feat/iroka-mobile-command-centre]
+    paths:
+      - "services/iroka-api/**"
+      - "Cargo.toml"
+      - ".github/workflows/iroka-mcc-api.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iroka-mcc-api-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: iroka_test
+          POSTGRES_PASSWORD: iroka_test
+          POSTGRES_DB: iroka_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U iroka_test -d iroka_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout exact pushed revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Rust formatting
+        working-directory: services/iroka-api
+        run: cargo fmt -- --check
+      - name: Compile API
+        working-directory: services/iroka-api
+        run: cargo check
+      - name: API unit and database tests
+        working-directory: services/iroka-api
+        env:
+          DATABASE_URL: postgres://iroka_test:iroka_test@localhost:5432/iroka_test
+        run: cargo test
+      - name: Clippy
+        working-directory: services/iroka-api
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Patch whitespace
+        run: git diff --check
