@@ -8,7 +8,7 @@ on:
       - ".github/workflows/format-iroka-api.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: iroka-api-rustfmt-export
@@ -23,7 +23,6 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.sha }}
-          persist-credentials: false
       - name: Install pinned Rust formatter
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -34,18 +33,29 @@ jobs:
         run: |
           cargo fmt
           cargo fmt -- --check
-      - name: Export formatted source and patch
+      - name: Commit only the formatter correction
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add services/iroka-api/src/main.rs
+          if git diff --cached --quiet; then
+            echo "No formatting changes required."
+            exit 0
+          fi
+          git commit -m "style: format IROKA W1 API source"
+          git push origin HEAD:fix/iroka-api-production-readiness-20270101
+      - name: Export formatted source evidence
         run: |
           mkdir -p dist/rustfmt
           cp services/iroka-api/src/main.rs dist/rustfmt/main.rs
-          git diff -- services/iroka-api/src/main.rs > dist/rustfmt/main.rs.patch
           sha256sum dist/rustfmt/main.rs > dist/rustfmt/main.rs.sha256
           printf 'source_sha=%s\n' "$(git rev-parse HEAD)" > dist/rustfmt/SOURCE.txt
           rustfmt --version >> dist/rustfmt/SOURCE.txt
       - name: Upload formatted source artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: iroka-api-rustfmt-source-${{ github.sha }}
+          name: iroka-api-rustfmt-source-${{ github.run_id }}
           path: dist/rustfmt/
           if-no-files-found: error
           retention-days: 3
