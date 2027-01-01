@@ -5,6 +5,7 @@ CREATE TABLE agent_registry_delegations (
     enterprise_id VARCHAR(128) NOT NULL,
     delegation_mode VARCHAR(24) NOT NULL,
     actor_id VARCHAR(128) NULL,
+    service_owner_id VARCHAR(128) NULL,
     status VARCHAR(24) NOT NULL,
     delegation_version BIGINT UNSIGNED NOT NULL,
     scope_set_version BIGINT UNSIGNED NOT NULL,

@@ -886,6 +886,7 @@ struct DelegationGrantClaims {
     enterprise_id: String,
     mode: String,
     actor_id: Option<String>,
+    service_owner_id: Option<String>,
     status: String,
     scopes: Vec<String>,
     scope_set_version: u64,
@@ -912,6 +913,7 @@ struct AgentAccessClaims {
     scopes: Vec<String>,
     mode: String,
     actor_id: Option<String>,
+    service_owner_id: Option<String>,
     jti: String,
     iat: i64,
     nbf: i64,
@@ -1024,6 +1026,13 @@ fn verify_delegation_grant(
                 .map(|value| value.trim().is_empty())
                 .unwrap_or(true))
         || (claims.mode == "AGENT_SERVICE" && claims.actor_id.is_some())
+        || (claims.mode == "USER_DELEGATED" && claims.service_owner_id.is_some())
+        || (claims.mode == "AGENT_SERVICE"
+            && claims
+                .service_owner_id
+                .as_ref()
+                .map(|value| value.trim().is_empty())
+                .unwrap_or(true))
         || (claims.status == "ACTIVE"
             && (claims
                 .approval_reference
@@ -1162,7 +1171,7 @@ async fn sync_delegation_snapshot(
     }
 
     let existing = sqlx::query(
-        "SELECT tenant_id, enterprise_id, delegation_mode, actor_id, status, delegation_version, scope_set_version, policy_version, CAST(scopes_json AS CHAR) AS scopes_json, purpose, approval_reference, approved_by, valid_from, expires_at FROM agent_registry_delegations WHERE delegation_id=? FOR UPDATE",
+        "SELECT tenant_id, enterprise_id, delegation_mode, actor_id, service_owner_id, status, delegation_version, scope_set_version, policy_version, CAST(scopes_json AS CHAR) AS scopes_json, purpose, approval_reference, approved_by, valid_from, expires_at FROM agent_registry_delegations WHERE delegation_id=? FOR UPDATE",
     )
     .bind(&claims.delegation_id)
     .fetch_optional(&mut *tx)
@@ -1174,6 +1183,7 @@ async fn sync_delegation_snapshot(
         let enterprise_id: String = row.get("enterprise_id");
         let mode: String = row.get("delegation_mode");
         let actor_id: Option<String> = row.get("actor_id");
+        let service_owner_id: Option<String> = row.get("service_owner_id");
         let current_status: String = row.get("status");
         let current_version: u64 = row.get("delegation_version");
         let current_scope_version: u64 = row.get("scope_set_version");
@@ -1202,6 +1212,7 @@ async fn sync_delegation_snapshot(
             || enterprise_id != claims.enterprise_id
             || mode != claims.mode
             || actor_id != claims.actor_id
+            || service_owner_id != claims.service_owner_id
             || claims.delegation_version < current_version
             || same_version_changed
             || claims.scope_set_version < current_scope_version
@@ -1236,7 +1247,7 @@ async fn sync_delegation_snapshot(
         .map_err(|_| RegistryError(StatusCode::SERVICE_UNAVAILABLE, "registry_store_unavailable"))?;
     } else {
         sqlx::query(
-            "INSERT INTO agent_registry_delegations (delegation_id,agent_id,tenant_id,enterprise_id,delegation_mode,actor_id,status,delegation_version,scope_set_version,policy_version,scopes_json,purpose,approval_reference,approved_by,valid_from,expires_at,revoked_at,authority_updated_at,synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,IF(? IN ('REVOKED','SUSPENDED','EXPIRED'),UTC_TIMESTAMP(6),NULL),?,UTC_TIMESTAMP(6))",
+            "INSERT INTO agent_registry_delegations (delegation_id,agent_id,tenant_id,enterprise_id,delegation_mode,actor_id,service_owner_id,status,delegation_version,scope_set_version,policy_version,scopes_json,purpose,approval_reference,approved_by,valid_from,expires_at,revoked_at,authority_updated_at,synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,IF(? IN ('REVOKED','SUSPENDED','EXPIRED'),UTC_TIMESTAMP(6),NULL),?,UTC_TIMESTAMP(6))",
         )
         .bind(&claims.delegation_id)
         .bind(&claims.agent_id)
@@ -1244,6 +1255,7 @@ async fn sync_delegation_snapshot(
         .bind(&claims.enterprise_id)
         .bind(&claims.mode)
         .bind(&claims.actor_id)
+        .bind(&claims.service_owner_id)
         .bind(&claims.status)
         .bind(claims.delegation_version)
         .bind(claims.scope_set_version)
@@ -1400,7 +1412,7 @@ async fn mint_access_token(
     }
 
     let delegation = sqlx::query(
-        "SELECT tenant_id,enterprise_id,delegation_mode,actor_id,CAST(status AS CHAR) AS status,delegation_version,scope_set_version,policy_version,CAST(scopes_json AS CHAR) AS scopes_json,purpose,approval_reference,approved_by,valid_from,expires_at,revoked_at FROM agent_registry_delegations WHERE delegation_id=? AND agent_id=? FOR UPDATE",
+        "SELECT tenant_id,enterprise_id,delegation_mode,actor_id,service_owner_id,CAST(status AS CHAR) AS status,delegation_version,scope_set_version,policy_version,CAST(scopes_json AS CHAR) AS scopes_json,purpose,approval_reference,approved_by,valid_from,expires_at,revoked_at FROM agent_registry_delegations WHERE delegation_id=? AND agent_id=? FOR UPDATE",
     )
     .bind(delegation_id)
     .bind(AGENT_ID)
@@ -1472,6 +1484,7 @@ async fn mint_access_token(
         scopes: requested_scopes.to_vec(),
         mode: delegation.get("delegation_mode"),
         actor_id: delegation.get("actor_id"),
+        service_owner_id: delegation.get("service_owner_id"),
         jti: jti.clone(),
         iat: now,
         nbf: now,
@@ -1671,6 +1684,7 @@ mod tests {
             enterprise_id: "enterprise-01".into(),
             mode: "USER_DELEGATED".into(),
             actor_id: Some("user-01".into()),
+            service_owner_id: None,
             status: "ACTIVE".into(),
             scopes: vec!["finance.ai.view".into(), "finance.ai.propose".into()],
             scope_set_version: 1,
@@ -1785,7 +1799,8 @@ mod tests {
             StatusCode::UNAUTHORIZED
         );
         claims.mode = "AGENT_SERVICE".into();
-        claims.actor_id = Some("human-impersonation".into());
+        claims.actor_id = None;
+        claims.service_owner_id = None;
         let token = signed_delegation_grant(&key, &claims, "arna-delegation-v1");
         assert_eq!(
             verify_delegation_grant(
@@ -1797,6 +1812,14 @@ mod tests {
             .unwrap_err(),
             StatusCode::UNAUTHORIZED
         );
+        claims.service_owner_id = Some("service-owner-01".into());
+        let token = signed_delegation_grant(&key, &claims, "arna-delegation-v1");
+        assert!(verify_delegation_grant(
+            &token,
+            &key.verifying_key().to_bytes(),
+            "arna-delegation-v1",
+            1_000
+        ).is_ok());
     }
 
     #[tokio::test]
