@@ -1774,6 +1774,24 @@ mod tests {
     }
 
     #[test]
+    fn user_delegation_cannot_claim_a_service_owner() {
+        let key = SigningKey::from_bytes(&[15_u8; 32]);
+        let mut claims = delegation_grant_claims(1_000);
+        claims.service_owner_id = Some("service-owner-01".into());
+        let token = signed_delegation_grant(&key, &claims, "arna-delegation-v1");
+        assert_eq!(
+            verify_delegation_grant(
+                &token,
+                &key.verifying_key().to_bytes(),
+                "arna-delegation-v1",
+                1_000
+            )
+            .unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[test]
     fn rejects_wildcard_scopes_and_delegation_scope_expansion() {
         let granted = vec!["finance.ai.view".to_owned()];
         let requested = vec!["finance.ai.view".to_owned(), "finance.*".to_owned()];
