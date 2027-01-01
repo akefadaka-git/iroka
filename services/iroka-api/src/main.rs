@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{postgres::PgPoolOptions, PgPool, Row};
 use std::{env, net::SocketAddr};
-use tower_http::{limit::RequestBodyLimitLayer, trace::TraceLayer};
+use tower_http::{limit::RequestBodyLimitLayer, set_header::SetResponseHeaderLayer, trace::TraceLayer};
 use uuid::Uuid;
 
 const COOKIE_NAME: &str = "iroka_session";
@@ -283,11 +283,66 @@ async fn live() -> impl IntoResponse {
     (StatusCode::OK, Json(serde_json::json!({"status":"live"})))
 }
 
+async fn database_ready(db: &PgPool) -> bool {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT to_regclass('public.users') IS NOT NULL
+            AND to_regclass('public.sessions') IS NOT NULL
+            AND to_regclass('public.conversations') IS NOT NULL
+            AND to_regclass('public.messages') IS NOT NULL
+            AND to_regclass('public.audit_events') IS NOT NULL
+            AND to_regclass('public.login_attempts') IS NOT NULL",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap_or(false)
+}
+
 async fn ready(State(state): State<AppState>) -> impl IntoResponse {
-    match sqlx::query("SELECT 1").execute(&state.db).await {
-        Ok(_) => (StatusCode::OK, Json(serde_json::json!({"status":"ready"}))),
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"status":"not_ready"}))),
+    if database_ready(&state.db).await {
+        (StatusCode::OK, Json(serde_json::json!({"status":"ready"})))
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"status":"not_ready"})))
     }
+}
+
+fn valid_public_origin(value: &str, is_production: bool) -> bool {
+    if is_production {
+        return value == "https://iroka.maalearna.com.et";
+    }
+    let Some((scheme, authority)) = value.split_once("://") else {
+        return false;
+    };
+    matches!(scheme, "http" | "https")
+        && !authority.is_empty()
+        && !authority.contains('/')
+        && !authority.contains('?')
+        && !authority.contains('#')
+        && !authority.contains('@')
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut terminate = tokio::signal::unix::signal(
+            tokio::signal::unix::SignalKind::terminate(),
+        )
+        .expect("register SIGTERM handler");
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => {
+                if let Err(error) = result {
+                    tracing::error!(%error, "failed to listen for Ctrl-C");
+                }
+            }
+            _ = terminate.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!(%error, "failed to listen for Ctrl-C");
+        }
+    }
+    tracing::info!("shutdown signal received");
 }
 
 async fn login(
@@ -710,7 +765,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let database_url = env::var("DATABASE_URL")?;
-    let db = PgPoolOptions::new().max_connections(10).connect(&database_url).await?;
+    let db = PgPoolOptions::new()
+        .max_connections(10)
+        .acquire_timeout(std::time::Duration::from_secs(5))
+        .connect_lazy(&database_url)?;
 
     if env::args().any(|arg| arg == "--bootstrap-admin") {
         bootstrap_owner(&db).await?;
@@ -723,8 +781,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let public_origin = env::var("PUBLIC_ORIGIN")?;
     let is_production = env::var("IROKA_ENV").unwrap_or_default() == "production";
-    if !public_origin.starts_with("https://") && is_production {
-        return Err("PUBLIC_ORIGIN must use HTTPS in production".into());
+    if !valid_public_origin(&public_origin, is_production) {
+        return Err("PUBLIC_ORIGIN must be a valid origin; production requires https://iroka.maalearna.com.et".into());
     }
     let cookie_secure = if is_production {
         true
@@ -751,20 +809,51 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/admin/users/:id/sessions/revoke", post(admin_revoke_sessions))
         .route("/v1/admin/audit", get(admin_audit))
         .layer(RequestBodyLimitLayer::new(64 * 1024))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::PRAGMA,
+            HeaderValue::from_static("no-cache"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("DENY"),
+        ))
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(address = %bind, "IROKA API listening");
-    axum::serve(listener, app).with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    }).await?;
+    axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn production_origin_is_pinned_to_the_iroka_host() {
+        assert!(valid_public_origin("https://iroka.maalearna.com.et", true));
+        assert!(!valid_public_origin("https://example.org", true));
+        assert!(!valid_public_origin("https://iroka.maalearna.com.et/", true));
+        assert!(!valid_public_origin("http://iroka.maalearna.com.et", true));
+    }
+
+    #[test]
+    fn development_origin_rejects_paths_and_userinfo() {
+        assert!(valid_public_origin("http://localhost:8080", false));
+        assert!(valid_public_origin("https://dev.iroka.local:8443", false));
+        assert!(!valid_public_origin("http://localhost:8080/path", false));
+        assert!(!valid_public_origin("https://user@example.org", false));
+        assert!(!valid_public_origin("ftp://example.org", false));
+    }
 
     #[test]
     fn session_token_digest_is_fixed_length_and_not_plaintext() {
@@ -812,6 +901,7 @@ mod tests {
         };
         let db = PgPoolOptions::new().max_connections(2).connect(&database_url).await.unwrap();
         sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        assert!(database_ready(&db).await, "readiness must require the complete W1 schema");
 
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();
