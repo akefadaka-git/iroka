@@ -111,10 +111,33 @@ All routes are under \`/internal/v1/agent-registry\` and require an ARNA Ed25519
 
 The client assertion public key is a trust anchor and must be provisioned by the operator through the protected runtime environment. Never place the ARNA private key, IROKA private signing key, or production credentials in Git, request bodies, or logs.
 
-### Deliberate activation boundary
+### ARNA delegation and IROKA access-token contract
 
-This registry slice does not yet issue or validate agent access tokens, implement ARNA tenant-delegation endpoints, or execute model providers/tools. The agent remains \`DRAFT\` until ARNA's approval and the remaining token/delegation/runtime gates are implemented and separately accepted. Provider execution is constrained to \`FALSE\` by the MySQL schema check. The durable outbox is written transactionally with each lifecycle/audit change; delivery and consumer acknowledgements are a subsequent integration gate.
+IROKA accepts a signed, short-lived ARNA delegation snapshot and issues a short-lived IROKA-signed access token only when the agent is \`ACTIVE\`, the ARNA delegation is \`ACTIVE\`, and the requested scopes are an exact subset of the approved scope set.
+
+- \`POST /agents/{agent_id}/delegations/{delegation_id}/sync\` — synchronize an ARNA-signed delegation snapshot, including pending, active, suspended, revoked or expired state.
+- \`POST /agents/{agent_id}/delegations/{delegation_id}/token\` — synchronize the signed snapshot and issue a scoped access token. Request body: \`delegation_grant\` plus non-empty \`requested_scopes\`.
+- Both endpoints also require the existing ARNA service assertion in the Authorization bearer header. The delegation grant is separately signed by ARNA; the service assertion alone cannot authorize a tenant delegation.
+
+The delegation JWT header is \`alg=EdDSA\`, \`typ=JWT\`, and a configured \`kid\`. Its claims are \`iss=arna\`, \`sub=arna.ai.delegation\`, \`aud=iroka-agent-registry\`, \`jti\`, \`iat\`, \`nbf\`, \`exp\` (maximum 60 seconds), \`agent_id\`, \`delegation_id\`, \`delegation_version\`, \`tenant_id\`, \`enterprise_id\`, \`mode\`, \`actor_id\`, \`status\`, \`scopes\`, \`scope_set_version\`, \`policy_version\`, \`purpose\`, \`approval_reference\`, \`approved_by\`, \`valid_from\`, and \`valid_until\`. The signed snapshot must bind one exact tenant and enterprise. Wildcard scopes are rejected. \`USER_DELEGATED\` requires an actor ID; \`AGENT_SERVICE\` must not impersonate a human and requires a bounded purpose and approval evidence. Active delegations require explicit approval reference and approver identity.
+
+IROKA persists each accepted snapshot and its unique authority JTI. Delegation/tenant/mode/actor bindings are immutable; state changes require a strictly increasing delegation version, and scope changes require an increased scope-set version. Repeated fresh assertions of an unchanged version are allowed only when the complete authorization snapshot is identical. Stale, replayed, conflicting or malformed snapshots fail closed.
+
+The issued JWT uses \`iss=https://identity.iroka.example\`, \`sub=iroka.agent.arna-ai\`, \`aud=arna-enterprise-api\`, and carries \`agent_id\`, \`tenant_id\`, \`enterprise_id\`, \`delegation_id\`, \`delegation_version\`, \`scope_version\`, \`policy_version\`, exact \`scopes\`, \`mode\`, optional \`actor_id\`, \`jti\`, \`iat\`, \`nbf\`, and \`exp\`. Its lifetime is at most five minutes and is further bounded by the delegation expiry. There is no refresh-token bypass. The signing key must match the currently active public key in the IROKA registry; private keys are never returned.
+
+ARNA remains the business authorization decision point. Its API must validate IROKA's Ed25519 signature and key ID, exact issuer/audience/agent/tenant/enterprise/delegation bindings, token time bounds, policy/scope versions, and the current ARNA delegation status before authorizing each business request. ARNA must apply revocation within five seconds (including cache invalidation or a cache TTL no greater than five seconds); JWT expiry alone is not revocation. On suspension/revocation/expiry, IROKA records the newer signed state and marks its issued-token records revoked. If ARNA's authority cannot be verified, both sides fail closed.
+
+**Integration boundary:** this IROKA change implements signed-snapshot ingestion and token issuance. The corresponding ARNA API delegation-request/approval endpoints and signed-grant producer are a separate ARNA repository implementation gate and are not claimed as delivered here. No tenant delegation is created or approved by IROKA.
+
+### Runtime trust configuration
+
+Add these values only to the protected service environment, never to Git or the web root:
+
+- \`ARNA_DELEGATION_KID\` and \`ARNA_DELEGATION_PUBLIC_KEY\` — ARNA delegation-signing key ID and 32-byte Ed25519 public key in hex; separate from the ARNA client-assertion trust key.
+- \`IROKA_AGENT_SIGNING_KID\` and \`IROKA_AGENT_SIGNING_PRIVATE_KEY\` — active IROKA token-signing key ID and 32-byte Ed25519 private key in hex. The derived public key must exactly match the active registry key. Token issuance fails closed if it does not.
+
+Key rotation remains operator-controlled: stage a next key, use the protected rotation procedure, promote the matching private key into the active runtime secret, and retain the public-key overlap needed by ARNA validation. Do not commit actual keys or use sample keys in production.
 
 ### Database
 
-Apply \`0003_agent_registry.sql\` through the operator-controlled migration process after a backup and schema review. Do not enable \`IROKA_AUTO_MIGRATE\` in production. Readiness now requires all five Agent Registry tables in addition to the six W1 tables.
+Apply \`0003_agent_registry.sql\` and \`0004_agent_delegations_and_tokens.sql\` through the operator-controlled migration process after a backup and schema review. Do not enable \`IROKA_AUTO_MIGRATE\` in production. The delegation mirror and issued-token ledger are IROKA runtime records; ARNA remains authoritative for business delegation, scopes, approvals, and revocation.
