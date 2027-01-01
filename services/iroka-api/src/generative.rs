@@ -28,6 +28,7 @@ use uuid::Uuid;
 const COOKIE: &str = "iroka_session";
 const MAX_PROMPT: usize = 20_000;
 const MAX_OUTPUT: u32 = 2_048;
+const MAX_CONVERSION_OUTPUT: i64 = 4_096;
 
 #[derive(Clone)]
 struct StateData {
@@ -190,14 +191,6 @@ async fn stream(
     if owns.is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "conversation_not_found"));
     }
-    let (used,count):(i64,i64)=sqlx::query_as("SELECT COALESCE(SUM(input_tokens+output_tokens),0),COUNT(*) FROM generative_requests WHERE user_id=? AND created_at>=UTC_DATE()").bind(u.id).fetch_one(&s.db).await.map_err(|_|ApiError(StatusCode::SERVICE_UNAVAILABLE,"usage_store_unavailable"))?;
-    let estimated = tokens(p) + 512;
-    if count >= 100 || used.saturating_add(estimated) > s.daily_limit {
-        return Err(ApiError(
-            StatusCode::TOO_MANY_REQUESTS,
-            "daily_usage_limit_reached",
-        ));
-    }
     let id = Uuid::new_v4();
     let mut tx = s.db.begin().await.map_err(|_| {
         ApiError(
@@ -205,6 +198,36 @@ async fn stream(
             "workspace_store_unavailable",
         )
     })?;
+    let _locked_user = sqlx::query("SELECT id FROM users WHERE id=? FOR UPDATE")
+        .bind(u.id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "usage_lock_unavailable"))?;
+    let (used, count): (i64, i64) = sqlx::query_as(
+        "SELECT          (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM generative_requests WHERE user_id=? AND created_at>=UTC_DATE()) +          (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE()),          (SELECT COUNT(*) FROM generative_requests WHERE user_id=? AND created_at>=UTC_DATE()) +          (SELECT COUNT(*) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE())"
+    )
+    .bind(u.id).bind(u.id).bind(u.id).bind(u.id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "usage_store_unavailable"))?;
+    let active: i64 = sqlx::query_scalar(
+        "SELECT          (SELECT COUNT(*) FROM generative_requests WHERE user_id=? AND status='streaming' AND created_at>=UTC_TIMESTAMP(6)-INTERVAL 3 MINUTE) +          (SELECT COUNT(*) FROM amharic_conversion_requests WHERE user_id=? AND status='running' AND created_at>=UTC_TIMESTAMP(6)-INTERVAL 3 MINUTE)"
+    )
+    .bind(u.id).bind(u.id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "usage_store_unavailable"))?;
+    if count >= 100 {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "daily_usage_limit_reached"));
+    }
+    if active >= 2 {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "concurrent_request_limit_reached"));
+    }
+    let estimated = tokens(p) + 512;
+    let reserved = estimated + MAX_OUTPUT as i64;
+    if used.saturating_add(reserved) > s.daily_limit {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "daily_usage_limit_reached"));
+    }
     sqlx::query(
         "INSERT INTO messages (id,conversation_id,sender_id,role,content) VALUES (?,?,?,'user',?)",
     )
@@ -215,7 +238,7 @@ async fn stream(
     .execute(&mut *tx)
     .await
     .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "message_persist_failed"))?;
-    sqlx::query("INSERT INTO generative_requests (id,user_id,conversation_id,status,input_tokens,output_tokens,cancel_requested) VALUES (?,?,?,'streaming',?,0,false)").bind(id).bind(u.id).bind(i.conversation_id).bind(estimated).execute(&mut *tx).await.map_err(|_|ApiError(StatusCode::SERVICE_UNAVAILABLE,"request_record_failed"))?;
+    sqlx::query("INSERT INTO generative_requests (id,user_id,conversation_id,status,input_tokens,output_tokens,cancel_requested) VALUES (?,?,?,'streaming',?,0,false)").bind(id).bind(u.id).bind(i.conversation_id).bind(reserved).execute(&mut *tx).await.map_err(|_|ApiError(StatusCode::SERVICE_UNAVAILABLE,"request_record_failed"))?;
     sqlx::query("UPDATE conversations SET updated_at=UTC_TIMESTAMP(6) WHERE id=?")
         .bind(i.conversation_id)
         .execute(&mut *tx)
@@ -272,7 +295,7 @@ async fn stream(
             if let Ok(mut a) = s.active.lock() {
                 a.remove(&id);
             }
-            sqlx::query("UPDATE generative_requests SET status='failed',error_code='gateway_unavailable' WHERE id=?").bind(id).execute(&s.db).await.ok();
+            sqlx::query("UPDATE generative_requests SET status='failed',input_tokens=?,output_tokens=0,error_code='gateway_unavailable' WHERE id=?").bind(estimated).bind(id).execute(&s.db).await.ok();
             return Err(ApiError(
                 StatusCode::BAD_GATEWAY,
                 "model_gateway_unavailable",
@@ -283,7 +306,7 @@ async fn stream(
         if let Ok(mut a) = s.active.lock() {
             a.remove(&id);
         }
-        sqlx::query("UPDATE generative_requests SET status='failed',error_code='upstream_rejected' WHERE id=?").bind(id).execute(&s.db).await.ok();
+        sqlx::query("UPDATE generative_requests SET status='failed',input_tokens=?,output_tokens=0,error_code='upstream_rejected' WHERE id=?").bind(estimated).bind(id).execute(&s.db).await.ok();
         return Err(ApiError(
             StatusCode::BAD_GATEWAY,
             "model_gateway_rejected_request",
@@ -302,7 +325,7 @@ async fn stream(
      }
      let out=tokens(&answer);if !answer.is_empty(){sqlx::query("INSERT INTO messages (id,conversation_id,sender_id,role,content) VALUES (?,?,?,'assistant',?)").bind(Uuid::new_v4()).bind(cid).bind(uid).bind(&answer).execute(&db).await.ok();}
      let st=if cancelled{"cancelled"}else if failed{"failed"}else{"completed"};let err=if failed{Some("upstream_stream_failed")}else{None};
-     sqlx::query("UPDATE generative_requests SET status=?,output_tokens=?,cancel_requested=?,error_code=? WHERE id=?").bind(st).bind(out).bind(cancelled).bind(err).bind(id).execute(&db).await.ok();
+     sqlx::query("UPDATE generative_requests SET status=?,input_tokens=?,output_tokens=?,cancel_requested=?,error_code=? WHERE id=?").bind(st).bind(estimated).bind(out).bind(cancelled).bind(err).bind(id).execute(&db).await.ok();
      if let Ok(mut a)=s.active.lock(){a.remove(&id);}
      if failed{yield Ok(Event::default().event("error").data(json!({"error":"model_stream_interrupted","partial_output_saved":!answer.is_empty()}).to_string()))}
      yield Ok(Event::default().event("done").data(json!({"request_id":id,"status":st,"output_tokens":out}).to_string()));
@@ -428,31 +451,55 @@ async fn convert_amharic(
             "provider_not_configured",
         ));
     }
+    let request_id = Uuid::new_v4();
+    let mut tx = s.db.begin().await.map_err(|_| {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "conversion_usage_unavailable",
+        )
+    })?;
+    let _locked_user = sqlx::query("SELECT id FROM users WHERE id=? FOR UPDATE")
+        .bind(u.id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "usage_lock_unavailable"))?;
     let (daily_count, daily_tokens): (i64, i64) = sqlx::query_as(
-        "SELECT (SELECT COUNT(*) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE()), \
-         (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM generative_requests WHERE user_id=? AND created_at>=UTC_DATE()) + \
-         (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE())"
+        "SELECT          (SELECT COUNT(*) FROM generative_requests WHERE user_id=? AND created_at>=UTC_DATE()) +          (SELECT COUNT(*) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE()),          (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM generative_requests WHERE user_id=? AND created_at>=UTC_DATE()) +          (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE())"
     )
-    .bind(u.id).bind(u.id).bind(u.id).fetch_one(&s.db).await
+    .bind(u.id).bind(u.id).bind(u.id).bind(u.id)
+    .fetch_one(&mut *tx)
+    .await
     .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_usage_unavailable"))?;
-    let estimated_input = if ai_operation {
-        tokens(source) + 256
+    let active: i64 = sqlx::query_scalar(
+        "SELECT          (SELECT COUNT(*) FROM generative_requests WHERE user_id=? AND status='streaming' AND created_at>=UTC_TIMESTAMP(6)-INTERVAL 3 MINUTE) +          (SELECT COUNT(*) FROM amharic_conversion_requests WHERE user_id=? AND status='running' AND created_at>=UTC_TIMESTAMP(6)-INTERVAL 3 MINUTE)"
+    )
+    .bind(u.id).bind(u.id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_usage_unavailable"))?;
+    let estimated_input = if ai_operation { tokens(source) + 256 } else { 0 };
+    let reserved_input = if ai_operation {
+        estimated_input + MAX_CONVERSION_OUTPUT
     } else {
         0
     };
-    if daily_count >= 100
-        || (ai_operation && daily_tokens.saturating_add(estimated_input) > s.daily_limit)
-    {
-        return Err(ApiError(
-            StatusCode::TOO_MANY_REQUESTS,
-            "daily_usage_limit_reached",
-        ));
+    if daily_count >= 100 {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "daily_usage_limit_reached"));
     }
-    let request_id = Uuid::new_v4();
+    if active >= 2 {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "concurrent_request_limit_reached"));
+    }
+    if ai_operation && daily_tokens.saturating_add(reserved_input) > s.daily_limit {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "daily_usage_limit_reached"));
+    }
     sqlx::query("INSERT INTO amharic_conversion_requests (id,user_id,operation,status,input_chars,input_tokens,output_tokens) VALUES (?,?,?,'running',?,?,0)")
-        .bind(request_id).bind(u.id).bind(operation).bind(chars as i64).bind(estimated_input)
-        .execute(&s.db).await
+        .bind(request_id).bind(u.id).bind(operation).bind(chars as i64).bind(reserved_input)
+        .execute(&mut *tx)
+        .await
         .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_audit_unavailable"))?;
+    tx.commit()
+        .await
+        .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "conversion_usage_commit_failed"))?;
 
     let result: Result<String, ApiError> = match operation {
         "normalize" => Ok(amharic::normalize(source)),
@@ -497,7 +544,8 @@ async fn convert_amharic(
         Ok(value) => value,
         Err(error) => {
             let _ =
-                sqlx::query("UPDATE amharic_conversion_requests SET status='failed' WHERE id=?")
+                sqlx::query("UPDATE amharic_conversion_requests SET status='failed',input_tokens=?,output_tokens=0 WHERE id=?")
+                    .bind(estimated_input)
                     .bind(request_id)
                     .execute(&s.db)
                     .await;
@@ -506,8 +554,9 @@ async fn convert_amharic(
     };
     let output_tokens = if ai_operation { tokens(&result) } else { 0 };
     sqlx::query(
-        "UPDATE amharic_conversion_requests SET status='completed',output_tokens=? WHERE id=?",
+        "UPDATE amharic_conversion_requests SET status='completed',input_tokens=?,output_tokens=? WHERE id=?",
     )
+    .bind(estimated_input)
     .bind(output_tokens)
     .bind(request_id)
     .execute(&s.db)
