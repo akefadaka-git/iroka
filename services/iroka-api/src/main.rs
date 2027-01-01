@@ -642,6 +642,133 @@ async fn admin_revoke_sessions(
     Ok(Json(serde_json::json!({"ok":true,"revoked_sessions":result.rows_affected()})))
 }
 
+fn is_read_only_command(command_id: &str) -> bool {
+    matches!(
+        command_id,
+        "system.health.read"
+            | "system.readiness.read"
+            | "system.version.read"
+            | "system.capabilities.read"
+    )
+}
+
+async fn admin_ops_commands(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user = fully_authenticated_principal(&headers, &state).await?;
+    require_admin(&user)?;
+    let commands = [
+        ("system.health.read", "Read API process liveness."),
+        ("system.readiness.read", "Check the API database dependency."),
+        ("system.version.read", "Read the compiled API package version."),
+        ("system.capabilities.read", "Read the explicitly implemented API capability set."),
+    ];
+    let items: Vec<serde_json::Value> = commands
+        .iter()
+        .map(|(id, description)| serde_json::json!({
+            "id": id,
+            "description": description,
+            "execution_mode": "synchronous_read_only",
+            "permission": "admin",
+            "user_arguments": "none",
+            "instrumentation": "implemented"
+        }))
+        .collect();
+    Ok(Json(serde_json::json!({
+        "items": items,
+        "count": items.len(),
+        "generated_at": Utc::now()
+    })))
+}
+
+async fn admin_ops_command(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(command_id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user = fully_authenticated_principal(&headers, &state).await?;
+    require_admin(&user)?;
+    if !is_read_only_command(&command_id) {
+        return Err(ApiError(StatusCode::NOT_FOUND, "command_not_found"));
+    }
+
+    let started_at = Utc::now();
+    let result = match command_id.as_str() {
+        "system.health.read" => serde_json::json!({
+            "status": "live",
+            "source": "iroka-api-process"
+        }),
+        "system.readiness.read" => {
+            let check = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&state.db),
+            )
+            .await;
+            match check {
+                Ok(Ok(1)) => serde_json::json!({
+                    "status": "ready",
+                    "dependency": "postgresql",
+                    "check": "SELECT 1"
+                }),
+                Ok(Ok(_)) => {
+                    return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "readiness_check_invalid"));
+                }
+                Ok(Err(_)) => {
+                    return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "database_unavailable"));
+                }
+                Err(_) => {
+                    return Err(ApiError(StatusCode::GATEWAY_TIMEOUT, "readiness_check_timed_out"));
+                }
+            }
+        }
+        "system.version.read" => serde_json::json!({
+            "package": "iroka-api",
+            "version": env!("CARGO_PKG_VERSION")
+        }),
+        "system.capabilities.read" => serde_json::json!({
+            "implemented": [
+                "authentication.session",
+                "workspace.conversations",
+                "admin.overview",
+                "admin.users.read",
+                "admin.users.manage",
+                "admin.audit.read",
+                "admin.ops.read_only_commands"
+            ],
+            "not_implemented": [
+                "shell_execution",
+                "sql_execution",
+                "service_mutation",
+                "provider_dispatch",
+                "job_queue"
+            ]
+        }),
+        _ => return Err(ApiError(StatusCode::NOT_FOUND, "command_not_found")),
+    };
+
+    let completed_at = Utc::now();
+    audit(
+        &state.db,
+        Some(user.id),
+        &format!("admin.command.{command_id}"),
+        "system",
+        Some(&command_id),
+        "allowed",
+    )
+    .await
+    .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable"))?;
+
+    Ok(Json(serde_json::json!({
+        "command_id": command_id,
+        "status": "completed",
+        "execution_mode": "synchronous_read_only",
+        "started_at": started_at,
+        "completed_at": completed_at,
+        "result": result
+    })))
+}
+
 async fn admin_overview(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
     let user = fully_authenticated_principal(&headers, &state).await?;
     require_admin(&user)?;
@@ -750,6 +877,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/admin/users/:id/status", patch(admin_update_status))
         .route("/v1/admin/users/:id/sessions/revoke", post(admin_revoke_sessions))
         .route("/v1/admin/audit", get(admin_audit))
+        .route("/v1/admin/ops/commands", get(admin_ops_commands))
+        .route("/v1/admin/ops/commands/:command_id", get(admin_ops_command))
         .layer(RequestBodyLimitLayer::new(64 * 1024))
         .layer(TraceLayer::new_for_http())
         .with_state(state);
@@ -765,6 +894,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_only_command_catalog_is_closed_and_rejects_arbitrary_ids() {
+        for id in [
+            "system.health.read",
+            "system.readiness.read",
+            "system.version.read",
+            "system.capabilities.read",
+        ] {
+            assert!(is_read_only_command(id));
+        }
+        for id in [
+            "shell.exec",
+            "sql.query",
+            "service.restart",
+            "../etc/passwd",
+            "",
+        ] {
+            assert!(!is_read_only_command(id));
+        }
+    }
 
     #[test]
     fn session_token_digest_is_fixed_length_and_not_plaintext() {
