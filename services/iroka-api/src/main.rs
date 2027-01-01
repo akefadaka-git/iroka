@@ -345,7 +345,7 @@ async fn database_ready(db: &MySqlPool) -> bool {
     .fetch_one(db)
     .await
     .unwrap_or(0);
-    table_count == 14
+    table_count == 15
 }
 
 async fn ready(State(state): State<AppState>) -> impl IntoResponse {
