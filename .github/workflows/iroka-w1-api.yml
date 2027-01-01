@@ -54,6 +54,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Rust formatting
+        working-directory: services/iroka-api
+        run: cargo fmt -- --check
       - name: Compile
         working-directory: services/iroka-api
         run: cargo check
