@@ -581,7 +581,8 @@ async fn transition(
             "agent_lifecycle_transition_invalid",
         ));
     }
-    if target == "ACTIVE" && approval_reference.is_none_or(str::is_empty) {
+    let missing_approval = approval_reference.map(str::is_empty).unwrap_or(true);
+    if target == "ACTIVE" && missing_approval {
         return Err(RegistryError(
             StatusCode::UNPROCESSABLE_ENTITY,
             "approval_reference_required",
