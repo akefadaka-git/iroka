@@ -1732,6 +1732,7 @@ mod tests {
         let key = SigningKey::from_bytes(&[14_u8; 32]);
         let mut claims = delegation_grant_claims(1_000);
         claims.status = "EXPIRED".into();
+        claims.valid_from = 900;
         claims.valid_until = 990;
         let token = signed_delegation_grant(&key, &claims, "arna-delegation-v1");
         assert!(verify_delegation_grant(
