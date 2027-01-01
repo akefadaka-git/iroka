@@ -39,7 +39,7 @@ CREATE TABLE messages (
     conversation_id BINARY(16) NOT NULL,
     sender_id BINARY(16) NULL,
     role VARCHAR(16) NOT NULL,
-    content TEXT NOT NULL,
+    content MEDIUMTEXT NOT NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     KEY messages_conversation_created_idx (conversation_id, created_at),
     CONSTRAINT messages_role_check CHECK (role IN ('user', 'assistant', 'system')),

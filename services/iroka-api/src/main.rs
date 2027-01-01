@@ -1412,6 +1412,24 @@ mod tests {
             .await
             .unwrap();
 
+        let long_message_id = Uuid::new_v4();
+        let max_length_unicode_message = "🙂".repeat(MAX_MESSAGE_CHARS);
+        sqlx::query("INSERT INTO messages (id,conversation_id,sender_id,role,content) VALUES (?,?,?,'user',?)")
+            .bind(long_message_id)
+            .bind(conversation)
+            .bind(first)
+            .bind(&max_length_unicode_message)
+            .execute(&db)
+            .await
+            .expect("MySQL storage must support 20,000 four-byte UTF-8 characters");
+        let stored_message_chars: i64 =
+            sqlx::query_scalar("SELECT CHAR_LENGTH(content) FROM messages WHERE id=?")
+                .bind(long_message_id)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(stored_message_chars, MAX_MESSAGE_CHARS as i64);
+
         let owner_can_read: i64 = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id=?)",
         )
