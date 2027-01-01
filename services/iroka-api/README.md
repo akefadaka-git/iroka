@@ -14,7 +14,7 @@ Registration is closed. Bootstrap exactly one owner using the explicit one-time 
 
 Owner-created accounts receive a temporary password chosen at creation. The API marks those accounts `must_change_password=true`, and the login flow directs them to replace it before opening the workspace. Password changes revoke the user's other active sessions. Temporary passwords must be at least 14 characters. Deliver temporary credentials to users through a separate secure channel; do not place them in tickets, email logs or chat.
 
-Sessions use random opaque tokens; only SHA-256 token digests are stored. Cookies are HttpOnly, SameSite=Strict and Secure in production. Browser mutations require the configured exact Origin. Repeated failed sign-ins are throttled by a hashed email identifier; this does not replace edge/IP rate limiting and WAF protection.
+Sessions use random opaque tokens; only SHA-256 token digests are stored. Cookies are HttpOnly, SameSite=Strict and Secure in production. Browser mutations require the configured exact Origin. API responses carry `Cache-Control: no-store` and security headers. Repeated failed sign-ins are throttled by a hashed email identifier; this does not replace edge/IP rate limiting and WAF protection.
 
 Conversation records are persisted and owner-scoped. No model provider is invoked in W1; user messages are stored and the API returns `assistant: null` until a separately authorized provider adapter is implemented.
 
@@ -28,7 +28,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-The read-only GitHub Actions workflow verifies compilation, PostgreSQL-backed migration/isolation tests and Clippy. CI uses a disposable PostgreSQL service; it is not production database acceptance.
+The GitHub Actions workflow verifies formatting, compilation, PostgreSQL-backed migration/isolation tests, Clippy, frontend checks and a static Linux release build. CI uses a disposable PostgreSQL service; it is not production database acceptance. The release artifact must be tied to an exact reviewed source SHA.
 
 ## Database and migration controls
 
@@ -51,7 +51,9 @@ Optional:
 - `SESSION_TTL_HOURS=12` (clamped to 1–24)
 - `RUST_LOG=iroka_api=info,tower_http=info`
 
-The service environment file must be outside the document root and mode 0600. Never commit real credentials or bootstrap values.
+The service environment file must be outside the document root, owned by root with the `iroka` group, and mode 0640 or stricter. Never commit real credentials or bootstrap values.
+
+`/health/live` reports process liveness independently of database availability. `/health/ready` requires a live PostgreSQL connection and all six W1 schema tables (`users`, `sessions`, `conversations`, `messages`, `audit_events`, `login_attempts`). The API uses a lazy pool and bounded five-second pool acquisition timeout so a database outage does not prevent the HTTP process from starting. Production `PUBLIC_ORIGIN` is pinned to `https://iroka.maalearna.com.et`.
 
 ## One-time owner bootstrap
 
