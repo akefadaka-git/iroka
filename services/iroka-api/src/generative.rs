@@ -404,13 +404,11 @@ async fn convert_amharic(
             return Err(ApiError(StatusCode::BAD_REQUEST, "target_language_invalid"));
         }
     }
-    if operation == "proofread" || operation == "translate" {
-        if !enabled(&s) {
-            return Err(ApiError(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "provider_not_configured",
-            ));
-        }
+    if (operation == "proofread" || operation == "translate") && !enabled(&s) {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "provider_not_configured",
+        ));
     }
     let (daily_count, daily_tokens): (i64, i64) = sqlx::query_as(
         "SELECT (SELECT COUNT(*) FROM amharic_conversion_requests WHERE user_id=? AND created_at>=UTC_DATE()), \
