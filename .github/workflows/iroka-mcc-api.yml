@@ -43,16 +43,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Apply Rust formatting for source handoff
+      - name: Rust formatting
         working-directory: services/iroka-api
-        run: cargo fmt
-      - name: Upload formatted API source for repository patch
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: iroka-mcc-rustfmt-source-${{ github.sha }}
-          path: services/iroka-api/src/main.rs
-          if-no-files-found: error
-          retention-days: 2
+        run: cargo fmt -- --check
       - name: Compile API
         working-directory: services/iroka-api
         run: cargo check
