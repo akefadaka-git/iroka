@@ -87,7 +87,7 @@ Required claims:
 
 \`\`\`json
 {
-  "iss": "https://identity.iroka.example",
+  "iss": "https://iroka.maalearna.com.et",
   "sub": "iroka.agent.arna-ai",
   "aud": "arna-enterprise-api",
   "agent_id": "iroka.agent.arna-ai",

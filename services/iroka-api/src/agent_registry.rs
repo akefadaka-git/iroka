@@ -934,7 +934,7 @@ struct IssueAccessTokenInput {
 const DELEGATION_ISSUER: &str = "arna";
 const DELEGATION_AUDIENCE: &str = "iroka-agent-registry";
 const DELEGATION_SUBJECT: &str = "arna.ai.delegation";
-const ACCESS_TOKEN_ISSUER: &str = "https://identity.iroka.example";
+const ACCESS_TOKEN_ISSUER: &str = "https://iroka.maalearna.com.et";
 const ACCESS_TOKEN_AUDIENCE: &str = "arna-enterprise-api";
 const ACCESS_TOKEN_SUBJECT: &str = "iroka.agent.arna-ai";
 const MAX_DELEGATION_ASSERTION_SECONDS: i64 = 60;
