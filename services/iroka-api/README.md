@@ -7,6 +7,7 @@ A separately deployable Axum service for `https://iroka.maalearna.com.et`. It us
 - Health: `GET /health/live`, `GET /health/ready`
 - Identity: `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/me`, `POST /v1/auth/change-password`
 - Workspace: `GET|POST /v1/conversations`, `GET|POST /v1/conversations/:id/messages`
+- Generative: `GET /v1/generative/status`, `POST /v1/generative/chat/stream` (SSE), `POST /v1/generative/requests/:id/cancel`
 - Admin read: `GET /v1/admin/overview`, `GET /v1/admin/users`, `GET /v1/admin/audit`
 - Owner-only writes: `POST /v1/admin/users`, `PATCH /v1/admin/users/:id/role`, `PATCH /v1/admin/users/:id/status`, `POST /v1/admin/users/:id/sessions/revoke`
 
@@ -86,3 +87,74 @@ This handoff is deployment preparation, not production acceptance. Before public
 
 
 **Database compatibility boundary:** this W1 schema baseline targets MySQL 8.0.32. It is not an in-place conversion of an existing PostgreSQL database. Do not point this release at a PostgreSQL instance or reuse PostgreSQL migration history; any existing data migration requires a separately designed, backed-up and validated conversion.
+
+
+## A3.8.1 — ARNA Agent Registry (IROKA-owned identity)
+
+The canonical agent identity is \`iroka.agent.arna-ai\`. Migration \`0003_agent_registry.sql\` creates it in \`DRAFT\` with policy version 1, no permissions, and provider execution hard-disabled. This migration does not activate the agent, bind an ARNA tenant, create a delegation, or enable model/provider execution.
+
+IROKA owns the immutable agent identity, registry record, key metadata, lifecycle state, and append-only registry audit/outbox. ARNA remains authoritative for tenant binding, delegated scopes, approval decisions, business authorization, and its business audit. An IROKA registration or lifecycle record is not an ARNA business permission.
+
+### Internal registry API
+
+All routes are under \`/internal/v1/agent-registry\` and require an ARNA Ed25519-signed bearer assertion. The assertion must use \`iss=arna\`, \`sub=arna.agent.gateway\`, \`aud=iroka-agent-registry\`, a unique \`jti\`, and \`iat\`/\`exp\` with a lifetime no longer than 60 seconds. IROKA verifies the signature against \`ARNA_AGENT_REGISTRY_CLIENT_PUBLIC_KEY\` (32-byte lowercase or uppercase hex) and rejects replayed JTIs. Missing or invalid trust configuration fails closed.
+
+- \`POST /agents\` — idempotently register only the canonical ARNA agent identity in \`DRAFT\`.
+- \`GET /agents\` and \`GET /agents/{agent_id}\` — read registry metadata.
+- \`PATCH /agents/{agent_id}\` — update display metadata and policy version while in \`DRAFT\` or \`REGISTERED\`.
+- \`POST /agents/{agent_id}/register\` — \`DRAFT\` to \`REGISTERED\`.
+- \`POST /agents/{agent_id}/request-approval\` — \`REGISTERED\` to \`PENDING_APPROVAL\`.
+- \`POST /agents/{agent_id}/activate\` — requires an ARNA approval reference; \`PENDING_APPROVAL\` to \`ACTIVE\`.
+- \`POST /agents/{agent_id}/suspend\`, \`/revoke\`, and \`/retire\` — guarded lifecycle transitions.
+- \`GET /agents/{agent_id}/keys\` — public key metadata only.
+- \`POST /agents/{agent_id}/keys/rotate\` — publishes a staged IROKA Ed25519 public key. The private key is read only from protected \`IROKA_AGENT_SIGNING_PRIVATE_KEY_NEXT\` and is never returned. The staged key ID must match \`IROKA_AGENT_SIGNING_KID_NEXT\`; the previous public key remains in a 24-hour overlap state.
+- \`GET /agents/{agent_id}/audit\` — append-only registry audit events.
+
+The client assertion public key is a trust anchor and must be provisioned by the operator through the protected runtime environment. Never place the ARNA private key, IROKA private signing key, or production credentials in Git, request bodies, or logs.
+
+### ARNA delegation and IROKA access-token contract
+
+IROKA accepts a signed, short-lived ARNA delegation snapshot and issues a short-lived IROKA-signed access token only when the agent is \`ACTIVE\`, the ARNA delegation is \`ACTIVE\`, and the requested scopes are an exact subset of the approved scope set.
+
+- \`POST /agents/{agent_id}/delegations/{delegation_id}/sync\` — synchronize an ARNA-signed delegation snapshot, including pending, active, suspended, revoked or expired state.
+- \`POST /agents/{agent_id}/delegations/{delegation_id}/token\` — synchronize the signed snapshot and issue a scoped access token. Request body: \`delegation_grant\` plus non-empty \`requested_scopes\`.
+- Both endpoints also require the existing ARNA service assertion in the Authorization bearer header. The delegation grant is separately signed by ARNA; the service assertion alone cannot authorize a tenant delegation.
+
+The delegation JWT header is \`alg=EdDSA\`, \`typ=JWT\`, and a configured \`kid\`. Its claims are \`iss=arna\`, \`sub=arna.ai.delegation\`, \`aud=iroka-agent-registry\`, \`jti\`, \`iat\`, \`nbf\`, \`exp\` (maximum 60 seconds), \`agent_id\`, \`delegation_id\`, \`delegation_version\`, \`tenant_id\`, \`enterprise_id\`, \`mode\`, \`actor_id\`, \`service_owner_id\`, \`status\`, \`scopes\`, \`scope_set_version\`, \`policy_version\`, \`purpose\`, \`approval_reference\`, \`approved_by\`, \`valid_from\`, and \`valid_until\`. The signed snapshot must bind one exact tenant and enterprise. Wildcard scopes are rejected. \`USER_DELEGATED\` requires an actor ID and forbids a service owner; \`AGENT_SERVICE\` requires a distinct service owner, forbids a human actor ID, and requires a bounded purpose and approval evidence. Active delegations require explicit approval reference and approver identity.
+
+IROKA persists each accepted snapshot and its unique authority JTI. Delegation/tenant/mode/actor bindings are immutable; state changes require a strictly increasing delegation version, and scope changes require an increased scope-set version. Repeated fresh assertions of an unchanged version are allowed only when the complete authorization snapshot is identical. Stale, replayed, conflicting or malformed snapshots fail closed.
+
+The issued JWT uses \`iss=https://iroka.maalearna.com.et\`, \`sub=iroka.agent.arna-ai\`, \`aud=arna-enterprise-api\`, and carries \`agent_id\`, \`tenant_id\`, \`enterprise_id\`, \`delegation_id\`, \`delegation_version\`, \`scope_version\`, \`policy_version\`, exact \`scopes\`, \`mode\`, optional \`actor_id\`, \`jti\`, \`iat\`, \`nbf\`, and \`exp\`. Its lifetime is at most five minutes and is further bounded by the delegation expiry. There is no refresh-token bypass. The signing key must match the currently active public key in the IROKA registry; private keys are never returned.
+
+ARNA remains the business authorization decision point. Its API must validate IROKA's Ed25519 signature and key ID, exact issuer/audience/agent/tenant/enterprise/delegation bindings, token time bounds, policy/scope versions, and the current ARNA delegation status before authorizing each business request. ARNA must apply revocation within five seconds (including cache invalidation or a cache TTL no greater than five seconds); JWT expiry alone is not revocation. On suspension/revocation/expiry, IROKA records the newer signed state and marks its issued-token records revoked. If ARNA's authority cannot be verified, both sides fail closed.
+
+**Integration boundary:** this IROKA change implements signed-snapshot ingestion and token issuance. The corresponding ARNA API delegation-request/approval endpoints and signed-grant producer are a separate ARNA repository implementation gate and are not claimed as delivered here. No tenant delegation is created or approved by IROKA.
+
+### Runtime trust configuration
+
+Add these values only to the protected service environment, never to Git or the web root:
+
+- \`ARNA_DELEGATION_KID\` and \`ARNA_DELEGATION_PUBLIC_KEY\` — ARNA delegation-signing key ID and 32-byte Ed25519 public key in hex; separate from the ARNA client-assertion trust key.
+- \`IROKA_AGENT_SIGNING_KID\` and \`IROKA_AGENT_SIGNING_PRIVATE_KEY\` — active IROKA token-signing key ID and 32-byte Ed25519 private key in hex. The derived public key must exactly match the active registry key. Token issuance fails closed if it does not.
+
+Key rotation remains operator-controlled: stage a next key, use the protected rotation procedure, promote the matching private key into the active runtime secret, and retain the public-key overlap needed by ARNA validation. Do not commit actual keys or use sample keys in production.
+
+### Database
+
+Apply \`0003_agent_registry.sql\` and \`0004_agent_delegations_and_tokens.sql\` through the operator-controlled migration process after a backup and schema review. Do not enable \`IROKA_AUTO_MIGRATE\` in production. The delegation mirror and issued-token ledger are IROKA runtime records; ARNA remains authoritative for business delegation, scopes, approvals, and revocation.
+
+
+## P1 — provider-neutral generative gateway
+
+Configure only in the protected API environment: `MODEL_GATEWAY_BASE_URL` (HTTPS gateway base ending in `/v1`), `MODEL_GATEWAY_API_KEY`, and `MODEL_GATEWAY_MODEL`. The browser never receives the provider credential. Missing or invalid settings leave generation disabled and return `provider_not_configured`.
+
+The streaming route requires an authenticated IROKA session and same-origin mutation, verifies conversation ownership, persists the user turn and request, streams deltas using SSE, saves partial/final assistant output, and records estimated token usage. `MODEL_GATEWAY_DAILY_TOKEN_LIMIT` defaults to 40,000 (bounded 1,000–1,000,000); requests are capped at 100 per user per UTC day, output at 2,048 tokens, and upstream calls time out after 120 seconds. Cancellation is authenticated and persisted; its live signal is process-local, so horizontal scaling requires shared cancellation coordination.
+
+This is an OpenAI-compatible protocol adapter, not an OpenAI account integration. Migration `0005_generative_runtime.sql` is operator-applied; production auto-migration remains disabled. Model output is untrusted and cannot grant permissions or execute tools.
+
+
+## P2 — Amharic-first text and document conversion
+
+Authenticated endpoint: `POST /v1/conversions/amharic`. Local operations are `normalize` (Unicode NFC), `clean` (spacing and Ethiopic/Latin punctuation cleanup), `romanize` (explicit `iroka-phonetic-v1` scheme), and `analyze` (script/word/paragraph counts). AI-assisted `proofread` and `translate` use the protected model gateway and return only transformed text; review AI output before publication. Text is not persisted; the conversion ledger records operation, character counts and estimated token usage only. Per-user daily conversion calls are capped at 100; AI conversion tokens share the configured daily model-token limit.
+
+The workspace Text Studio imports and exports plain-text `.txt` files (300 KB UI import limit; 100,000-character API limit). PDF/DOCX extraction, scanned-document OCR, layout-preserving export, and human-reviewed transliteration standards are not claimed by this phase. The romanization scheme is explicitly named IROKA Phonetic v1 and is not presented as a universal academic standard. Migration `0006_amharic_conversions.sql` is operator-applied; no production migration is run by this change.

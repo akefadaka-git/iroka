@@ -3,7 +3,7 @@ name: IROKA W1 API verification
 
 on:
   push:
-    branches: [feat/w1-application-api-foundation]
+    branches: [feat/w1-application-api-foundation, feat/a3.8.1-arna-agent-registry]
     paths:
       - "services/iroka-api/**"
       - "web/**"
@@ -11,7 +11,7 @@ on:
       - "Cargo.toml"
       - ".github/workflows/iroka-w1-api.yml"
   pull_request:
-    branches: [main]
+    branches: [main, fix/iroka-api-production-readiness-20270101]
     paths:
       - "services/iroka-api/**"
       - "web/**"
