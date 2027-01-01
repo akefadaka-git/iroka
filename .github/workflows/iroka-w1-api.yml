@@ -11,7 +11,7 @@ on:
       - "Cargo.toml"
       - ".github/workflows/iroka-w1-api.yml"
   pull_request:
-    branches: [main]
+    branches: [main, feat/iroka-modular-frontend]
     paths:
       - "services/iroka-api/**"
       - "web/**"
@@ -66,7 +66,8 @@ jobs:
         working-directory: services/iroka-api
         run: cargo clippy --all-targets -- -D warnings
       - name: Frontend JavaScript syntax
-        run: node --check web/assets/iroka.js
+        run: |
+          node --check web/assets/iroka.js
           node --check web/assets/admin-console.js
       - name: Frontend site tests
         run: python3 -m unittest discover -s web/tests -v
