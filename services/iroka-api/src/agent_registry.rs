@@ -10,7 +10,7 @@ use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{mysql::MySqlPool, Row};
+use sqlx::{MySqlPool, Row};
 use std::{env, str};
 use uuid::Uuid;
 
@@ -777,4 +777,35 @@ mod tests {
         invalid.agent_id = "another.agent".into();
         assert!(!valid_agent_input(&invalid));
     }
+
+    #[tokio::test]
+    async fn migration_seeds_arna_agent_as_draft_without_provider_execution() {
+        let Ok(database_url) = env::var("DATABASE_URL") else {
+            return;
+        };
+        let db = sqlx::mysql::MySqlPoolOptions::new()
+            .max_connections(1)
+            .connect(&database_url)
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let row = sqlx::query(
+            "SELECT status, provider_execution_enabled FROM agent_registry_agents WHERE agent_id=?",
+        )
+        .bind(AGENT_ID)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(row.get::<String, _>("status"), "DRAFT");
+        assert!(!row.get::<bool, _>("provider_execution_enabled"));
+        let key_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM agent_registry_keys WHERE agent_id=?")
+                .bind(AGENT_ID)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(key_count, 0);
+        db.close().await;
+    }
+
 }
