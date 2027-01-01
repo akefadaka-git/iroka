@@ -72,9 +72,7 @@ pub fn clean(text: &str) -> String {
             while output.ends_with(' ') {
                 output.pop();
             }
-            if !output.is_empty() && !output.ends_with('\n') {
-                output.push('\n');
-            } else if output.ends_with('\n') && !output.ends_with("\n\n") {
+            if !output.is_empty() && !output.ends_with("\n\n") {
                 output.push('\n');
             }
             pending_space = false;
@@ -116,7 +114,7 @@ fn romanize_char(ch: char) -> Option<String> {
         0x1363 => Some(","),
         0x1364 => Some(";"),
         0x1365 => Some(":"),
-        0x1366 | 0x1367 | 0x1368 => Some("?"),
+        0x1366..=0x1368 => Some("?"),
         0x1369..=0x1371 => {
             return Some(char::from_digit(cp - 0x1368, 10).unwrap_or(ch).to_string())
         }
