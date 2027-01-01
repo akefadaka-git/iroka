@@ -675,9 +675,10 @@ async fn admin_ops_commands(
             "instrumentation": "implemented"
         }))
         .collect();
+    let count = items.len();
     Ok(Json(serde_json::json!({
         "items": items,
-        "count": items.len(),
+        "count": count,
         "generated_at": Utc::now()
     })))
 }
