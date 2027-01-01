@@ -318,7 +318,7 @@ async fn list_agents(
 ) -> RegistryResult<Json<serde_json::Value>> {
     authorize(&headers, &state.db).await?;
     let rows = sqlx::query(
-        "SELECT agent_id, display_name, description, status, policy_version, provider_execution_enabled, created_at, updated_at FROM agent_registry_agents ORDER BY created_at",
+        "SELECT agent_id, display_name, description, CAST(status AS CHAR) AS status, policy_version, provider_execution_enabled, created_at, updated_at FROM agent_registry_agents ORDER BY created_at",
     )
     .fetch_all(&state.db)
     .await
@@ -354,7 +354,7 @@ async fn register_agent(
         ));
     }
     let existing = sqlx::query(
-        "SELECT agent_id, display_name, description, status FROM agent_registry_agents WHERE agent_id=?",
+        "SELECT agent_id, display_name, description, CAST(status AS CHAR) AS status FROM agent_registry_agents WHERE agent_id=?",
     )
     .bind(AGENT_ID)
     .fetch_optional(&state.db)
@@ -439,7 +439,7 @@ async fn get_agent(
         return Err(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"));
     }
     let row = sqlx::query(
-        "SELECT agent_id, display_name, description, status, policy_version, provider_execution_enabled, approval_reference, created_at, updated_at, revoked_at, retired_at FROM agent_registry_agents WHERE agent_id=?",
+        "SELECT agent_id, display_name, description, CAST(status AS CHAR) AS status, policy_version, provider_execution_enabled, approval_reference, created_at, updated_at, revoked_at, retired_at FROM agent_registry_agents WHERE agent_id=?",
     )
     .bind(&agent_id)
     .fetch_optional(&state.db)
@@ -494,7 +494,7 @@ async fn update_agent(
         )
     })?;
     let status: String =
-        sqlx::query_scalar("SELECT status FROM agent_registry_agents WHERE agent_id=? FOR UPDATE")
+        sqlx::query_scalar("SELECT CAST(status AS CHAR) AS status FROM agent_registry_agents WHERE agent_id=? FOR UPDATE")
             .bind(&agent_id)
             .fetch_optional(&mut *tx)
             .await
@@ -700,7 +700,7 @@ async fn list_keys(
         return Err(RegistryError(StatusCode::NOT_FOUND, "agent_not_found"));
     }
     let rows = sqlx::query(
-        "SELECT kid, HEX(public_key) AS public_key_hex, key_state, created_at, retire_after, revoked_at FROM agent_registry_keys WHERE agent_id=? ORDER BY created_at DESC",
+        "SELECT kid, HEX(public_key) AS public_key_hex, CAST(key_state AS CHAR) AS key_state, created_at, retire_after, revoked_at FROM agent_registry_keys WHERE agent_id=? ORDER BY created_at DESC",
     )
     .bind(&agent_id)
     .fetch_all(&state.db)
@@ -972,7 +972,7 @@ mod tests {
             .unwrap();
         sqlx::migrate!("./migrations").run(&db).await.unwrap();
         let row = sqlx::query(
-            "SELECT status, provider_execution_enabled FROM agent_registry_agents WHERE agent_id=?",
+            "SELECT CAST(status AS CHAR) AS status, provider_execution_enabled FROM agent_registry_agents WHERE agent_id=?",
         )
         .bind(AGENT_ID)
         .fetch_one(&db)
