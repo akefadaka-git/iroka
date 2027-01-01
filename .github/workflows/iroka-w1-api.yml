@@ -18,6 +18,7 @@ on:
       - "deploy/plesk/**"
       - "Cargo.toml"
       - ".github/workflows/iroka-w1-api.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
