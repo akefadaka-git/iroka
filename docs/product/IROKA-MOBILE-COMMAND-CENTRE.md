@@ -147,6 +147,19 @@ Keep existing W1 endpoints backwards-compatible. Add versioned modules only afte
 
 Each API route must have an OpenAPI contract, permission matrix, schema validation, bounded pagination/body/timeouts, negative authorization tests, audit assertions and exact-SHA CI.
 
+### MCC-2 implementation note (initial read-only slice)
+
+The first MCC-2 API slice exposes an authenticated, admin-only allowlist at
+`GET /v1/admin/ops/commands` and synchronous read-only dispatch at
+`GET /v1/admin/ops/commands/{command_id}`. The implemented IDs are
+`system.health.read`, `system.readiness.read`, `system.version.read`, and
+`system.capabilities.read`. Dispatch accepts no user-supplied command arguments,
+rejects unknown IDs, bounds the database readiness probe to two seconds, and
+writes an audit event for successful reads. This slice does not create queued
+jobs, invoke providers, mutate services, or expose shell/SQL execution. Job
+lifecycle and observability endpoints remain unimplemented until durable queue
+and telemetry sources are available.
+
 ## 10. Delivery stages and exit gates
 
 - **MCC-0 — Reconcile:** inspect PR #174 and W1 contracts, current Plesk deployment, route mapping, API health/readiness and exact-SHA workflows. Do not duplicate or supersede existing frontend work.
