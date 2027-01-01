@@ -126,7 +126,9 @@ fn romanize_char(ch: char) -> Option<String> {
         return Some(value.into());
     }
     for (base, consonant) in SERIES {
-        let Some(order) = cp.checked_sub(*base) else { continue; };
+        let Some(order) = cp.checked_sub(*base) else {
+            continue;
+        };
         if order <= 6 {
             let vowel = ["a", "u", "i", "a", "e", "", "o"][order as usize];
             return Some(format!("{consonant}{vowel}"));
