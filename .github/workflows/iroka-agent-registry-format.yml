@@ -1,0 +1,36 @@
+name: Temporary IROKA agent registry formatter
+
+on:
+  push:
+    branches:
+      - feat/a3.8.1-arna-agent-registry
+    paths:
+      - .github/workflows/iroka-agent-registry-format.yml
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout exact pushed revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install Rust formatter
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format IROKA API Rust sources
+        run: cargo fmt --manifest-path services/iroka-api/Cargo.toml
+      - name: Commit formatting-only changes
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add services/iroka-api/src/agent_registry.rs
+          if git diff --cached --quiet; then
+            echo "No formatting changes required."
+            exit 0
+          fi
+          git commit -m "style(iroka): format A3.8.1 agent registry"
+          git push origin "HEAD:\${GITHUB_REF_NAME}"
