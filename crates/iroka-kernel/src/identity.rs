@@ -3,6 +3,11 @@
 //! Cryptographic token verification is supplied by a trusted verifier adapter.
 //! This module binds the resulting verified principal to authorization input.
 
+// Synthetic principals exist only for debug/test-support builds. Refuse release
+// builds that enable the feature so the bypass cannot enter production artifacts.
+#[cfg(all(feature = "test-support", not(debug_assertions)))]
+compile_error!("test-support is forbidden in release builds; synthetic principals must never ship");
+
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IdentityAssertion {
@@ -74,7 +79,7 @@ impl VerifiedPrincipal {
 
     /// Construct a synthetic principal in tests only. This is not compiled
     /// into production builds and must never be used as an authentication path.
-    #[cfg(feature = "test-support")]
+    #[cfg(all(feature = "test-support", debug_assertions))]
     pub fn for_test(
         subject: impl Into<String>,
         issuer: impl Into<String>,
@@ -90,7 +95,7 @@ impl VerifiedPrincipal {
     /// Construct a principal only for downstream test-support builds.
     /// Production builds cannot call this; production principals must come
     /// from the cryptographic credential verifier.
-    #[cfg(feature = "test-support")]
+    #[cfg(all(feature = "test-support", debug_assertions))]
     #[doc(hidden)]
     pub fn test_support_from_verified_credential(
         subject: impl Into<String>,

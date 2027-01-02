@@ -114,6 +114,16 @@ jobs:
       - name: Verify production feature set excludes development bypasses
         run: cargo check --workspace --all-targets --no-default-features
 
+      - name: Reject test-support in release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          if cargo check -p iroka-kernel --release --all-features > /tmp/iroka-release-test-support.log 2>&1; then
+            echo "ERROR: release build unexpectedly accepted test-support"
+            exit 1
+          fi
+          grep -F "test-support is forbidden in release builds" /tmp/iroka-release-test-support.log
+
       - name: Run complete unit and contract test suite
         run: cargo test --workspace --all-targets --locked
 
